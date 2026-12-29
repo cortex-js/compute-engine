@@ -112,26 +112,26 @@ describe('Transformer-head reduction in hold operators', () => {
       expect(e.evaluate().json).toEqual(['Add', ['Multiply', 2, 'x'], 2]);
     });
 
-    test('an Abs that the transformer adds is not differentiated', () => {
+    test('an Abs that the transformer adds is differentiated', () => {
       const e = ce.box(['D', ['Simplify', ['Sqrt', ['Power', 'x', 2]]], 'x']);
-      expect(e.evaluate().operator).toEqual('D');
+      expect(e.evaluate().json).toEqual(['Sign', 'x']);
     });
 
-    test('a transformer call inside a product follows the product rule', () => {
+    test('a transformer call inside a product is evaluated first', () => {
       const e = ce.box([
         'D',
         ['Multiply', 'x', ['Factor', ['Add', ['Power', 'x', 2], -1]]],
         'x',
       ]);
-      // 2x² + (x − 1)(x + 1) = 3x² − 1
-      expect(e.evaluate().toString()).toEqual('2x^2 + (x - 1) * (x + 1)');
+      // x·(x − 1)·(x + 1) = x³ − x
+      expect(e.evaluate().toString()).toEqual('3x^2 - 1');
     });
 
-    test('the variable of differentiation stays symbolic when it has a value', () => {
+    test('the derivative is taken at the value of the variable', () => {
       const ce2 = new ComputeEngine();
       ce2.assign('x', 5);
       const e = ce2.box(['D', ['Expand', square], 'x']);
-      expect(e.evaluate().json).toEqual(['Add', ['Multiply', 2, 'x'], 2]);
+      expect(e.evaluate().json).toEqual(12);
     });
 
     test('the second derivative of a transformer call', () => {
@@ -303,14 +303,16 @@ describe('CE-4267: an operator that holds a formula applies a function literal i
     expect(applied.toString()).toBe(expected);
   });
 
+  // The body of `f` reads the parameter `x`, which is 7. The argument `x` of the
+  // call `f(x)` is the variable of the operator.
   test.each([
-    ['solve(f(x) == 3, x)', '[3/2]'],
-    ['limit(f(x), x, 1)', '2'],
+    ['solve(f(x) == 3, x)', '[-4]'],
+    ['limit(f(x), x, 1)', '8'],
     ['limit(f(x), x, f(0))', '14'],
-    ['D(f(x)^2, x)', '56'],
-    ['solve(f(x) == 3, x) + f(0)', '[17/2]'],
+    ['D(f(x)^2, x)', '28'],
+    ['solve(f(x) == 3, x) + f(0)', '[3]'],
   ])(
-    'CE-4577: %s keeps its variable in a deferred local function',
+    'CE-4577: %s calls a local function, now or in a deferred branch',
     (expr, expected) => {
       const src = `function g(x) { let f = z => z + x; if q > 0 { ${expr} } else { 0 } }
 g(7)`;
@@ -337,31 +339,23 @@ g(7)`;
     }
   );
 
-  test('CE-4585: the free name of a function argument is not the unknown', () => {
-    const src = `function g(f) { if q > 0 { solve(f(x) == 3, x) } else { [0] } }
-g(z => z + x)`;
-    expect(run(`let q = 1\n${src}`).value.toString()).toBe('[3 - x]');
-    const { engine, value } = run(src);
-    engine.assign('q', 1);
-    expect(value.evaluate().toString()).toBe('[3 - x]');
-  });
-
-  // The `x` of the function is the one of the caller, and the `x` of a formula
-  // argument is the unknown.
+  // The call `f(x)` is an ordinary call, and an `x` with no value that is left in its
+  // result is the unknown (`docs/SCOPING-MODEL.md`, "Operators that expect a
+  // function"). The parameter of a function is not that `x`.
   test.each([
-    ['nSolve(f(x) == 3, x)', 'f', 'z => z + x', '[3 - x]'],
+    ['solve(f(x) == 3, x)', 'f', 'z => z + x', '[3/2]'],
+    ['nSolve(f(x) == 3, x)', 'f', 'z => z + x', '[1.5]'],
     ['solve(f(x) == 3)', 'f', 'z => z + x', '[3 - x]'],
-    ['solve(f(f(x)) == 3, x)', 'f', 'z => z + x', '[-2x + 3]'],
-    ['solve(expand(f(x)^2) == 9, x)', 'f', 'z => z + x', '[3 - x,-x - 3]'],
+    ['solve(f(f(x)) == 3, x)', 'f', 'z => z + x', '[1]'],
+    ['solve(expand(f(x)^2) == 9, x)', 'f', 'z => z + x', '[3/2,-3/2]'],
     [
       'solve([f(x) == 3, x - y == 2], [x, y])',
       'f',
       'z => z + y',
-      '[(3 - y, 1 - y)]',
+      '[(5/2, 1/2)]',
     ],
-    ['solve(f(x) + p == 3, x)', 'f, p', 'z => z + x, 2x', '[-1/3 * x + 1]'],
-    ['solve(f(x) == p, x)', 'f, p', 'z => z + x, 5', '[5 - x]'],
-    ['solve(f(x) == 3, x)', 'f, x', 'z => z + x, 7', '[3 - x]'],
+    ['solve(f(x) + p == 3, x)', 'f, p', 'z => z + x, 2x', '[3/4]'],
+    ['solve(f(x) == 3, x)', 'f, x', 'z => z + x, 7', '[3/2]'],
     ['solve(f(x) == 3, x)', 'f', 'z => z + 5', '[-2]'],
   ])(
     'CE-4585: %s in g(%s) called with %s, decided and undecided',
@@ -376,66 +370,48 @@ g(${args})`;
   );
 
   test.each([
-    ['a function called by name', 'function h(z) { z + x }', 'h', '[3 - x]'],
-    ['the value of a variable', 'let a = x + 1', 'z => z + a', '[3 - a]'],
+    ['a function called by name', 'function h(z) { z + x }', 'h', '[3/2]'],
+    ['the value of a variable', 'let a = x + 1', 'z => z + a', '[1]'],
   ])('CE-4585: the name is read through %s', (_, before, arg, expected) => {
     const src = `${before}\nfunction g(f) { solve(f(x) == 3, x) }\ng(${arg})`;
     expect(run(src).value.toString()).toBe(expected);
   });
 
-  // The `x` in the body of a function called in the equation is the unknown,
-  // and the `x` of the function argument is the one of the caller.
+  // The `x` of a function called in the equation and the `x` of the function
+  // argument are the same name.
   test.each([
     [
       'function g(f) { let h = z => z + x; solve(f(x) + h(x) == 6, x) }',
-      '[-1/3 * x + 2]',
+      '[3/2]',
     ],
     [
       'function k(z) { z * x }\nfunction g(f) { solve(f(x) + k(2) == 6, x) }',
-      '[-1/3 * x + 2]',
+      '[3/2]',
     ],
-    ['function g(f) { let h = z => f(z) + 1; solve(h(x) == 3, x) }', '[2 - x]'],
+    ['function g(f) { let h = z => f(z) + 1; solve(h(x) == 3, x) }', '[1]'],
   ])('CE-4585: a function called in the equation, in %s', (src, expected) => {
     expect(run(`${src}\ng(z => z + x)`).value.toString()).toBe(expected);
   });
 
-  test.each([
-    ['solve(f(x) == 3, x)', 'z => h(z) + x', '[-x - "x_1" + 3]'],
-    ['solve(f(x) + h(1) == 3, x)', 'z => z + x', '[-x - "x_1" + 2]'],
-  ])(
-    'CE-4585: the new name of the unknown of %s is not a name that h reads',
-    (expr, arg, expected) => {
-      const src = `function h(z) { z + x_1 }\nfunction g(f) { ${expr} }\ng(${arg})`;
-      expect(run(src).value.toString()).toBe(expected);
-    }
-  );
-
+  // The function argument is `z => z + x + 2`: the equation is `2x + 2 = 3`.
   test('CE-4585: a recursive function applies its function argument once', () => {
     const src = `function g(f, n) { if n == 0 { solve(f(x) == 3, x) } else { g(z => f(z) + 1, n - 1) } }
-let r = g(z => z + x, 2)
+let r = g(z => z + x, 1)
 evaluate(r)`;
-    expect(run(src).value.toString()).toBe('[1 - x]');
+    // The `x` that the function of the caller reads is the unknown: `2x + 1 = 3`.
+    expect(run(src).value.toString()).toBe('[1]');
   });
 
-  // The type, the assumptions and the stored formulas are read by the name of the
-  // unknown, so it cannot get another name.
-  test.each([
-    ['assume(x > 0)', 'solve(f(x^2) == 4 + f(0), x)'],
-    ['let x: integer', 'solve(2*x + f(0) == 3 + f(0), x)'],
-    ['let x_1: integer', 'solve(2*x + f(0) == 3 + f(0), x)'],
-    [
-      'let c = x\nfunction h(z) { z + c }',
-      'solve(h(x) + c + f(0) == 4 + f(0), x)',
-    ],
-    ['let c = x', 'let h = z => f(z) + x; solve(h(x) == c, x)'],
-  ])('CE-4585: after %s, %s stays unevaluated', (before, expr) => {
-    const src = `${before}\nfunction g(f) { ${expr} }\ng(z => z + x)`;
-    expect(run(src).value.operator).toBe('Solve');
+  test('CE-4585: an assumption about the unknown applies', () => {
+    const src =
+      'assume(x > 0)\nfunction g(f) { solve(f(x^2) == 4 + f(0), x) }\ng(z => z + x)';
+    expect(run(src).value.toString()).toBe('[2]');
   });
 
-  test('CE-4585: a domain of the unknown does not restrict the name of the caller', () => {
+  // `x^2 == 3` has no root in the integers from 1 to 5.
+  test('CE-4585: a domain of the unknown applies to the name that a function reads', () => {
     const src = 'function g(f) { solve(f(x) == 3, x in 1..5) }\ng(z => z * x)';
-    expect(run(src).value.operator).toBe('Solve');
+    expect(run(src).value.toString()).toBe('[]');
   });
 
   test('the other parameters of the local function keep their values', () => {
@@ -443,7 +419,8 @@ evaluate(r)`;
       'function g(x, a) { let f = z => z + x + a; if q > 0 { solve(f(x) == 3, x) } else { [0] } }\ng(7, 5)'
     );
     engine.assign('q', 1);
-    expect(value.evaluate().toString()).toBe('[-1]');
+    // `f` reads the parameter `x`, which is 7: `x + 12 = 3`.
+    expect(value.evaluate().toString()).toBe('[-9]');
   });
 
   test.each([
@@ -477,11 +454,15 @@ evaluate(r)`;
     expect(named.value.evaluate().simplify().toString()).toBe('30x');
   });
 
-  test.each([
-    ['of several statements', '(z => { let k = 2; k * z })(x) == 6'],
-    ['with another number of arguments', '((a, b) => a * b)(x) == 4'],
-  ])('a literal %s stays, and Solve gives no answer', (_, equation) => {
-    expect(run(`solve(${equation}, x)`).value.operator).toBe('Solve');
+  test('a literal of several statements is applied', () => {
+    const src = 'solve((z => { let k = 2; k * z })(x) == 6, x)';
+    expect(run(src).value.toString()).toBe('[3]');
+  });
+
+  test('a literal with another number of arguments stays, and Solve gives no answer', () => {
+    expect(run('solve(((a, b) => a * b)(x) == 4, x)').value.operator).toBe(
+      'Solve'
+    );
   });
 
   // The body reads its parameter twice, and the call evaluates the argument
@@ -808,16 +789,17 @@ describe('CE-3600: a call of a function whose body is a block', () => {
     });
 
     // The caller has its own `x`, and the operator evaluates a transformer
-    // whose operand calls a function that reads the global `x`.
+    // whose operand calls a function that reads the global `x`: `h(1)` is 8.
+    // `polynomialDegree` does not expect a function, and reads the body by name.
     test.each([
       ['a block', '{ let b = a + 1; b*x - 2 }'],
       ['one expression', '{ (a + 1)*x - 2 }'],
     ])('a nested transformer, with a body that is %s', (_, body) => {
       const calls = [
-        ['integrate(expand(h(1)), (x, 0, 1))', '-1'],
-        ['limit(factor(h(1)), x, 3)', '4'],
+        ['integrate(expand(h(1)), (x, 0, 1))', '8'],
+        ['limit(factor(h(1)), x, 3)', '8'],
         ['polynomialDegree(expand(h(1)) * x, x)', '2'],
-        ['solve(expand(h(1)) == 4, x)', '[3]'],
+        ['solve(expand(h(1)) == 4, x)', '[]'],
       ];
       for (const [call, expected] of calls)
         expect(

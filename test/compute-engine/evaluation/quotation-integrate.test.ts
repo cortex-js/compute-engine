@@ -19,49 +19,43 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
     return result.value?.json;
   }
 
-  test('a bare integrand supplies its value and a coefficient stays literal', async () => {
+  test('the names of the integrand have their values', async () => {
     const run = (body: string) => epsil('let p=x^2\n' + body);
     expect(await run('integrate(p,x)')).toEqual(await run('integrate(x^2,x)'));
-    expect(await run('integrate(2*p,x)')).toEqual(['Multiply', 2, 'p', 'x']);
+    expect(await run('integrate(2*p,x)')).toEqual([
+      'Multiply',
+      ['Rational', 2, 3],
+      ['Power', 'x', 3],
+    ]);
     expect(await run('integrate(evaluate(p),x)')).toEqual([
       'Multiply',
       ['Rational', 1, 3],
       ['Power', 'x', 3],
     ]);
-    expect(await run('integrate(p,(0,1))')).toEqual(['Rational', 1, 3]);
+    // A stored formula is not a function, and no variable is named.
+    expect(JSON.stringify(await run('integrate(p,(0,1))'))).toContain('Error');
   });
 
-  test('a splice binds the variable without reading its assignment', async () => {
+  test('an indefinite integral is taken at the value of its variable', async () => {
     expect(
       await epsil('let p=Hold(x^2)\nlet x=5\nintegrate(2*ReleaseHold(p),x)')
-    ).toEqual(['Multiply', ['Rational', 2, 3], ['Power', 'x', 3]]);
+    ).toEqual(['Rational', 250, 3]);
   });
 
-  test('a bound reads the value of a name left literal in the formula', async () => {
+  test('a bound and a coefficient read the value of a name', async () => {
     const run = (body: string) => epsil('let a=3\nlet x=5\n' + body);
-    expect(await run('integrate(a*x,(x,0,a))')).toEqual([
-      'Multiply',
-      ['Rational', 9, 2],
-      'a',
-    ]);
+    expect(await run('integrate(a*x,(x,0,a))')).toEqual(['Rational', 27, 2]);
     expect(await run('integrate(evaluate(a)*x,(x,0,a))')).toEqual([
       'Rational',
       27,
       2,
     ]);
-    expect(await run('integrate(a*x,(x,0,x))')).toEqual([
-      'Multiply',
-      ['Rational', 25, 2],
-      'a',
-    ]);
+    expect(await run('integrate(a*x,(x,0,x))')).toEqual(['Rational', 75, 2]);
   });
 
   test('a computed name is resolved before the variable binds', async () => {
-    expect(await epsil('let u=x\nintegrate(x,u)')).toEqual([
-      'Multiply',
-      'u',
-      'x',
-    ]);
+    // The variable is the name `u`: the integral is `u*x`, at the value of `u`.
+    expect(await epsil('let u=x\nintegrate(x,u)')).toEqual(['Power', 'x', 2]);
     expect(await epsil('let u=x\nintegrate(x,(evaluate(u),0,2))')).toBe(2);
     expect(
       await epsil('let u=Hold(x)\nlet x=5\nintegrate(x,(ReleaseHold(u),0,2))')
@@ -73,14 +67,13 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
       epsil('let a=3\nintegrate(' + body + ',(y,0,2))');
     expect(await run('integrate(evaluate(a)*x,(x,0,1))')).toBe(3);
     expect(await run('integrate(x,(x,0,a))')).toBe(9);
-    expect(await run('integrate(a*x,(x,0,a))')).toEqual(['Multiply', 9, 'a']);
+    expect(await run('integrate(a*x,(x,0,a))')).toBe(27);
   });
 
-  test('a user constant is a literal coefficient', async () => {
+  test('a user constant has its value', async () => {
     expect(await epsil('const a=3\nintegrate(a*x,x)')).toEqual([
       'Multiply',
-      ['Rational', 1, 2],
-      'a',
+      ['Rational', 3, 2],
       ['Power', 'x', 2],
     ]);
   });
@@ -90,17 +83,16 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
       await epsil('function f(x) { Hold(evaluate(integrate(x,x))) }\nf(4)')
     ).toEqual(['Hold', 8]);
     expect(
-      await epsil('function f(x) { Hold(evaluate(integrate(evaluate(x),x))) }\nf(4)')
-    ).toEqual(['Hold', 16]);
+      await epsil(
+        'function f(x) { Hold(evaluate(integrate(evaluate(x),x))) }\nf(4)'
+      )
+    ).toEqual(['Hold', 8]);
   });
 
   test('a parameter supplies its coefficient', async () => {
     expect(
       await epsil('function f(a) { Hold(evaluate(integrate(a*x,x))) }\nf(4)')
-    ).toEqual([
-      'Hold',
-      ['Multiply', 2, ['Power', 'x', 2]],
-    ]);
+    ).toEqual(['Hold', ['Multiply', 2, ['Power', 'x', 2]]]);
     expect(
       await epsil(
         'function f(a) { Hold(evaluate(integrate(evaluate(a)*x,x))) }\nf(4)'
@@ -139,11 +131,7 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
       [
         'an undecided branch',
         `function f(a) { if u > 0 { ${formula('a')} } else { 0 } }\nf(2)`,
-        [
-          'If', ['Less', 0, 'u'],
-          ['Block', integral(2)],
-          ['Block', 0],
-        ],
+        ['If', ['Less', 0, 'u'], ['Block', integral(2)], ['Block', 0]],
       ],
       // The argument enters the formula before the variable is bound.
       [
@@ -154,19 +142,14 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
       [
         'a limit',
         'function f(a) { limit(max(a, sin(w/x)), x, 0) }\nf(2)',
-        [
-          'Limit',
-          ['Function', ['Block', ['Max', 2, ['Sin', ['Divide', 'w', 'x']]]], 'x'],
-          0,
-        ],
+        ['Limit', ['Max', 2, ['Sin', ['Divide', 'w', 'x']]], 'x', 0],
       ],
       [
         'a series',
         'function f(a) { series(max(a, sin(w/x)), x, 0, 3) }\nf(2)',
         ['Series', ['Max', 2, ['Sin', ['Divide', 'w', 'x']]], 'x', 0, 3],
       ],
-      // A global variable outlives the integral: its name stays.
-      ['a global', `let k = 3\n${formula('k')}`, integral('k')],
+      ['a global', `let k = 3\n${formula('k')}`, integral(3)],
     ])('%s', async (_, source, expected) => {
       expect(await epsil(source)).toEqual(expected);
     });
@@ -174,13 +157,20 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
     test('a call in the integrand, and the numeric value', async () => {
       const ce = new ComputeEngine();
       ce.declare('n', 'function');
-      ce.assign('n', ce.parse('(x, r, e) \\mapsto \\frac{1}{\\max(e, x^2+r^2)}'));
+      ce.assign(
+        'n',
+        ce.parse('(x, r, e) \\mapsto \\frac{1}{\\max(e, x^2+r^2)}')
+      );
       ce.declare('c', 'function');
       ce.assign(
         'c',
         ce.box([
           'Function',
-          ['Integrate', ['n', 'x', 'y', 'e'], ['Limits', 'x', ['Negate', 'L'], 'L']],
+          [
+            'Integrate',
+            ['n', 'x', 'y', 'e'],
+            ['Limits', 'x', ['Negate', 'L'], 'L'],
+          ],
           'y',
           'L',
           'e',
@@ -189,7 +179,18 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
       const value = await evaluate(ce.box(['c', 'y', 10, 0.5]));
       expect(value.json).toEqual([
         'Integrate',
-        ['Function', ['Block', ['n', 'x', 'y', 0.5]], 'x'],
+        [
+          'Function',
+          [
+            'Block',
+            [
+              'Divide',
+              1,
+              ['Max', 0.5, ['Add', ['Power', 'x', 2], ['Power', 'y', 2]]],
+            ],
+          ],
+          'x',
+        ],
         ['Limits', 'x', -10, 10],
       ]);
       expect(value.subs({ y: 2 }).N().re).toBeCloseTo(1.373400766945016, 10);
@@ -213,21 +214,21 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
     return { ce, calls };
   }
 
-  test('known effects are inert unless requested during construction', async () => {
+  test('an effect in the formula runs once, during the evaluation', async () => {
     const { ce, calls } = recorder();
-    const inert = ce.box(['Integrate', ['Multiply', ['Tick', 2], 'x'], 'x']);
-    expect((await evaluate(inert)).operator).toBe('Integrate');
-    const active = ce.box([
-      'Integrate',
-      ['Multiply', ['Evaluate', ['Tick', 2]], 'x'],
-      'x',
-    ]);
-    expect(calls).toEqual([]);
-    expect((await evaluate(active)).json).toEqual(['Power', 'x', 2]);
-    expect(calls).toEqual([2]);
+    for (const tick of [
+      ['Tick', 2],
+      ['Evaluate', ['Tick', 2]],
+    ] as MathJsonExpression[]) {
+      calls.length = 0;
+      const integral = ce.box(['Integrate', ['Multiply', tick, 'x'], 'x']);
+      expect(calls).toEqual([]);
+      expect((await evaluate(integral)).json).toEqual(['Power', 'x', 2]);
+      expect(calls).toEqual([2]);
+    }
   });
 
-  test('formula escapes precede the two bounds, each read once', async () => {
+  test('the formula precedes the two bounds, each read once', async () => {
     const { ce, calls } = recorder();
     const integral = ce.box([
       'Integrate',

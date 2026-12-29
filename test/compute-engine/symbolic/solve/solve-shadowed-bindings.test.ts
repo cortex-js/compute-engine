@@ -176,15 +176,18 @@ describe('CE-1784: solve in a scope with a user function of a library name', () 
         'v',
       ],
       () => {
-        // `Divide(1, 2)` is 1000, and the call is not inlined: the root
-        // `3/2` of `2x + 1000 = 1003` would be a call of the user `Divide`.
+        // `Divide(1, 2)` is 1000. The call is not inlined by `solve()`, and
+        // `Solve` evaluates it.
         const eq: any = [
           'Equal',
           ['Add', ['Multiply', 2, 'x'], ['Divide', 1, 2]],
           1003,
         ];
         expect(jsonOf(ce.expr(eq).solve('x'))).toBeNull();
-        expect(ce.box(['Solve', eq, 'x']).evaluate().operator).toBe('Solve');
+        expect(ce.box(['Solve', eq, 'x']).evaluate().json).toEqual([
+          'List',
+          ['Rational', 3, 2],
+        ]);
       }
     );
   });
@@ -215,7 +218,8 @@ describe('CE-1784: solve in a scope with a user function of a library name', () 
       ce.declare('Pi', { value: 3 });
       expect(jsonOf(ce.expr(['Equal', 'x', 'Pi']).solve('x'))).toEqual([3]);
       expect(
-        ce.box(['Solve', ['Equal', 'x', ['Evaluate', 'Pi']], 'x']).evaluate().json
+        ce.box(['Solve', ['Equal', 'x', ['Evaluate', 'Pi']], 'x']).evaluate()
+          .json
       ).toEqual(['List', 3]);
       // The root 3 is not in [0, 2]
       expect(

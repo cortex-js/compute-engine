@@ -156,11 +156,7 @@ describe('Limits at zero and infinity', () => {
     ['CE-4142', 'integrate(x^2,(symbol("x"),0,1))', '1/3'],
     ['CE-4088', 'let e=n^2+1\nlimit(evaluateAt(e,t),t,2)', '5'],
     ['CE-4088', 'let e=n^2+1\nD(evaluateAt(e,t),t)', '2t'],
-    [
-      'CE-4088',
-      'let e=n^2+1\nseries(evaluateAt(e,t),t,0,3)',
-      '1 + t^2 + BigO(t^4)',
-    ],
+    ['CE-4088', 'let e=n^2+1\nseries(evaluateAt(e,t),t,0,3)', 't^2 + 1'],
   ])('%s: %s', (_, source, expected) => {
     expect(value(source)).toBe(expected);
   });
@@ -181,18 +177,19 @@ describe('Limits at zero and infinity', () => {
     const ce = new ComputeEngine();
     ce.declare('G', 'unknown');
     ce.assign('G', ce.parse('\\sin x'));
-    const sines: MathJsonExpression[] = [
-      ['Sin', 'x'],
-      ['Evaluate', 'G'],
+    // The parameter of the literal is not the `x` of `G`.
+    const sines: [MathJsonExpression, string][] = [
+      [['Sin', 'x'], '0'],
+      [['Evaluate', 'G'], '1/2 * sin(x)'],
     ];
-    for (const sine of sines) {
+    for (const [sine, expected] of sines) {
       const inner: MathJsonExpression = [
         'Limit',
         ['Function', ['Multiply', sine, 'y'], 'x'],
         0,
       ];
       const integral = ce.box(['Integrate', inner, ['Limits', 'y', 0, 1]]);
-      expect(integral.evaluate().isSame(0)).toBe(true);
+      expect(integral.evaluate().toString()).toBe(expected);
     }
   });
 
@@ -557,15 +554,9 @@ describe('LIMIT', () => {
   });
 
   describe('Wolfram-style 3-arg Limit(expr, var, point)', () => {
-    test('canonicalizes identically to the 2-arg form', () => {
-      const threeArg = engine.box([
-        'Limit',
-        ['Divide', ['Sin', 'x'], 'x'],
-        'x',
-        0,
-      ]);
-      const twoArg = engine.box(['Limit', ['Divide', ['Sin', 'x'], 'x'], 0]);
-      expect(threeArg.json).toEqual(twoArg.json);
+    test('the canonical form keeps the name of the variable', () => {
+      const json = ['Limit', ['Divide', ['Sin', 'x'], 'x'], 'x', 0] as const;
+      expect(engine.box(json as never).json).toEqual(json);
     });
 
     test('sin(x)/x as x → 0 evaluates to 1', () => {
@@ -605,7 +596,8 @@ describe('LIMIT', () => {
       // limit as a → 1, of a constant in `a`.
       expect(engine.box(['Limit', ['Divide', 1, 'x'], 'a', 1]).json).toEqual([
         'Limit',
-        ['Function', ['Block', ['Divide', 1, 'x']], 'a'],
+        ['Divide', 1, 'x'],
+        'a',
         1,
       ]);
     });
@@ -689,8 +681,7 @@ describe('LIMIT', () => {
     });
   });
 
-  // `k` hides its pole at 0, so the exact limits have no value; the numeric
-  // limit samples the function.
+  // The product is evaluated before the limit is taken: `2·z·k(z)` is 2.
   describe('a product with a function of the host that has a pole (CE-4371)', () => {
     const ce = new ComputeEngine();
     ce.declare('k', {
@@ -702,9 +693,9 @@ describe('LIMIT', () => {
       ['2·z·k(z)', ['Multiply', 2, 'z', ['k', 'z']], 2],
       ['z·z·k(z²)', ['Multiply', 'z', 'z', ['k', ['Power', 'z', 2]]], 1],
       ['1 + 2·z·k(z)', ['Add', 1, ['Multiply', 2, 'z', ['k', 'z']]], 3],
-    ])('the limit of %s at 0 is not read as the value of 0', (_, f, value) => {
+    ])('the limit of %s at 0 is that of its value', (_, f, value) => {
       const limit = ce.box(['Limit', ['Function', f, 'z'], 0]);
-      expect(limit.evaluate().operator).toBe('Limit');
+      expect(limit.evaluate().json).toBe(value);
       expect(limit.N().re).toBeCloseTo(value, 8);
     });
 
@@ -716,7 +707,7 @@ describe('LIMIT', () => {
         ['k', ['Multiply', 'a', 'z']],
       ];
       const limit = ce.box(['Limit', ['Function', f, 'z'], 0]);
-      expect(limit.evaluate().operator).toBe('Limit');
+      expect(limit.evaluate().toString()).toBe('2 / a');
     });
   });
 });

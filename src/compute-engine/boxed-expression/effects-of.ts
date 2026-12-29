@@ -603,7 +603,12 @@ export function applicationEffects(expr: Expression): ComputedEffects {
     if (reads.unknownRules) return 'any';
     let effects: ComputedEffects;
     for (const arg of reads)
-      effects = unionComputedEffects(effects, effectsOf(arg));
+      effects = unionComputedEffects(
+        effects,
+        reads.literal && arg === reads.literal.op1
+          ? latentEffectsOf(reads.literal)
+          : effectsOf(arg)
+      );
     if (reads.predicates)
       for (const predicate of reads.predicates)
         effects = unionComputedEffects(effects, latentEffectsOf(predicate));
@@ -994,6 +999,16 @@ export function shallowApplicationEffects(expr: Expression): ComputedEffects {
   return effects;
 }
 
+/** What the evaluation of an operator that expects a function, or of a function literal
+ * at a point (`EvaluateAt`), computes: its formula, and its points and bounds.
+ * `undefined` for another expression. */
+function formulaComputations(expr: Expression): Expression[] | undefined {
+  if (isFunction(expr, 'EvaluateAt') && isFunction(expr.op1, 'Function'))
+    return [expr.op1.op1, ...expr.ops.slice(1)];
+  const reads = activeQuotationOperands(expr);
+  return reads?.formula ? [...reads] : undefined;
+}
+
 /**
  * Can two occurrences of `expr` be merged into one (`e + e` → `2e`,
  * `e·e` → `e²`, `e/e` → `1`, `e − e` → `0`)? No when evaluating `expr` has a
@@ -1043,6 +1058,8 @@ export function isMergeable(
   if (!isFunction(expr)) return false;
   const known = seen.get(expr);
   if (known !== undefined) return known;
+  const computed = formulaComputations(expr);
+  if (computed) return computed.every((x) => isMergeable(x, seen));
   // A head with no operator definition: read the effects of the head and of
   // each callback it may invoke one by one, since their join lets an unknown
   // (`'any'`) part hide a known `random` part (`r(u)`, with `r` drawing and
@@ -1093,6 +1110,12 @@ export function hasDefinedEffect(
   const known = seen.get(expr);
   if (known !== undefined) return known;
   seen.set(expr, false);
+  const computed = formulaComputations(expr);
+  if (computed) {
+    const result = computed.some((x) => hasDefinedEffect(x, seen));
+    seen.set(expr, result);
+    return result;
+  }
   let own: ComputedEffects;
   if (operatorDefinitionOf(expr) !== undefined) {
     // An operator definition states or implements its effects, `any`

@@ -28,13 +28,13 @@ describe('A PRODUCT OF 0 IN THE OPERAND OF AN OPERATION', () => {
     expect(`[${e.solve('x')}]`).toBe(expected);
   });
 
-  // `0·ln(x) + x` has no value at 0
+  // The equation is evaluated first: the value of `0·ln(x) + x` is `x`.
   test.each([
-    ['a\\ln(x)+x', '[]'],
-    ['a\\ln(x)+x(x-1)', '[1]'],
-    ['\\frac{ax}{x-1}+x-1', '[]'],
-    ['a\\tan(x)+\\cos(x)', '[]'],
-  ])('a point where %s has no value is not a root', (latex, expected) => {
+    ['a\\ln(x)+x', '[0]'],
+    ['a\\ln(x)+x(x-1)', '[1,0]'],
+    ['\\frac{ax}{x-1}+x-1', '[1]'],
+    ['a\\tan(x)+\\cos(x)', '[1/2 * pi + pi * ArbitraryInteger(1)]'],
+  ])('Solve of the value of %s at a = 0 is %s', (latex, expected) => {
     const ce = new ComputeEngine();
     const e = at0(ce, latex);
     expect(ce.box(['Solve', e.json, 'x']).evaluate().toString()).toBe(expected);

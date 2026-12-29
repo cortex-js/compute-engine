@@ -191,9 +191,10 @@ describe('SERIES OF Hypergeometric2F1', () => {
     });
     const at = (f: unknown, point: unknown) =>
       engine.expr(['Series', f, 'x', point, 3] as never).evaluate();
-    // The library's ₂F₁(−2, 3; 4; x) is 1 − 3x/2 + 3x²/5; the host's is 5 + x.
-    expect(at(F(-2, 3, 4, 'x'), 0).toString()).toBe('5 + x + BigO(x^4)');
-    expect(at(F(1, 2, -5, 'x'), 0).toString()).toBe('-2 + x + BigO(x^4)');
+    // The library's ₂F₁(−2, 3; 4; x) is 1 − 3x/2 + 3x²/5; the host's is 5 + x, a
+    // polynomial, so its series has no remainder.
+    expect(at(F(-2, 3, 4, 'x'), 0).toString()).toBe('x + 5');
+    expect(at(F(1, 2, -5, 'x'), 0).toString()).toBe('x - 2');
     expect(at(F(1, 1, 3, 'x'), 2).operator).not.toBe('Series');
   });
 });

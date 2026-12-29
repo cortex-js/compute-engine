@@ -307,22 +307,14 @@ describe('CE-4745: a stored calculus operator keeps the names that its formula w
       'limit(j => { let g = (x => { c = x; 0 }); g(5*j); c*j }, 2)',
       'lim_(j -> 2) { Declare(g, {"value" -> (x) => { Assign(c, x); 0 }}); g(5j); c * j }',
     ],
-    ['0', 'D(j => { c = 5*j; c*j })', 'D((j) => { Assign(c, 5j); c * j })'],
-    [
-      '0',
-      'D(do { c = c + 5*j; c*j }, j)',
-      'D({ Assign(c, c + 5j); c * j }, j)',
-    ],
-    [
-      '0',
-      'integrate(do { c = 5*j; c*j }, (j, 0, 1))',
-      'int_(0)^(1)({ Assign(c, 5j); c * j } dj)',
-    ],
-    [
-      '4',
-      'solve(do { c = 5*j; c*j - k }, j in [c, 1])',
-      'Solve({ Assign(c, 5j); c * j - 7 }, Element(j, [4,1]))',
-    ],
+    ['0', 'D(j => { c = 5*j; c*j })', '(j) => 10j'],
+    // The formula of an operator that names its variable is evaluated.
+    ['0', 'D(do { c = c + 5*j; c*j }, j)', '10j'],
+    ['0', 'integrate(do { c = 5*j; c*j }, (j, 0, 1))', '5/3'],
+    ['4', 'solve(do { c = 5*j; c*j - k }, j)', '[sqrt(35)/5,-sqrt(35)/5]'],
+    // The value of a name in the domain is read.
+    ['4', 'solve(j^2 == 16, j in [c, -4, 1])', '[4,-4]'],
+    ['3', 'solve(j^2 == 16, j in [c, -4, 1])', '[-4]'],
     // A name that the formula does not write has its value, and so has one that
     // is written only as a local of a block in the formula.
     ['2', 'limit(j => c*j*q(j), 2)', '4q(2)'],
@@ -349,12 +341,7 @@ describe('CE-4745: a stored calculus operator keeps the names that its formula w
     ],
     [
       'solve(do { let c = 0; c = 5*j; c*j } - c, j)',
-      'Solve({ Declare(c, {"value" -> 0}); Assign(c, 5j); c * j } - 7, j)',
-    ],
-    // The initializer of the local writes the variable.
-    [
-      'solve(do { let c = do { c = 5*j; 1 }; c*j } - c, j)',
-      'Solve(-c + { Declare(c, {"value" -> { Assign(c, 5j); 1 }}); c * j }, j)',
+      '[sqrt(35)/5,-sqrt(35)/5]',
     ],
     // The function of the local writes the local.
     [

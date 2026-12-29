@@ -656,10 +656,11 @@ describe('Rules: Ln', () => {
   test('ln(x^3)-3ln(x) = 0', () => checkSimplify('\\ln(x^3)-3\\ln(x)', '0'));
   test('ln(x^sqrt(2)) = sqrt(2)*ln(x)', () =>
     checkSimplify('\\ln(x^\\sqrt{2})', '\\sqrt{2} \\ln(x)'));
-  test('ln(x^{2/3})-4/3*ln(x) = -2/3*ln(x)', () =>
+  // `x^(2/3)` is positive for a negative `x` too.
+  test('ln(x^{2/3})-4/3*ln(x) = 2/3*ln(|x|)-4/3*ln(x)', () =>
     checkSimplify(
       '\\ln(x^{\\frac{2}{3}})-\\frac{4}{3}\\ln(x)',
-      '-\\frac{2}{3} \\ln(x)'
+      '\\frac{2}{3} \\ln(|x|)-\\frac{4}{3}\\ln(x)'
     ));
   test('ln(pi^{2/3})-1/3*ln(pi) = 1/3*ln(pi)', () =>
     checkSimplify(
@@ -1852,16 +1853,16 @@ describe('binder bodies are simplified at the fixpoint', () => {
   test('integrand: sin^2+cos^2 collapses', () =>
     expect(
       ce.parse('\\int (\\sin^2 x + \\cos^2 x) dx').simplify().toString()
-    ).toBe('Apply(int(1 dx), x)'));
+    ).toBe('int(1 dx)'));
 
   test('integrand: x+x folds (the body is a Block inside a lambda)', () =>
     expect(ce.parse('\\int (x+x) dx').simplify().toString()).toBe(
-      'Apply(int(2x dx), x)'
+      'int(2x dx)'
     ));
 
   test('integrand: a rational cancels', () =>
     expect(ce.parse('\\int \\frac{x^2-1}{x-1} dx').simplify().toString()).toBe(
-      'Apply(int(x + 1 dx), x)'
+      'int(x + 1 dx)'
     ));
 
   test('Sum body reduces, then the closed form applies', () =>
@@ -1872,7 +1873,7 @@ describe('binder bodies are simplified at the fixpoint', () => {
   test('D body reduces', () =>
     expect(
       ce.parse('\\frac{d}{dx}(\\sin^2 x + \\cos^2 x)').simplify().toString()
-    ).toBe('Apply(D((x) => 1), x)'));
+    ).toBe('D(1, x)'));
 
   // The two closed forms the withholding exists to protect: simplifying the
   // body FIRST rewrites the shape out from under their pattern.
@@ -3797,7 +3798,7 @@ describe('simplify() folds constants whatever the rule list (issue #306)', () =>
     // No declared type here admits a number, but the term does.
     test.each([
       ['tuple<number, number>', ['If', ['Less', 'c', 1], 'p', 2]],
-      ['tuple<number, number>', ['Limit', ['Multiply', 'p', 'x'], 1]],
+      ['tuple<number, number>', ['Limit', ['Multiply', 'p', 'x'], 'x', 1]],
       ['tuple<number, number>', ['Reduce', ['List', 'p', 'p'], 'Add']],
       ['list<tuple<number, number>>', ['Sum', 'p']],
       ['list<unknown>', ['First', 'p']],
@@ -3883,7 +3884,7 @@ describe('simplify() folds constants whatever the rule list (issue #306)', () =>
       [['Length', 'A']],
       [['Sum', ['At', 'L', 'k'], ['Limits', 'k', 1, 'n']]],
       [['If', ['Less', 'r', 1], ['At', 'L', 1], 'x']],
-      [['Limit', ['Multiply', 'x', ['At', 'L', 1]], 1]],
+      [['Limit', ['Multiply', 'x', ['At', 'L', 1]], 'x', 1]],
       [['First', ['List', 'u', 'v']]],
       [['Expand', 'x']],
     ])('the term %j is read as a number', (term) => {

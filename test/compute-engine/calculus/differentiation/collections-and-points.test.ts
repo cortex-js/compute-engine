@@ -116,9 +116,9 @@ describe('Named points', () => {
       );
     });
 
-    test('a stored list gives a zero list and a literal factor stays symbolic', () => {
+    test('a stored list has its value', () => {
       expect(d(['D', 'V', 'u'])).toEqual(['List', 0, 0, 0]);
-      expect(d(['D', ['Multiply', 'u', 'V'], 'u'])).toBe('V');
+      expect(d(['D', ['Multiply', 'u', 'V'], 'u'])).toEqual(['List', 1, 2, 3]);
       expect(d(['D', ['Multiply', 'u', ['Evaluate', 'V']], 'u'])).toEqual([
         'List',
         1,
@@ -144,17 +144,28 @@ describe('Named points', () => {
       ]);
     });
 
-    test('a function of a point argument declines', () => {
-      // The partial derivative with respect to a point is a gradient: the
-      // chain rule cannot multiply it by the derivative of the point.
+    test('a function of a point argument', () => {
+      // The norm of a written point has a value in its coordinates.
       for (const arg of [
         ['Subtract', 'p', ['Tuple', ['Sin', 'u'], 'u']],
         ['Subtract', ['Tuple', 1, 2], ['Tuple', ['Sin', 'u'], 'u']],
         ['Multiply', 'u', 'p'],
       ]) {
+        const norm = (u: number) =>
+          ce
+            .box(['Norm', arg] as MathJsonExpression)
+            .subs({ u })
+            .N().re;
         const result = ce.box(['D', ['Norm', arg], 'u']).evaluate();
-        expect(result.operator).toBe('D');
+        for (const u of [0.4, 1.3])
+          expect(result.subs({ u }).N().re).toBeCloseTo(
+            (norm(u + 1e-6) - norm(u - 1e-6)) / 2e-6,
+            5
+          );
       }
+      // With no value, the partial derivative with respect to a point is a
+      // gradient: the chain rule cannot multiply it by the derivative of the
+      // point.
       expect(
         ce.box(['D', ['f', ['Tuple', 'u', u2]], 'u']).evaluate().operator
       ).toBe('D');
@@ -277,19 +288,20 @@ describe('Joined lists', () => {
       );
     });
 
-    test('a join with a set or a string operand declines', () => {
+    test('a join with a set or a string is the list of the elements', () => {
       // A point is one element of the join
-      // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D9), so a join
-      // of a point and a set literal folds into a list literal: the set is
-      // the value of `SetFrom` here.
+      // (`docs/plans/2026-11-29-tuple-as-value.md`, decision D9).
       const withSet = d([
         'D',
         ['ListJoin', a, ['SetFrom', ['List', 'u', ['Add', 'u', 1]]]],
         'u',
-      ]) as unknown[];
-      expect(withSet[0]).toBe('D');
+      ]);
+      expect(withSet).toEqual(['List', d(['D', a, 'u']), 1, 1]);
+      // A character has no derivative.
       const withString = d(['D', ['ListJoin', a, "'ab'"], 'u']) as unknown[];
-      expect(withString[0]).toBe('D');
+      expect(withString.length).toBe(4);
+      expect(withString[1]).toEqual(d(['D', a, 'u']));
+      expect(JSON.stringify(withString[2])).toMatch(/^\["D"/);
     });
   });
 
@@ -333,18 +345,31 @@ let b = Derivative(f, 1)(5)
       // `x` is an element for some values of `x` only.
       'D([...filter([x, 7], t => t > 4), x], x)',
       'D([...takeWhile([x, 7], t => t > 4), x], x)',
-      'f(a, b) = a * b\nD(f(...filter([x, 2, 7, 8], t => t > 4)), x)',
-      // `g` has no body.
-      'let g: (number) -> list<number>\nD([...take(g(x), 2), x], x)',
-      // More elements than the size limit of a derivative.
-      'D([...map(t => t * x, 1..30000), x], x)',
-      // The same, with a count that is not known before the walk.
-      'D([...map(t => t * x, filter(1..30000, t => t > 0)), x], x)',
     ])('%s stays unevaluated', (source) => {
       expect(run(source)).toMatch(/^D\(/);
     });
 
-    test('an operand with an effect is not evaluated', () => {
+    test.each([
+      'map(t => t * x, 1..30000)',
+      // A count that is not known before the walk.
+      'map(t => t * x, filter(1..30000, t => t > 0))',
+    ])('a long list has its derivative element by element: %s', (list) => {
+      const d = `D([...${list}, x], x)`;
+      expect(run(`${d}[7]`)).toBe('7');
+      expect(run(`${d}[30001]`)).toBe('1');
+    });
+
+    test('a function with no body is an operand with no value', () => {
+      const ce = new ComputeEngine();
+      ce.declare('g', '(number) -> list<number>');
+      const value = (source: string) => String(executeEpsil(ce, source).value);
+      expect(value('D([...take(g(x), 2), x], x)')).toMatch(/^D\(/);
+      expect(value('D([...(2 * g(x)), x], x)')).toMatch(
+        /^ListJoin\(.*Derivative\(g, 1\).*, \[1\]\)$/
+      );
+    });
+
+    test('an operand with an effect is evaluated once', () => {
       const ce = new ComputeEngine();
       let calls = 0;
       ce.declare('tick', {
@@ -359,14 +384,9 @@ let b = Derivative(f, 1)(5)
         ce,
         'D([...filter([x, 2], t => tick(t)), x], x)'
       ).value;
-      expect(value?.operator).toBe('D');
-      expect(calls).toBe(0);
-    });
-
-    test('an unknown partial derivative stays an operand', () => {
-      expect(
-        run('let g: (number) -> list<number>\nD([...(2 * g(x)), x], x)')
-      ).toMatch(/^ListJoin\(.*Derivative\(g, 1\).*, \[1\]\)$/);
+      expect(String(value)).toBe('[1,0,1]');
+      // One call for each element of `[x, 2]`.
+      expect(calls).toBe(2);
     });
   });
 });
@@ -868,7 +888,7 @@ describe('The derivative of a symbol of numbers (CE-3848)', () => {
     }
   );
 
-  test('a function literal of another variable has the shape of its body', () => {
+  test('a function next to a variable that is not its parameter is an error', () => {
     const ce = new ComputeEngine();
     ce.declare('u', 'real');
     const d = ce.box([
@@ -876,8 +896,9 @@ describe('The derivative of a symbol of numbers (CE-3848)', () => {
       ['Function', ['List', 't', ['Square', 't']], 't'],
       'u',
     ]);
-    expect(d.type.toString()).toBe('vector<2>');
-    expect(d.evaluate().toString()).toBe('[0,0]');
+    expect(d.evaluate().toString()).toBe(
+      'Error("unexpected-argument", "the operand is a function: write its value, as in `f(u)`, and name `u`")'
+    );
   });
 
   test('a number or a point: the derivative declines', () => {
@@ -956,7 +977,7 @@ describe('An element of a written-out list (CE-3922)', () => {
     ['first([1..3, [x, 1]])', '[0,0,0]'],
     ['norm([w, [x, 1]][1])', '0'],
     ['max([w, [x, 1]][1])', '0'],
-    ['x * norm([w, [x, 1]][1])', '||w||'],
+    ['x * norm([w, [x, 1]][1])', '5'],
   ])('a constant list in a formula: D(%s, x)', (formula, expected) => {
     const source = `
       let v = [1, 2]
@@ -1027,8 +1048,8 @@ describe('CE-4232: a coefficient whose type allows a number and a point', () => 
   test.each([
     ['g(3)', '12u'],
     ['g(m)', '4m * u'],
-    // The value of the coefficient is not differentiated.
-    ['g(u)', '4u^2'],
+    // The `u` of the caller is the variable: the derivative of `2u * u^2`.
+    ['g(u)', '6u^2'],
     ['g((1, 2))', '(4u, 8u)'],
     ['g((m, 2))', '(4m * u, 8u)'],
     ['g([(1, 2), (3, 4)])', '[(4u, 8u),(12u, 16u)]'],
@@ -1066,10 +1087,10 @@ describe('CE-4232: a coefficient whose type allows a number and a point', () => 
     // With no value, the zero of `w` is not known.
     expect(product.evaluate().has('D')).toBe(true);
     ce.assign('w', 4);
-    expect(product.evaluate().toString()).toBe('2u * w');
+    expect(product.evaluate().toString()).toBe('8u');
     expect(sum.evaluate().isValid).toBe(false);
     ce.assign('w', ce.box(['Tuple', 1, 2]));
-    expect(product.evaluate().toString()).toBe('2u * w');
+    expect(product.evaluate().toString()).toBe('(2u, 4u)');
     expect(sum.evaluate().toString()).toBe('(cos(u), 1)');
   });
 
@@ -1109,7 +1130,7 @@ describe('CE-4232: a coefficient whose type allows a number and a point', () => 
     expect(outer.evaluate().toString()).toBe('[(-sin(u), 2),(-sin(u), 2)]');
   });
 
-  test('a coefficient whose value has an effect is not evaluated', () => {
+  test('a coefficient whose value has an effect is evaluated once', () => {
     const ce = new ComputeEngine();
     let calls = 0;
     ce.declare('Eff', {
@@ -1126,9 +1147,8 @@ describe('CE-4232: a coefficient whose type allows a number and a point', () => 
     ce.assign('w', ce.symbol('p'));
     calls = 0;
     const d = ce.box(['D', ['Multiply', 'w', 'u'], 'u']).evaluate();
-    // The zero of `w` is not known.
-    expect(d.has('D')).toBe(true);
-    expect(calls).toBe(0);
+    expect(d.toString()).toBe('(1, 2)');
+    expect(calls).toBe(1);
   });
 });
 
@@ -1165,7 +1185,7 @@ print(D(sin([1, 2]) + j, j))`
     ['D(abs([1, 2]) + [j, j^2], j)', '[1,2j]'],
     ['let v = [1, 2]; D(v + j, j)', '[1,1]'],
     ['let v = [[1, 2], [3, 4]]; D(v + j, j)', '[[1,1],[1,1]]'],
-    ['let v = [1, 2]; D(v + j*v, j)', 'v'],
+    ['let v = [1, 2]; D(v + j*v, j)', '[1,2]'],
     ['f(u) = D(abs(u) + j, j); f([1, 2])', '[1,1]'],
     // The type of `u` does not say that it holds a list.
     ['f(u) = D([1, 2] + j*u, j); f([1, 2])', '[1,2]'],
@@ -1175,20 +1195,13 @@ print(D(sin([1, 2]) + j, j))`
       'f(u: broadcastable<number>) = D(abs([1, 2]) + j*u, j); f([3, 4])',
       '[[3,3],[4,4]]',
     ],
-    [
-      'f(u) = D(abs([1, 2]) + j*u[1], j); f([[3, 4], [5, 6]])',
-      'At([[3,4],[5,6]], 1)',
-    ],
-    [
-      'f(u) = D(abs([1, 2]) + (j*u if j > 0 else 0), j); f([3, 4])',
-      'If(0 < j, [3,4], 0)',
-    ],
+    ['f(u) = D(abs([1, 2]) + j*u[1], j); f([[3, 4], [5, 6]])', '[3,4]'],
     // A number that is read from a list does not give the shape of a list.
-    ['let w = [3, 4]; N(D([1, 2] + j*max(w), j))', '[max(w),max(w)]'],
-    ['let w = [3, 4]; D(abs([1, 2]) + j*max(w), j)', '[max(w),max(w)]'],
+    ['let w = [3, 4]; N(D([1, 2] + j*max(w), j))', '[4,4]'],
+    ['let w = [3, 4]; D(abs([1, 2]) + j*max(w), j)', '[4,4]'],
     // `w` holds a list of numbers, so `w[1]` is not a row and is copied to each
     // cell (CE-5375).
-    ['f(w) = D([1, 2] + j*w[1], j); f([3, 4])', '[At([3,4], 1),At([3,4], 1)]'],
+    ['f(w) = D([1, 2] + j*w[1], j); f([3, 4])', '[3,3]'],
     // A list is added to each row of a matrix.
     ['D([[1, 2], [3, 4]] + [j, j^2], j)', '[[1,1],[2j,2j]]'],
     ['D(abs([[1, 2], [3, 4]]) + [j, j^2], j)', '[[1,1],[2j,2j]]'],

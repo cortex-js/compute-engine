@@ -117,32 +117,17 @@ that binds nothing in the call (`max(pi, pi)`), and `undefined` for a call of
 a name that is not a library operator. The function does not see the
 bindings of the program: call it only for a call whose callee the program
 does not define. A `limit`, `nLimit`, `nd` or `nIntegrate` that does not
-write its variable binds the variable that the engine chooses, in its first
+write its variable binds the parameter of the function, in its first
 operand only: `limit(sin(h)/h, 0)` gives `[{ name: "h", operands: [0] }]`.
-The engine can read values already installed by an earlier program or the
-host, so its choice can depend on that state. When `L` already holds
-`[1, 2]`, the variable of `limit(total(L)*t, 0)` is `t`, because `L` is a
-list. The engine does not choose a `const` name. A host that knows the names the program binds at the
-call gives them as a fifth argument,
-`binderSitesOf(ce, call, source, undefined, (name) => …)`: when such a name
-comes first and other names follow, the result is `[]`. Without it, the
-result for this call is `[{ name: "L", operands: [0] }]`. A host that also
-knows how the program declares such a name gives a sixth argument, a
-function that returns a `ProgramDeclaration` for the name, or `undefined`:
-`{ constant, annotated, value, boxedEarly }`, for a `let` or `const` at the
-top level of the program that no other statement writes. `constant` is
-`true` for a `const`, `annotated` is `true` when the statement has a type
-annotation, `value` is the raw initializer, and `boxedEarly` is `true` when
-the call is boxed before value declarations have executed. Every occurrence
-in a `Program` has this timing, including direct top-level statements and
-function bodies: the whole program is prepared before its first statement
-runs. Constness is already known, so the helper excludes a `const` name
-without evaluating its initializer. A mutable variable's execution value is
-unavailable during that preparation, even when its declaration appears
-earlier in the text; an annotation does not supply that value. The helper
-leaves a value-dependent choice undecided rather than predicting execution.
-For a host that really boxes a call after the relevant declarations have
-executed, `boxedEarly: false` allows the later-value evidence instead.
+The parameter is the one name written in that operand, with or without a
+value; a constant and a function are not parameters. With another number of
+names the call is an error, and the result is `[]`. A host that knows the
+names the program binds at the call gives them as a fifth argument,
+`binderSitesOf(ce, call, source, undefined, (name) => …)`, and a sixth
+argument, a function that returns a `ProgramDeclaration` for such a name, or
+`undefined`: `{ constant, value }`, for a `let` or `const` that no other
+statement of the program writes. `constant` is `true` for a `const`, and
+`value` is the raw initializer.
 
 ### Sites of the names of a program
 

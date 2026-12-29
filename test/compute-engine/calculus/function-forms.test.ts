@@ -76,7 +76,7 @@ describe('a function alone supplies the variable', () => {
     ],
     ['Limit(f, 2)', (f) => ['Limit', f, 2], SQUARE, 'f', '4'],
     // The function supplies the variable, so `a` is the point.
-    ['Limit(f, a, 1)', (f) => ['Limit', f, 'a', 1], SQUARE, 'f', 'a^2'],
+    ['Limit(f, 2, 1)', (f) => ['Limit', f, 2, 1], SQUARE, 'f', '4'],
     ['Solve(h)', (f) => ['Solve', f], ROOTS, 'h', '[2,-2]'],
     ['NSolve(h)', (f) => ['NSolve', f], ROOTS, 'h', '[2,-2]'],
     ['Solve(equation)', (f) => ['Solve', f], EQUATION, 'q', '[2,-2]'],
@@ -113,25 +113,30 @@ describe('a function alone supplies the variable', () => {
   });
 
   // A function of several parameters does not say which one is the variable.
-  test.each<[Json, string]>([
-    [['D', 'g'], 'D(g)'],
-    [['Integrate', 'g'], 'int(g)'],
-    [['Limit', 'g', 1], 'lim_(x -> 1) g(x)'],
-    [['Solve', 'g'], 'Solve(g)'],
-    [['D', PRODUCT], 'D((a, b) => a^2 * b)'],
-    [['Solve', PRODUCT], 'Solve((a, b) => a^2 * b)'],
-  ])('several parameters stay unevaluated: %j', expectValue);
+  test.each<[Json]>([
+    [['D', 'g']],
+    [['Integrate', 'g']],
+    [['Limit', 'g', 1]],
+    [['Solve', 'g']],
+    [['D', PRODUCT]],
+    [['Solve', PRODUCT]],
+  ])('several parameters are an error: %j', (expr) => {
+    expect(engine().box(expr).evaluate().toString()).toContain(
+      'unexpected-argument'
+    );
+  });
 });
 
 describe('a formula keeps its reading', () => {
   test.each<[Json, string]>([
     [['D', ['f', 'x'], 'x'], '2x'],
-    [['D', ['Power', 'x', 3]], '3x^2'],
+    // With no variable, the expression is read as a function of its names.
+    [['D', ['Power', 'x', 3]], '(x) => 3x^2'],
     [['D', 'f', 'x'], '2x'],
     [['D', 'p', 'x'], '6x'],
-    [['D', 'p'], '6x'],
     [['Integrate', ['Power', 'x', 2], 'x'], '1/3 * x^3'],
-    [['Integrate', SQUARE, 't'], '1/3 * t^3'],
+    // The antiderivative is taken at the value of `t`, which is 5.
+    [['Integrate', SQUARE, 't'], '125/3'],
     [
       ['Integrate', ['Function', ['Multiply', 'x', 'y'], 'x', 'y'], 'x', 'y'],
       '1/4 * x^2 * y^2',
@@ -139,7 +144,6 @@ describe('a formula keeps its reading', () => {
     [['Limit', ['Power', 'x', 2], 'x', 3], '9'],
     [['Solve', ['Subtract', ['Power', 'x', 2], 4], 'x'], '[2,-2]'],
   ])('%j', async (expr, expected) => {
-    // Here the variable `t` of the written form has no value.
     const ce = engine();
     expect(ce.box(expr).evaluate().toString()).toBe(expected);
   });

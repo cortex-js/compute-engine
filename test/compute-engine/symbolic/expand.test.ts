@@ -293,8 +293,12 @@ describe('a derivative written in the operand of a transformer (CE-4072)', () =>
     expect(run('[expand(D(x^2, x)) for x in 1..3]')).toBe('[2,4,6]');
   });
 
+  test('a derivative in the name of a constant is taken at its value', () => {
+    // `3i^2` is `-3`.
+    expect(run('expand(D(i^3, i) + x)')).toBe('x - 3');
+  });
+
   test('a derivative that has no value stays as it is', () => {
-    expect(run('expand(D(i^3, i) + x)')).toBe('x + D(i^3, i)');
     expect(run('polynomialDegree(D(f(x), x) * x, x)')).toBe(
       'PolynomialDegree(D(f(x), x) * x, x)'
     );
@@ -391,14 +395,17 @@ let x = 5
     );
   });
 
-  test('a limit that does not name its variable takes it from the formula', () => {
+  test('a limit of a stored formula', () => {
     const ce = new ComputeEngine();
     ce.assign('p', ce.parse('(x+k)^2'));
     ce.assign('k', 3);
     ce.assign('x', 5);
-    // The variable is `k`, the first symbol of the value of `p`.
-    expect(ce.expr(['Expand', ['Limit', 'p', 1]]).evaluate().re).toBe(36);
-    expect(ce.expr(['Expand', ['Limit', 'p', 1, -1]]).evaluate().re).toBe(36);
+    const limit = (...ops: any[]) =>
+      ce.expr(['Expand', ['Limit', 'p', ...ops]] as any).evaluate();
+    expect(limit('x', 1).re).toBe(16);
+    expect(limit('k', 1).re).toBe(36);
+    // No variable is named, and a formula is not a function.
+    expect(limit(1).isValid).toBe(false);
   });
 
   test('a call under a binder of a variable that it reads has the same value', () => {
@@ -596,7 +603,7 @@ describe('CE-1307: the expansion of a power of a sum has a bound on its terms', 
     const result = ce
       .parse('\\int (x^{65536}+1)^{65536} e^{x}\\,dx')
       .evaluate();
-    expect(result.op1!.operator).toBe('Integrate');
+    expect(result.operator).toBe('Integrate');
   });
 
   test('the integral of a polynomial of low degree times e^x still has a closed form', () => {

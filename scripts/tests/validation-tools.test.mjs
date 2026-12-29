@@ -331,7 +331,7 @@ test('doctor reports missing dependencies and keeps shared tools optional', (t) 
     export const root = process.cwd();
     export const helper = name => root + '/' + name;
     export const checkout = () => ({ linked: false });
-    export const git = () => '.husky/_';
+    export const git = () => '.husky';
   `);
   write(dir, 'package.json', JSON.stringify({
     engines: { node: '>=26.13.0' }, devDependencies: { required: '1' },

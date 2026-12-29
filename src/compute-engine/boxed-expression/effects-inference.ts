@@ -2924,7 +2924,18 @@ function collectNestedLiteralWrites(
     }
     return;
   }
-  for (const op of ops) collectNestedLiteralWrites(op, out, skip, seen);
+  // The formula of `limit(e, x, a)` runs during the call, as the body does.
+  const formula =
+    activeQuotationOperands(expr)?.formula && isFunction(ops[0], 'Function')
+      ? ops[0]
+      : undefined;
+  for (const op of ops)
+    collectNestedLiteralWrites(
+      op,
+      out,
+      op === formula ? new Set([...skip, formula]) : skip,
+      seen
+    );
 }
 
 /** Collect, as {@link collectWritesMasked} does under the mask `mask`, the
@@ -3312,7 +3323,10 @@ class Walker {
       if (reads !== undefined) {
         if (reads.unknownRules) this.noteContributorEffects('any');
         if (reads.predicates) this.projectOperands('Rule', reads.predicates, 0);
-        for (const arg of reads) this.visit(arg, ctx);
+        for (const arg of reads)
+          if (reads.literal && arg === reads.literal.op1)
+            this.expandLiteral(reads.literal);
+          else this.visit(arg, ctx);
         return;
       }
     }
@@ -3336,21 +3350,17 @@ class Walker {
     // call of its first operand.
     if (appliesFirstOperand(head)) {
       let unresolved = false;
-      // A derivative `Derivative(f, n…)` or `D(f)`, or an antiderivative
-      // `Integrate(f)`, evaluates at most `f` (its closed form, or a
-      // stencil or a quadrature of `f`): its call has the
+      // A derivative `Derivative(f, n…)` evaluates at most `f` (its closed
+      // form, or a stencil of `f` near the argument): its call has the
       // effects of a call of `f`, at any order and depth of nesting. A
       // `Derivative` of the author's own is a computed callee, and so is a
       // node that is not canonical: its head is bound to no definition, and
       // a parameter of the walk can shadow the library operator.
       let callee = expr.ops[0];
       while (
-        isFunction(callee) &&
-        (callee.operator === 'Derivative' ||
-          ((callee.operator === 'D' || callee.operator === 'Integrate') &&
-            callee.nops === 1)) &&
+        isFunction(callee, 'Derivative') &&
         callee.isCanonical &&
-        isLibraryOperator(callee, callee.operator) &&
+        isLibraryOperator(callee, 'Derivative') &&
         callee.nops > 0
       ) {
         for (const order of callee.ops.slice(1)) this.visit(order, ctx);
@@ -4087,7 +4097,10 @@ class Walker {
 
   /** Contribution of applying the named head `name`. True when the name has no
    * definition. */
-  private applyNamed(name: string | undefined, occurrence?: Expression): boolean {
+  private applyNamed(
+    name: string | undefined,
+    occurrence?: Expression
+  ): boolean {
     if (name === undefined) return false;
 
     // A parameter shadows any same-named operator.
@@ -5593,7 +5606,10 @@ function valueSignatureOf(
   // already had an effect (`random`) read the effects of the arrow as a
   // contract and did not see a `scope` effect that a later conformance of
   // `speak` gave to `g`.
-  if (def.value.inferredType && storedFunctionLiteral(ce, name, def) !== undefined)
+  if (
+    def.value.inferredType &&
+    storedFunctionLiteral(ce, name, def) !== undefined
+  )
     return undefined;
   const t = def.value.type?.type;
   const stated = signatureEffects(t as Type | undefined);

@@ -530,7 +530,13 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         }
         // ln(x^n) -> n*ln(|x|) when n is even — sound for every real x (SYM
         // P0-2); requires a real-eligible base (bail on declared complex, D4).
-        if (exp.isEven === true && isEligibleRealRewrite(base)) {
+        if (
+          (exp.isEven === true ||
+            (exp.isRational === true &&
+              exp.numerator.isEven === true &&
+              exp.denominator.isOdd === true)) &&
+          isEligibleRealRewrite(base)
+        ) {
           return {
             value: exp.mul(ce._fn('Ln', [ce._fn('Abs', [base])])),
             because: 'ln(x^n) -> n*ln(|x|) when n even',

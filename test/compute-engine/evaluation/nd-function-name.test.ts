@@ -30,10 +30,12 @@ describe('ND of a function given by its name', () => {
     expect(ce.box(['ND', 'F', 2]).N().re).toBeCloseTo(12, 7);
   });
 
-  test('a symbol that holds a number stays the body of a constant function', () => {
+  test('a symbol that holds a number is not the name of a function', () => {
     const ce = new ComputeEngine();
     ce.assign('y', 5);
-    expect(ce.box(['ND', 'y', 1]).N().re).toBeCloseTo(0, 9);
+    expect(ce.box(['ND', 'y', 1]).N().toString()).toContain(
+      '"incompatible-type", "function"'
+    );
   });
 
   test('a symbol declared `function` with no value stays unevaluated', () => {

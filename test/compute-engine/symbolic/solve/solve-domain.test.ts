@@ -1039,15 +1039,22 @@ describe('SOLVE OVER A DOMAIN — a root list is given only when it is complete'
     expectRoots(f, actual);
   });
 
+  // The value of a haversine is `(1 - cos(x))/2`.
+  test('(x - 1)·Haversine(x) over [0.5, 20]', () => {
+    const f = ['Multiply', ['Subtract', 'x', 1], ['Haversine', 'x']];
+    const roots = solutions(
+      solveIn(f as MathJsonExpression, ['Interval', 0.5, 20])
+    );
+    expect(roots).toEqual([
+      1,
+      ...[2, 4, 6].map((k) => expect.closeTo(k * Math.PI, 9)),
+    ]);
+  });
+
   // The root finder does not give all the roots of an equation with a
   // function such as `BesselJ` or `Sinc`, and the scan cannot check it. The
   // results were `[1]`.
   test.each([
-    [
-      '(x - 1)·Haversine(x) over [0.5, 20]',
-      ['Multiply', ['Subtract', 'x', 1], ['Haversine', 'x']],
-      ['Interval', 0.5, 20],
-    ],
     [
       '(x - 1)·Sinc(x) over [0.5, 20]',
       ['Multiply', ['Subtract', 'x', 1], ['Sinc', 'x']],
@@ -2903,9 +2910,7 @@ describe('SOLVE — a condition that is not decided at a root (CE-4607)', () => 
     executeEpsil(new ComputeEngine(), source).value.toString();
 
   test('the value of the parameter decides the condition', () => {
-    expect(run('let c = 0\nlet r = Solve([x == c, x > 1], x)\nr')).toBe(
-      '[NaN]'
-    );
+    expect(run('let c = 0\nlet r = Solve([x == c, x > 1], x)\nr')).toBe('[]');
     expect(run('let c = 3\nlet r = Solve([x == c, x > 1], x)\nr')).toBe('[3]');
   });
 

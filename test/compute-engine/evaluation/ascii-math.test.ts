@@ -402,9 +402,7 @@ describe('BIG OPERATORS', () => {
   });
 
   it('should serialize Integrate with expression body', () => {
-    expect(check('\\int x^2 \\, dx')).toMatchInlineSnapshot(
-      `Apply(int(x^2 dx), x)`
-    );
+    expect(check('\\int x^2 \\, dx')).toMatchInlineSnapshot(`int(x^2 dx)`);
   });
 });
 

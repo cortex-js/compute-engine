@@ -10,7 +10,10 @@ import {
   compileEpsil,
   compileHostProgram,
 } from '../../src/epsil/compile-program.js';
-import { coreMonicSolve, coreNSolve } from '../../src/epsil/machine-core-calls.js';
+import {
+  coreMonicSolve,
+  coreNSolve,
+} from '../../src/epsil/machine-core-calls.js';
 
 function program(source: string, inputs: Record<string, 'real'> = {}) {
   const result = compileEpsil(source, { structured: true, inputs });
@@ -238,7 +241,7 @@ test.each([
 
 test.each([
   'integrate(exp(x),x)',
-  'integrate(exp(exp(x)),(x,0,1))',
+  'integrate(exp(sin(x)),(x,0,1))',
   'integrate(sqrt(-x),(x,0,1))',
   'integrate(x,(x,0,random()))',
   'integrate(random()*x,(x,0,1))',
@@ -262,8 +265,14 @@ test('the seven consecutive definite integral checks in symbolic calculus', () =
     'utf8'
   );
   const section =
-    source.slice(source.indexOf('let passed'), source.indexOf('function checkNear')) +
-    source.slice(source.indexOf('check("definite x^2"'), source.indexOf('// Numerical cross-check')) +
+    source.slice(
+      source.indexOf('let passed'),
+      source.indexOf('function checkNear')
+    ) +
+    source.slice(
+      source.indexOf('check("definite x^2"'),
+      source.indexOf('// Numerical cross-check')
+    ) +
     '\n[called, passed, length(failures)]';
   expect(reference(section).toString()).toBe('[7,7,0]');
   const logs: string[] = [];
@@ -279,8 +288,13 @@ test('chemistry computes the acid concentration through the linked solver', () =
     'utf8'
   );
   const section =
-    source.slice(source.indexOf('function weakAcidH'), source.indexOf('// Python: pH of')) +
-    '\n' + line('chemistry', 'pH(h) =') + '\npH(weakAcidH(1.8e-5, 0.1))';
+    source.slice(
+      source.indexOf('function weakAcidH'),
+      source.indexOf('// Python: pH of')
+    ) +
+    '\n' +
+    line('chemistry', 'pH(h) =') +
+    '\npH(weakAcidH(1.8e-5, 0.1))';
   const expected = reference(section).N().re;
   expect(expected).toBeCloseTo(2.8752770615501357, 12);
   const unit = program(section);
@@ -304,9 +318,9 @@ test.each([
   'let a=2\nnSolve(x^4+0*x^3-5*x^2+0*x+evaluate(a)==0,x)',
   'let a=1\nnSolve(x^5+0*x^4+0*x^3+0*x^2-4*x+evaluate(a)==0,x)',
 ])('keeps Core root order and multiplicity in %s', (source) => {
-  const roots = reference(source).N().ops!.map((x) =>
-    x.im === 0 ? x.re : new Complex(x.re, x.im)
-  );
+  const roots = reference(source)
+    .N()
+    .ops!.map((x) => (x.im === 0 ? x.re : new Complex(x.re, x.im)));
   const unit = program(source);
   expect(unit.services).toEqual(['monicSolve']);
   const entry = unit.link({ monicSolve: coreMonicSolve });
@@ -341,7 +355,9 @@ test('a polynomial provider fault preserves the prefix and the solver site', () 
   const monicSolve = jest.fn(() => [NaN]);
   const entry = unit.link({ log, monicSolve });
   expect(() => entry.run({ a: 1, b: 1 })).toThrow(
-    expect.objectContaining({ range: [source.indexOf(livePolynomial), source.length] })
+    expect.objectContaining({
+      range: [source.indexOf(livePolynomial), source.length],
+    })
   );
   expect(log).toHaveBeenCalledTimes(1);
   expect(monicSolve).toHaveBeenCalledTimes(1);
@@ -355,9 +371,12 @@ test.each([
   'solve(x^2+evaluate(a)*x-evaluate(b)==0,x ∈ realNumbers)',
   'solve(x^2+evaluate(a)*y-evaluate(b)==0,x)',
 ])('declines an unverified live polynomial in %s', (source) => {
-  expect(compileEpsil(source, {
-    structured: true, inputs: { a: 'real', b: 'real' },
-  }).kind).toBe('declined');
+  expect(
+    compileEpsil(source, {
+      structured: true,
+      inputs: { a: 'real', b: 'real' },
+    }).kind
+  ).toBe('declined');
 });
 
 test('overflow fails at the equation before invoking the service', () => {

@@ -250,11 +250,11 @@ describe('CE-4437: a type that an earlier read wrote does not end a set of draws
   });
 
   test.each([
-    ['an impure list keeps its elements', ['Random'], true],
-    ['a pure list does not keep its elements', 'k', false],
-  ] as [string, MathJsonExpression, boolean][])(
+    ['an impure list keeps its elements', ['Random']],
+    ['a pure list keeps its elements too', 'k'],
+  ] as [string, MathJsonExpression][])(
     '%s without the type that an earlier read wrote',
-    (_name, term, kept) => {
+    (_name, term) => {
       const ce = new ComputeEngine();
       ce.assign(
         'f',
@@ -267,7 +267,7 @@ describe('CE-4437: a type that an earlier read wrote does not end a set of draws
         ce.function('Sum', [m]),
       ]).evaluate();
       expect(peekElementMemo(l)?.complete).toBe(true);
-      expect(peekElementMemo(m)?.complete).toBe(kept ? true : undefined);
+      expect(peekElementMemo(m)?.complete).toBe(true);
     }
   );
 

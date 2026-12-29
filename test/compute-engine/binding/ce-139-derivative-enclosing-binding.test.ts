@@ -121,7 +121,8 @@ describe('CE-139: D and Integrate over a variable with a list binding', () => {
     ce.assign('g', ce.box(['List', 1, 2]));
     expect(typeAndValue(ce, ['Tuple', ['D', ['Power', 'g', 2], 'g']])).toEqual({
       type: 'tuple<list<number> | number>',
-      value: '(2g)',
+      // 2g at g = [1, 2]
+      value: '([2,4])',
       valueFitsType: true,
     });
     expect(typeAndValue(ce, ['D', ['Multiply', 3, 'g'], 'g'])).toEqual({
@@ -198,15 +199,9 @@ describe('CE-139: compiled D and Integrate over a variable with a list binding',
       ]);
     const d = apply('D');
     const run = compile(d, { to: 'javascript', fallback: false }).run!;
-    for (const v of [
-      [1.5, -2, 0.25],
-      [3],
-      [0, 1, 2, 3],
-    ]) {
+    for (const v of [[1.5, -2, 0.25], [3], [0, 1, 2, 3]]) {
       ce.assign('v', ce.box(['List', ...v]));
-      expect(JSON.stringify(run({ v } as never))).toBe(
-        d.evaluate().toString()
-      );
+      expect(JSON.stringify(run({ v } as never))).toBe(d.evaluate().toString());
     }
     expect(() =>
       compile(apply('Integrate'), { to: 'javascript', fallback: false })

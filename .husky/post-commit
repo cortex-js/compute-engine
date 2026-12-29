@@ -1,4 +1,5 @@
-# Husky owns core.hooksPath; preserve machine-local post-commit integrations.
+#!/bin/sh
+# `core.hooksPath` is `.husky`; preserve machine-local post-commit integrations.
 common_dir=$(git rev-parse --path-format=absolute --git-common-dir) || exit 0
 hook="$common_dir/hooks/post-commit"
 if [ -x "$hook" ]; then

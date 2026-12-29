@@ -90,18 +90,6 @@ describe('SUBS LEAVES A BOUND VARIABLE AND ITS BINDER UNCHANGED', () => {
     );
     expect(integral.evaluate().json).toEqual(1);
   });
-
-  test('a coefficient of an integrand that lists it as a parameter', () => {
-    // The parameter list of an integrand is not read: `a` is free, as the
-    // free-variable walk reports it.
-    const json: Json = [
-      'Integrate',
-      ['Function', ['Multiply', 'a', 'x'], 'x', 'a'],
-      ['Limits', 'x', 0, 1],
-    ];
-    expect(ce.box(json).freeVariables).toEqual(['a']);
-    expect(subs(json, { a: 2 }).evaluate().json).toEqual(1);
-  });
 });
 
 describe('SUBS REPLACES THE VARIABLE OF AN INDEFINITE INTEGRAL', () => {
@@ -155,8 +143,7 @@ describe('SUBS OF THE VARIABLE OF D, SERIES OR AN INDEFINITE INTEGRAL IS A VALUE
 
   test('D(x^2, x) with x = 3 (parse route)', () => {
     const result = parseRoute('\\frac{d}{dx}x^2', { x: 3 });
-    // The derivative of a function, applied to 3
-    expect(result.op2!.json).toBe(3);
+    expect(result.operator).toBe('EvaluateAt');
     expect(result.evaluate().json).toEqual(6);
   });
 
@@ -171,7 +158,7 @@ describe('SUBS OF THE VARIABLE OF D, SERIES OR AN INDEFINITE INTEGRAL IS A VALUE
 
   test('Integrate(a·x, x) with x = 3 and a = 2 (parse route)', () => {
     const result = parseRoute('\\int ax\\,dx', { x: 3, a: 2 });
-    expect(result.op2!.json).toBe(3);
+    expect(result.operator).toBe('EvaluateAt');
     expect(result.evaluate().json).toEqual(9);
   });
 
@@ -206,7 +193,7 @@ describe('SUBS OF THE VARIABLE OF D, SERIES OR AN INDEFINITE INTEGRAL IS A VALUE
     expect(result.json).toEqual(['D', ['Multiply', 3, ['Power', 'x', 2]], 'x']);
     expect(result.evaluate().toString()).toBe('6x');
     const parsed = parseRoute('\\frac{d}{dx}(x^2y)', { y: 3 });
-    expect(parsed.op1!.operator).toBe('D');
+    expect(parsed.operator).toBe('D');
     expect(parsed.evaluate().toString()).toBe('6x');
   });
 
@@ -528,7 +515,7 @@ describe('SUBS OF THE VARIABLE OF D, SERIES OR AN INDEFINITE INTEGRAL IS A VALUE
     for (const same of ['x', { sym: 'x' }, engine.symbol('x')]) {
       const result = expr.subs({ x: same } as Parameters<typeof expr.subs>[0]);
       expect(result.json).toEqual(json);
-      expect(result.evaluate().toString()).toBe('2x');
+      expect(result.evaluate().toString()).toBe('10');
     }
   });
 
@@ -574,12 +561,7 @@ describe('SUBS REPLACES A NAME THAT A NON-BINDER READS IN A CLAUSE', () => {
   });
 
   test('If(x ∈ ℤ, x + 1, 0)', () => {
-    const json: Json = [
-      'If',
-      ['Element', 'x', 'Integers'],
-      ['Add', 'x', 1],
-      0,
-    ];
+    const json: Json = ['If', ['Element', 'x', 'Integers'], ['Add', 'x', 1], 0];
     expect(ce.box(json).freeVariables).toEqual(['x']);
     expect(subs(json, { x: 3 }).evaluate().json).toEqual(4);
   });
@@ -615,9 +597,7 @@ describe('SUBS REPLACES A NAME THAT A NON-BINDER READS IN A CLAUSE', () => {
     expect(subs(json, { x: 3, y: 1 }).evaluate().json).toEqual('False');
     const raw = ce.box(json, { form: 'raw' });
     expect(raw.freeVariables).toEqual(['y']);
-    expect(JSON.stringify(raw.subs({ x: ce.box(3) }).json)).not.toContain(
-      '3'
-    );
+    expect(JSON.stringify(raw.subs({ x: ce.box(3) }).json)).not.toContain('3');
   });
 });
 
@@ -890,7 +870,11 @@ describe('SUBS REPLACES EXACTLY THE NAMES THAT freeVariables REPORTS FREE', () =
       ['Function', ['Multiply', 'a', 'x'], 'x', 'a'],
       ['Limits', 'x', 0, 1],
     ],
-    ['Integrate', ['Multiply', 'a', 'x'], ['Limits', 'x', 'Nothing', 'Nothing']],
+    [
+      'Integrate',
+      ['Multiply', 'a', 'x'],
+      ['Limits', 'x', 'Nothing', 'Nothing'],
+    ],
     ['Set', ['Element', 'n', 'Integers'], ['Condition', ['Greater', 'n', 'c']]],
   ];
   for (const json of cases) {

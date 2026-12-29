@@ -124,7 +124,7 @@ describe('JUXTAPOSITION ON A HEAD WITH NO TYPE INFORMATION', () => {
       // integral as a constant.
       const ce = new ComputeEngine();
       expect(ce.parse('\\int f(x) g(x) dx').evaluate().toString()).toBe(
-        'Apply(int(g(x) * f(x) dx), x)'
+        'int(g(x) * f(x) dx)'
       );
     });
   });
@@ -925,8 +925,7 @@ describe('a group after a subscript on a function', () => {
     // The value of `h_1` is a function: the values are its arguments.
     expect(value(cases, 'h_1(3,4)')).toBe('43');
     expect(value(cases, 'h_1(3,4)^2')).toBe('1849');
-    const h1 = cases.parse('h_1(x,4)').json;
-    expect(cases.box(['D', h1, 'x']).evaluate().toString()).toBe('1');
+    expect(value(cases, '\\frac{d}{dx} h_1(x,4)')).toBe('1');
     expect(value(cases, 'h_1(x,y)')).toBe('x + 10y');
   });
 

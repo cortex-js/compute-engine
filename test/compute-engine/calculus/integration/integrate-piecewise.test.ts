@@ -122,10 +122,12 @@ describe('FINITE REAL PIECEWISE INTEGRALS', () => {
     ).toBe(1);
   });
 
-  test('random branch boundaries are not sampled to construct a partition', () => {
-    expect(
-      integrate(['If', ['Less', 'x', ['Random']], 1, 2]).has('Integrate')
-    ).toBe(true);
+  // The formula is evaluated once, so there is one random number `r`, and the
+  // integral is `2 - r`.
+  test('a random branch boundary is drawn once', () => {
+    const value = integrate(['If', ['Less', 'x', ['Random']], 1, 2]).re;
+    expect(value).toBeGreaterThan(1);
+    expect(value).toBeLessThanOrEqual(2);
   });
 
   test('a pole in an active branch is not hidden by splitting', () => {
@@ -250,10 +252,8 @@ describe('FINITE REAL PIECEWISE INTEGRALS', () => {
       evaluate: ([t], { engine }) => t.add(engine.One),
     });
     expect(
-      integrate(['If', ['Greater', ['Sin', 'x'], 0], 1, 0], -2, 2, ce).has(
-        'Integrate'
-      )
-    ).toBe(true);
+      integrate(['If', ['Greater', ['Sin', 'x'], 0], 1, 0], -2, 2, ce).json
+    ).toBe(3);
   });
 
   test('shifted periodic roots and tangent contacts are all included', () => {
@@ -545,7 +545,7 @@ describe('A PIECEWISE INTEGRAND WITH A NOTHING BRANCH', () => {
       expect(e.evaluate().toString()).toBe(
         'Error(ErrorCode("incompatible-type", "number", "nothing"), "Nothing")'
       );
-      expect(e.N().isNaN).toBe(true);
+      expect(e.N().operator).toBe('Error');
     }
   });
 });

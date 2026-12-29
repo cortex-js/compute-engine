@@ -4087,10 +4087,6 @@ function establishedAntiderivativeInRadians(
     const inner = fn.evaluate();
     if (!isFunction(inner, 'Integrate')) return antiderivative(inner, index);
   }
-  if (isFunction(fn, 'Apply') && isFunction(fn.op1, 'Integrate')) {
-    const inner = fn.evaluate();
-    if (!inner.isSame(fn)) return antiderivative(inner, index);
-  }
 
   // Same treatment for a transformer head (`∫ Simplify(f) dx`, e.g. from the
   // pipeline `f |> Simplify |> Integrate`): the transformation is a
@@ -5225,6 +5221,16 @@ function establishedAntiderivativeInRadians(
   if (isFunction(fn, 'Cos') && sym(fn.op1) === index) {
     // ∫cos(x) dx = sin(x)
     return ce.expr(['Sin', ce.symbol(index)]);
+  }
+
+  // ∫ln|x| dx = x·ln|x| - x, also for a negative x
+  if (
+    isFunction(fn, 'Ln') &&
+    isFunction(fn.op1, 'Abs') &&
+    sym(fn.op1.op1) === index
+  ) {
+    const x = ce.symbol(index);
+    return x.mul(fn).sub(x);
   }
 
   if (isFunction(fn, 'Ln') && sym(fn.op1) === index) {

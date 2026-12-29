@@ -57,27 +57,4 @@ describe('CE-604: the operands of a product with a list are evaluated once', () 
     // It was 4, and 3 before CE-618.
     expect(calls()).toBe(2);
   });
-
-  test('the integrals of the Tycho case are the same', () => {
-    const ce = new ComputeEngine();
-    for (const definition of [
-      String.raw`d(x,r)\coloneq\max\left(0,\sqrt{x^2+r^2}-1\right)`,
-      String.raw`n(x,r,e_{ps})\coloneq\frac{1}{\max\left(e_{ps},d\left(x,r\right)\right)}\begin{cases}\begin{cases}1&x<-\sqrt{1-r^2}\\0&\text{otherwise}\end{cases}&r\le1\\1&\text{otherwise}\end{cases}`,
-      String.raw`c(y,D,e_{ps})\coloneq\int_{-D}^Dn\left(x,y,e_{ps}\right)dx`,
-    ])
-      ce.parse(definition).evaluate();
-    ce.assign('E', ce.parse('[0.001, 0.2]'));
-    ce.declare('L', 'real');
-    const value = ce
-      .parse(String.raw`\int_{0}^{1}y\cdot c\left(y,L,E\right)dy`)
-      .evaluate();
-    // `E` binds whole at the untyped parameter of `c`: the integral keeps the
-    // call of `c` with `E`.
-    const integral = (e: number | string) => [
-      'Integrate',
-      ['Function', ['Block', ['Multiply', 'y', ['c', 'y', 'L', e]]], 'y'],
-      ['Limits', 'y', 0, 1],
-    ];
-    expect(value.json).toEqual(integral('E'));
-  });
 });

@@ -6,7 +6,7 @@ import {
   stripMissingFromType,
 } from '../../common/type/utils.js';
 import { checkDeadline } from '../../common/interruptible.js';
-import { isSubtype } from '../../common/type/subtype.js';
+import { isSubtype, provablyDisjoint } from '../../common/type/subtype.js';
 import {
   implicitCompile,
   implicitCompileNumeric,
@@ -16,7 +16,6 @@ import type {
   IComputeEngine as ComputeEngine,
   Expression,
   RuleSteps,
-  Scope,
 } from '../global-types.js';
 import { isFunction, isNumber, isSymbol, sym } from './type-guards.js';
 import {
@@ -32,7 +31,7 @@ import {
   isRestriction,
   restrictionParts,
 } from './conditional-value.js';
-import { implicitVariableCandidatesAsWritten } from './implicit-variable-rule.js';
+import { implicitFunction } from './implicit-function.js';
 import {
   namesReadByCalledFunctions,
   readValuesAndCalls,
@@ -82,11 +81,7 @@ import { halfTurnAngle } from './trigonometry.js';
 import { searchMayStillMatch } from '../collection-utils.js';
 import { isFiniteCount, smallCount } from './collection-count.js';
 import { solverDomain, variableItems } from './quotation.js';
-import {
-  bundledUnknowns,
-  constantUnknowns,
-  isReadAsConstant,
-} from './constant-unknown.js';
+import { bundledUnknowns, isReadAsConstant } from './constant-unknown.js';
 
 /**
  * Inequality relational operators. A univariate `Solve` of one of these is
@@ -147,12 +142,21 @@ function holdsNonEquation(
 
 /**
  * Whether `item` of a `Solve` equation list is a plain expression that is
- * read as `item = 0`: an expression of type `number` that is not an `Equal`.
- * The single-equation case uses the same test on its equation. A relation or
- * a predicate has type `boolean`, so it is not a plain expression.
+ * read as `item = 0`: an expression that is not an `Equal` and that can be a
+ * number. The type of `x - y - 1` is not only `number` when `x` and `y` have no
+ * type. A relation or a predicate has type `boolean`, so it is not a plain
+ * expression.
  */
 function isPlainEquationExpression(item: Expression): boolean {
-  return item.operator !== 'Equal' && item.type.matches('number');
+  return (
+    item.operator !== 'Equal' && !provablyDisjoint(item.type.type, 'number')
+  );
+}
+
+/** Whether the solver can find the roots of `eq`: an equation, or an expression read as
+ * `eq = 0`. */
+function isEquationOrExpression(eq: Expression): boolean {
+  return isFunction(eq, 'Equal') || isPlainEquationExpression(eq);
 }
 
 /**
@@ -317,14 +321,6 @@ export interface SolveSpec {
   condition?: Expression;
 }
 
-// Infer from the prepared equation. Stored values of coefficients do
-// not contribute additional names.
-function implicitSolveUnknown(eq: Expression): string | undefined {
-  const names = implicitVariableCandidatesAsWritten(eq);
-  if (names.length === 1) return names[0];
-  return names.includes('x') ? 'x' : undefined;
-}
-
 /**
  * Canonicalize the operands of a `Solve` expression.
  *
@@ -335,27 +331,29 @@ function implicitSolveUnknown(eq: Expression): string | undefined {
  */
 export function canonicalSolve(
   ce: ComputeEngine,
-  ops: ReadonlyArray<Expression>
+  ops: ReadonlyArray<Expression>,
+  head: 'Solve' | 'NSolve' = 'Solve'
 ): Expression {
+  // An empty list names no variable.
+  if (ops.length === 2 && isFunction(ops[1], 'List') && ops[1].nops === 0)
+    ops = [ops[0]];
   if (ops.length === 1) {
-    // `Solve([i^2 = k, i ∈ 1..5])` names its unknown: `k` is a coefficient.
-    // When another name also has a domain, the evaluation reads the unknowns
-    // from the domains, as for `Solve([a + b = 2, a ∈ 1..3, b ∈ 1..3])`: the
-    // other name can be a parameter, which has a value by then.
-    const names = constantUnknowns(ops);
-    if (names.size > 0) {
-      const others = bundledUnknowns(ops[0]).some((x) => {
-        const name = sym(x);
-        return name !== undefined && !names.has(name);
-      });
-      if (others) return ce._fn('Solve', ops);
-      const unknowns = [...names].map((x) =>
-        ce.symbol(x, { canonical: false })
-      );
-      return ce._fn('Solve', [ops[0], ...unknowns]);
-    }
-    const unknown = implicitSolveUnknown(ops[0]);
-    return ce._fn('Solve', unknown ? [ops[0], ce.symbol(unknown)] : ops);
+    // `Solve([i^2 = k, i ∈ 1..5])` names its unknown.
+    const bundled = new Set(
+      bundledUnknowns(ops[0]).flatMap((x) => sym(x) ?? [])
+    );
+    if (bundled.size > 0)
+      return ce._fn('Solve', [
+        ops[0],
+        ...[...bundled].map((x) => ce.symbol(x, { canonical: false })),
+      ]);
+    // With no unknown, the operand is a function (`withFunctionForms()`).
+    const f = implicitFunction(ops[0], {
+      operator: head,
+      counts: [1],
+      takesNumbers: true,
+    });
+    return ce._fn('Solve', [f ?? ops[0].canonical]);
   }
 
   if (ops.length < 2) {
@@ -403,89 +401,6 @@ export function canonicalSolve(
   return ce._fn('Solve', [eq, ...specs]);
 }
 
-/**
- * The value of a `Solve` or an `NSolve` (`head`) with an unknown whose name is
- * read as a constant in the current scope (`constantUnknowns()`), or
- * `undefined` when it has no such unknown.
- *
- * The solver finds an unknown by its name, and the canonical form of
- * `i^2 = 4` is `-1 = 4`, so each such unknown gets a new name first, in the
- * operands `ops`, as written. `solve` gives the value for the new operands. A
- * root does not hold the unknown: `Solve(i^2 = 4, i)` is `[2, -2]`.
- *
- * The operator stays unevaluated, on its operands as written, when it has no
- * answer, or when the answer holds an unknown (`Solve([i + y = 3], [y, i])` is
- * `y = 3 - i`), because no expression of the caller can stand for it. It also
- * stays unevaluated when a function that the equation calls reads the name: it
- * reads the constant, and the solver reads the unknown there. An equation with
- * a `Parse` is not solved, because the names of its text are not known here.
- *
- * `written` is the scope where the call was written (`withWrittenScope()`): the
- * operands of an unevaluated call are not canonical, and their names, such as a
- * local of the function that returns the call, are resolved there.
- */
-export function solveForConstants(
-  ce: ComputeEngine,
-  head: 'Solve' | 'NSolve',
-  ops: ReadonlyArray<Expression>,
-  written: Scope | undefined,
-  solve: (ops: ReadonlyArray<Expression>) => Expression
-): Expression | undefined {
-  const names = constantUnknowns(ops);
-  if (names.size === 0) return undefined;
-  const [eq, ...specs] = ops;
-  const unevaluated = (first: Expression) =>
-    ce._fn(head, [first, ...specs], { scope: written });
-  if (eq.has('Parse')) return unevaluated(eq);
-
-  // The free names of the equation are declared around this scope, so that
-  // the roots can leave it.
-  const scope: Scope = {
-    parent: ce.context.lexicalScope,
-    bindings: new Map(),
-    noAutoDeclare: true,
-  };
-  return ce._inScope(scope, () => {
-    const renamed: Record<string, Expression> = {};
-    const original: Record<string, Expression> = {};
-    for (const name of names) {
-      const unknown = ce.temporaryName(name, eq, ...specs);
-      ce.declare(unknown, 'unknown');
-      renamed[name] = ce.symbol(unknown, { canonical: false });
-      original[unknown] = ce.symbol(name, { canonical: false });
-    }
-    // Each equation on its own: a `Set` with a domain, `{i^2 = 4, i ∈ 1..5}`,
-    // reads as a set-builder, which binds the name.
-    const equation = isFunction(eq, 'Set')
-      ? ce.function(
-          'Set',
-          eq.ops.map((op) => op.subs(renamed)),
-          { form: 'raw' }
-        )
-      : eq.subs(renamed);
-    const read = namesReadByCalledFunctions(equation.canonical);
-    if ([...names].some((name) => read.has(name))) return unevaluated(eq);
-
-    const result = solve([
-      equation,
-      ...specs.map((spec) => {
-        const x = spec.subs(renamed);
-        return isFunction(x, 'Element') ? x.canonical : x;
-      }),
-    ]);
-    if (isFunction(result, head)) {
-      // An operand that is not an equation is in the result with its error.
-      const first = result.op1;
-      return unevaluated(
-        first.isValid ? eq : first.subs(original, { canonical: false })
-      );
-    }
-    return Object.keys(original).some((unknown) => result.has(unknown))
-      ? unevaluated(eq)
-      : result;
-  });
-}
-
 /** Validate/canonicalize a single `Solve` spec operand. */
 function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
   if (sym(spec) !== undefined) return spec;
@@ -493,7 +408,7 @@ function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
   // Keep the name raw until evaluation, including under a domain.
   if (isFunction(spec, 'Element')) {
     // The canonical form of `i ∈ 1..5` holds the imaginary unit: it is made
-    // when the unknown has another name (`solveForConstants()`).
+    // when the unknown has another name.
     const name = sym(solverDomain(spec)?.op1);
     if (name !== undefined && isReadAsConstant(ce, name)) return spec;
     const c = spec.canonical;
@@ -512,7 +427,7 @@ function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
  * `number` (`x: integer`), the same types that `filterRootsByType()` in
  * `solve.ts` checks.
  */
-export function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
+function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
   const type = unknownType(ce, x).type;
   if (typeof type !== 'string' || (type !== 'number' && type !== 'unknown'))
     return true;
@@ -1131,22 +1046,9 @@ function solveReducedOperands(
     }
   }
 
-  // A deferred stage can still contain the topic placeholder. Resolve
-  // it before inferring an unknown from the reduced equation.
-  if (specs.length === 0) {
-    if (ceq.has('_')) {
-      const resolved = ceq.evaluate();
-      if (resolved.has('_')) return undefined; // still unresolved → inert
-      const equation = reduceSolveEquation(resolved.canonical);
-      if (equation === undefined) return undefined;
-      ceq = equation;
-    }
-    const unknown = implicitSolveUnknown(ceq);
-    if (unknown === undefined) return undefined;
-    specs = [{ unknown }];
-  }
+  // A call that names no unknown is a function (`withFunctionForms()`).
+  if (specs.length === 0) return undefined;
 
-  // The `_` placeholder resolved above can give a new `List` of equations.
   ceq = plainItemsAsEquations(ce, ceq);
 
   // Written coefficients stay shielded. Inlined functions and host calls
@@ -1288,7 +1190,7 @@ function solveForSpecs(
         roots = common;
       } else if (
         complexUnknown &&
-        (isFunction(ceq, 'Equal') || ceq.type.matches('number')) &&
+        isEquationOrExpression(ceq) &&
         hasExponentialOf(ceq, names[0])
       ) {
         // The unknown is in an exponent: the root templates give only the
@@ -1305,7 +1207,7 @@ function solveForSpecs(
         if (result === undefined) return undefined;
         if (result.periodic && conditioned) return undefined;
         roots = result.roots;
-      } else if (isFunction(ceq, 'Equal') || ceq.type.matches('number')) {
+      } else if (isEquationOrExpression(ceq)) {
         // An equation (or a bare expression read as `= 0`): the same two
         // steps as `ceq.solve()`, with the candidate statistics kept. An
         // empty root list is a decision only in some cases, see
@@ -2786,7 +2688,7 @@ export function partialRootListReason(
   if (stats.undecided && roots.length > 0) return 'undecided';
   if (holdsShadowingCall(eq)) return 'non-invertible';
   if (stats.userRule && roots.length > 0) return undefined;
-  if (!isFunction(eq, 'Equal') && !eq.type.matches('number')) return undefined;
+  if (!isEquationOrExpression(eq)) return undefined;
   if (equationHasNonInvertibleHead(eq, unknown)) return 'non-invertible';
   // A trig function of a periodic argument (`sin(sin(x))`): the root finder
   // can give only a part of the roots (`hasNestedPeriodicHead()`). The list
@@ -4516,8 +4418,7 @@ function alternativeRootFamilies(
   const others: Expression[] = [];
   if (!isFunction(alternatives)) return undefined;
   for (const alt of alternatives.ops) {
-    if (!isFunction(alt, 'Equal') && !alt.type.matches('number'))
-      return undefined;
+    if (!isEquationOrExpression(alt)) return undefined;
     const stats = {
       candidates: false,
       undecided: false,
@@ -5133,12 +5034,16 @@ function realFunction(
   rootFree: (lo: number, hi: number) => boolean;
 } {
   const rootFree = cellHasNoRootProof(ce, body, unknown);
-  const run = implicitCompileNumeric(ce, body, 'periodic-roots');
+  const run = implicitCompileNumeric(
+    ce,
+    ofRealVariable(body, unknown),
+    'periodic-roots'
+  ) as ((x: number) => number) | undefined;
   if (run !== undefined) {
     return {
       f: (x) => {
         try {
-          return run({ [unknown]: x });
+          return run(x);
         } catch {
           return NaN;
         }
@@ -5155,6 +5060,18 @@ function realFunction(
     compiled: false,
     rootFree,
   };
+}
+
+/** The function `x ↦ body` of a real `x`, to compile: the unknown of an equation can
+ * have no type, and the compiler refuses an input with no type. */
+function ofRealVariable(body: Expression, x: string): Expression {
+  const ce = body.engine;
+  return ce.function('Function', [
+    body,
+    ce._fn('Typed', [ce.symbol(x, { canonical: false }), ce.string('real')], {
+      canonical: false,
+    }),
+  ]);
 }
 
 /**
@@ -5391,16 +5308,19 @@ function intervalFunction(
   body: Expression,
   unknown: string
 ): ((lo: number, hi: number) => CellEnclosure | undefined) | undefined {
-  const compiled = implicitCompile(ce, body, 'interval-proof', {
-    to: 'interval-js',
-  });
+  const compiled = implicitCompile(
+    ce,
+    ofRealVariable(body, unknown),
+    'interval-proof',
+    { to: 'interval-js' }
+  );
   if (!compiled?.success || typeof compiled.run !== 'function')
     return undefined;
-  const run = compiled.run as (vars: Record<string, unknown>) => unknown;
+  const run = compiled.run as (x: unknown) => unknown;
   return (lo, hi) => {
     let r: unknown;
     try {
-      r = run({ [unknown]: { lo, hi } });
+      r = run({ lo, hi });
     } catch {
       return undefined;
     }

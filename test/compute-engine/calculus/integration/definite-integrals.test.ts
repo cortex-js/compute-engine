@@ -250,10 +250,7 @@ describe('INTEGRATE: Abs and Sign of a linear argument (issue #352)', () => {
     for (const c of [1, 1.7])
       expect(at(v, 'c', c)).toBeCloseTo(g(c, 0) - g(c, 1), 12);
     for (const c of [0.3, 0.5])
-      expect(at(v, 'c', c)).toBeCloseTo(
-        g(c, 0) - 2 * g(c, c) + g(c, 1),
-        12
-      );
+      expect(at(v, 'c', c)).toBeCloseTo(g(c, 0) - 2 * g(c, c) + g(c, 1), 12);
   });
 
   test('undecided kink: ∫_{−a}^{a} |x| cos x dx = 2·sgn(a)·(a sin a + cos a − 1)', () => {
@@ -271,7 +268,8 @@ describe('INTEGRATE: Abs and Sign of a linear argument (issue #352)', () => {
     expect(v.has('Integrate')).toBe(false);
     // ∫ x e^{−x} dx = −(x + 1) e^{−x}, and ∫ −x e^{−x} dx is its negative.
     const g = (x: number) => -(x + 1) * Math.exp(-x);
-    for (const c of [0.5, 3]) expect(at(v, 'c', c)).toBeCloseTo(g(5) - g(c), 12);
+    for (const c of [0.5, 3])
+      expect(at(v, 'c', c)).toBeCloseTo(g(5) - g(c), 12);
     for (const c of [-2, -0.5])
       expect(at(v, 'c', c)).toBeCloseTo(g(5) - 2 * g(0) + g(c), 12);
   });
@@ -467,7 +465,7 @@ describe('INTEGRATE: a limit that names no variable', () => {
     const [exact, numeric] = both(new ComputeEngine(), [
       'Integrate',
       2,
-      ['Limits', 0, 1],
+      ['Limits', 'x', 0, 1],
     ]);
     expect(exact).toBe('2');
     expect(numeric).toBeCloseTo(2, 12);
@@ -475,9 +473,9 @@ describe('INTEGRATE: a limit that names no variable', () => {
 
   test('∫_1^3 2 is 4, and ∫_0^∞ 0 is 0', () => {
     const ce = new ComputeEngine();
-    expect(both(ce, ['Integrate', 2, ['Limits', 1, 3]])[0]).toBe('4');
+    expect(both(ce, ['Integrate', 2, ['Limits', 'x', 1, 3]])[0]).toBe('4');
     expect(
-      both(ce, ['Integrate', 0, ['Limits', 0, 'PositiveInfinity']])[0]
+      both(ce, ['Integrate', 0, ['Limits', 'x', 0, 'PositiveInfinity']])[0]
     ).toBe('0');
   });
 
@@ -491,11 +489,28 @@ describe('INTEGRATE: a limit that names no variable', () => {
     expect(numeric).toBeCloseTo(2 / 3, 12);
   });
 
-  test('a bare-symbol integrand with no value is the variable: ∫_0^1 x is 1/2', () => {
+  // A constant has no name to read as a parameter.
+  test('a constant with no variable is an error', () => {
+    const ce = new ComputeEngine();
+    const one: MathJson = ['Integrate', 2, ['Limits', 0, 1]];
+    const two: MathJson = ['Integrate', 2, ['Limits', 0, 1], ['Limits', 0, 2]];
+    const indefinite: MathJson = ['Integrate', 2, 'Nothing'];
+    for (const json of [one, two, indefinite]) {
+      expect(ce.box(json).evaluate().operator).toBe('Error');
+      expect(ce.box(json).N().operator).toBe('Error');
+    }
+  });
+
+  test('a name alone is the name of a function: ∫_0^1 x waits for it', () => {
     const ce = new ComputeEngine();
     const v = ce.parse('\\int_0^1 x');
-    expect(v.evaluate().toString()).toBe('1/2');
-    expect(v.N().re).toBeCloseTo(0.5, 12);
+    expect(v.evaluate().operator).toBe('Integrate');
+    ce.assign('x', ce.parse('t \\mapsto t^2'));
+    expect(v.evaluate().toString()).toBe('1/3');
+    // With its variable, it is a formula.
+    const w = new ComputeEngine().parse('\\int_0^1 x\\,dx');
+    expect(w.evaluate().toString()).toBe('1/2');
+    expect(w.N().re).toBeCloseTo(0.5, 12);
   });
 
   // With `x := 4`, the variable of `∫_0^1 √x` is still `x`: the implicit
@@ -518,7 +533,7 @@ describe('INTEGRATE: a limit that names no variable', () => {
     ).toBeCloseTo(2 / 3, 12);
   });
 
-  test('two limits with no variable: ∫∫ x·y and ∫∫ 2 agree under N()', () => {
+  test('two limits: ∫∫ x·y with no variable, and ∫∫ 2 dx dy, agree under N()', () => {
     const ce = new ComputeEngine();
     const xy: MathJson = [
       'Integrate',
@@ -532,8 +547,8 @@ describe('INTEGRATE: a limit that names no variable', () => {
     const [exact2, numeric2] = both(ce, [
       'Integrate',
       2,
-      ['Limits', 0, 1],
-      ['Limits', 0, 2],
+      ['Limits', 'x', 0, 1],
+      ['Limits', 'y', 0, 2],
     ]);
     expect(exact2).toBe('4');
     expect(numeric2).toBeCloseTo(4, 12);
@@ -544,7 +559,7 @@ describe('INTEGRATE: a limit that names no variable', () => {
     const [exact, numeric] = both(ce, [
       'Integrate',
       ['Power', 10, -12],
-      ['Limits', 0, 1],
+      ['Limits', 'x', 0, 1],
     ]);
     expect(exact).toBe('1/1000000000000');
     expect(numeric).toBeCloseTo(1e-12, 20);
@@ -552,26 +567,21 @@ describe('INTEGRATE: a limit that names no variable', () => {
       both(ce, [
         'Integrate',
         ['Power', 10, -12],
-        ['Limits', 0, 'PositiveInfinity'],
+        ['Limits', 'x', 0, 'PositiveInfinity'],
       ])
     ).toEqual(['+oo', Infinity]);
   });
 
-  test('a bare name supplies the constant across all implicit limits', () => {
-    for (const name of ['NIntegrateVariable', 'IntegrationVariable', 't']) {
-      const ce = new ComputeEngine();
-      ce.assign(name, 4);
-      expect(both(ce, ['Integrate', name, ['Limits', 0, 1]])[0]).toBe('4');
-      const [exact, numeric] = both(ce, [
-        'Integrate',
-        name,
-        ['Limits', 0, 1],
-        ['Limits', 0, 2],
-      ]);
-      expect(exact).toBe('8');
-      expect(numeric).toBeCloseTo(8, 12);
-    }
-    // Two symbols for two limits: `t` and `x` are the variables.
+  test('the name of a number is a type error when no variable is named', () => {
+    const ce = new ComputeEngine();
+    ce.assign('t', 4);
+    const e = ce.box(['Integrate', 't', ['Limits', 0, 1]]);
+    expect(e.evaluate().operator).toBe('Error');
+    // The variable of another name: `t` is 4.
+    expect(both(ce, ['Integrate', 't', ['Limits', 'x', 0, 2]])[0]).toBe('8');
+  });
+
+  test('two names for two limits are the variables, also with a value', () => {
     const ce = new ComputeEngine();
     ce.assign('t', 4);
     const [exact, numeric] = both(ce, [
@@ -622,12 +632,12 @@ describe('INTEGRATE: a limit that names no variable', () => {
   test('a bound with the value NaN leaves the integral unevaluated', () => {
     const ce = new ComputeEngine();
     ce.assign('c', ce.NaN);
-    const e = ce.box(['Integrate', 2, ['Limits', 0, 'c']]);
+    const e = ce.box(['Integrate', 2, ['Limits', 'x', 0, 'c']]);
     expect(e.evaluate().operator).toBe('Integrate');
     expect(e.N().operator).toBe('Integrate');
   });
 
-  test('a bare symbol whose value is a function supplies the variable', () => {
+  test('a name whose value is a function is integrated as that function', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto x^2'));
     // Not `g·1` (an `incompatible-type` error).
@@ -668,9 +678,13 @@ describe('INTEGRATE: a limit that names no variable', () => {
     const ce = new ComputeEngine();
     const n = (json: MathJson) => ce.box(json).N().toString();
     expect(
-      n(['Integrate', ['Power', 10, -12], ['Limits', 0, 'PositiveInfinity']])
+      n([
+        'Integrate',
+        ['Power', 10, -12],
+        ['Limits', 'x', 0, 'PositiveInfinity'],
+      ])
     ).toBe('+oo');
-    expect(n(['Integrate', -2, ['Limits', 0, 'PositiveInfinity']])).toBe(
+    expect(n(['Integrate', -2, ['Limits', 'x', 0, 'PositiveInfinity']])).toBe(
       '-oo'
     );
   });
@@ -718,12 +732,6 @@ describe('INTEGRATE: a limit that names no variable', () => {
       run(ce.parse('\\int_0^1 x'));
       expect(ce.lookupDefinition('x')).toBeUndefined();
     }
-  });
-
-  test('an indefinite limit with no variable, and no parameter, stays unevaluated', () => {
-    const e = new ComputeEngine().box(['Integrate', 2, 'Nothing']);
-    expect(e.evaluate().operator).toBe('Integrate');
-    expect(e.N().operator).toBe('Integrate');
   });
 });
 
@@ -780,7 +788,8 @@ describe('INTEGRATE: a user function with the name of a library function', () =>
     );
   });
 
-  test('a user function with an evaluate handler stays unevaluated', () => {
+  // The formula is evaluated first, so the handler runs with the variable.
+  test('a user function with an evaluate handler gives its formula', () => {
     const ce = new ComputeEngine();
     ce.declare('Sin', {
       signature: '(number) -> number',
@@ -791,16 +800,18 @@ describe('INTEGRATE: a user function with the name of a library function', () =>
       ['Sin', 'x'],
       ['Limits', 'x', 0, 1],
     ]);
-    expect(integral.evaluate().operator).toBe('Integrate');
-    expect(ce.expr(['Integrate', ['Sin', 'x'], 'x']).evaluate().operator).toBe(
-      'Integrate'
-    );
+    expect(integral.evaluate().toString()).toBe('3/2');
+    expect(
+      ce
+        .expr(['Integrate', ['Sin', 'x'], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('1/2 * x^2 + x');
     expect(integral.N().re).toBeCloseTo(1.5, 12);
   });
 
-  // The body reads a free `x`. The integral reads the body of a called
-  // function by name, so this `x` is the integration variable:
-  // `∫_0^1 x + x dx = 1`. With the variable `y`, the `x` of the body is the
+  // The body reads a free `x` with no value. The `x` that is left in the result
+  // of the call is the integration variable: `∫_0^1 x + x dx = 1`. With the variable `y`, the `x` of the body is the
   // global: `∫_0^1 y + x dy = x + 1/2`.
   test('a body with a free symbol named like the variable reads the variable', () => {
     const ce = shadowing(['Sin'], 't \\mapsto t+x');
@@ -818,7 +829,7 @@ describe('INTEGRATE: a user function with the name of a library function', () =>
     ).toBe('x + 1/2');
   });
 
-  test('a block local with a library name stays unevaluated', () => {
+  test('a block local with a library name is a function of the block', () => {
     const ce = new ComputeEngine();
     const integral = ce.expr([
       'Integrate',
@@ -829,7 +840,7 @@ describe('INTEGRATE: a user function with the name of a library function', () =>
       ],
       ['Limits', 'x', 1, 2],
     ]);
-    expect(integral.evaluate().operator).toBe('Integrate');
+    expect(integral.evaluate().toString()).toBe('5/2');
   });
 
   test('without a user function, the library rules apply', () => {

@@ -18,20 +18,26 @@ describe('an implicit variable in a nested derivative', () => {
     );
   });
 
-  test('an explicit inner variable leaves the coefficient symbolic', () => {
+  test('a variable and a coefficient that have a value', () => {
     const ce = new ComputeEngine();
     ce.assign('t', 17);
     ce.assign('y', 3);
-    const d = ce.box(['D', ['D', ['Multiply', 'y', ['Power', 't', 3]], 't'], 't']);
-    expect(String(d.evaluate())).toBe('6t * y');
+    const d = ce.box([
+      'D',
+      ['D', ['Multiply', 'y', ['Power', 't', 3]], 't'],
+      't',
+    ]);
+    // The derivative `6t*y`, taken at the values.
+    expect(String(d.evaluate())).toBe('306');
     ce.assign('y', 5);
-    expect(String(d.evaluate())).toBe('6t * y');
+    expect(String(d.evaluate())).toBe('510');
   });
 
-  test('the second derivative of an absolute value stays symbolic at zero', () => {
-    expect(
-      run('let y = 3; let g = (t) => D(D(y * Abs(t), t), t); g(0)')
-    ).toBe('y * ((t) => D(D(|t|, t), t))|_(0)');
+  test('the second derivative of an absolute value is the formula 0', () => {
+    const second = 'let y = 3; let g = (t) => D(D(y * Abs(t), t), t);';
+    expect(run(`${second} g(2)`)).toBe('0');
+    // As `D(Sign(t), t)` at 0.
+    expect(run(`${second} g(0)`)).toBe('0');
   });
 
   test('a branch uses the coefficient when the branch is taken', () => {
@@ -45,45 +51,37 @@ describe('an implicit variable in a nested derivative', () => {
     expect(value.N().re).toBe(36);
   });
 
-  test('the same expression remains ambiguous across assignments', () => {
+  test('an inner derivative with two names is an error, whether or not one has a value', () => {
     const ce = new ComputeEngine();
     const d = ce.box(['D', ['D', ['Multiply', 'y', ['Power', 't', 3]]], 't']);
-    expect(d.evaluate().isSame(d)).toBe(true);
+    const isArityError = () =>
+      expect(String(d.evaluate())).toContain('ErrorCode("callback-arity"');
+    isArityError();
     ce.assign('y', 3);
-    expect(d.evaluate().isSame(d)).toBe(true);
-    ce.assign('y', 5);
-    expect(d.evaluate().isSame(d)).toBe(true);
+    isArityError();
     ce.forget('y');
-    expect(d.evaluate().isSame(d)).toBe(true);
+    isArityError();
   });
 
-  test.each([true, false])(
-    'a caller cannot change whether a coefficient is assigned (%s)',
-    (assigned) => {
-      const ce = new ComputeEngine();
-      ce.declare('y', 'real');
-      if (assigned) ce.assign('y', 3);
-      const d = ce.box(['D', ['D', ['Multiply', 'y', ['Power', 't', 3]]], 't']);
-      ce.pushScope();
-      try {
-        ce.declare('y', 'real');
-        if (!assigned) ce.assign('y', 3);
-        expect(String(d.evaluate())).toBe(String(d));
-      } finally {
-        ce.popScope();
-      }
-    }
-  );
+  test.each([
+    'let y = 3; let z = 4; D(D(y*z*t^3), t)',
+    'let y = 3; D(y*t^3)',
+    'let y = 3; D(D(y*t^3), t, t)',
+    'let x = 3; D(D(x*t^3), t)',
+  ])('names are counted whether or not they have a value: %s', (source) => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((x) => x.code)).toContain('callback-arity');
+    expect(String(value)).toContain('ErrorCode("callback-arity"');
+  });
 
   test.each([
-    ['let g = (t, s) => D(D(evaluate(s)*t^3), t); g(2, 3)', '36'],
-    ['let y = 3; let z = 4; D(D(y*z*t^3), t)', 'D(D(y * z * t^3), t)'],
-    ['let y = 3; D(D(y*z*t^3), t)', 'D(D(y * z * t^3), t)'],
-    ['let y = 3; D(D(y*z^3), t)', 'D(D(y * z^3), t)'],
-    ['let y = 3; D(D(y*t^3), t, t)', 'D(D(y * t^3), t, t)'],
-    ['let y = 3; D(y*t^3)', 'D(y * t^3)'],
+    // The inner derivative is a function, and the outer one names a variable.
+    [
+      'let g = (t, s) => D(D(evaluate(s)*t^3), t); g(2, 3)',
+      'Error("unexpected-argument", "the operand is a function: write its value, as in `f(t)`, and name `t`")',
+    ],
+    ['let g = (t, s) => D(D(evaluate(s)*t^3))(t); g(2, 3)', '36'],
     ['let y = 3; D(D(y*t^3, y), t)', '3t^2'],
-    ['let x = 3; D(D(x*t^3), t)', '3t^2'],
   ])('%s', (source, expected) => {
     expect(run(source)).toBe(expected);
   });

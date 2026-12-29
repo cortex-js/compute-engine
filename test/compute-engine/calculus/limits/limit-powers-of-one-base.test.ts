@@ -117,10 +117,12 @@ describe('Limits of fractional powers of one base (CE-4074)', () => {
   test('the two sides of √x·∛x/x^(5/6) differ at 0', () => {
     // The value is 1 for x > 0 and (-1 + i√3)/2 for x < 0
     const body = '\\frac{\\sqrt{x}\\sqrt[3]{x}}{x^{5/6}}';
-    for (const point of ['0^-', '0']) {
-      const limit = new ComputeEngine().parse(`\\lim_{x\\to ${point}} ${body}`);
-      expect(limit.evaluate().operator).toBe('Limit');
-    }
+    const limit = (point: string) =>
+      new ComputeEngine().parse(`\\lim_{x\\to ${point}} ${body}`).evaluate();
+    expect(limit('0').operator).toBe('Limit');
+    const below = limit('0^-').N();
+    expect(below.re).toBeCloseTo(-1 / 2, 10);
+    expect(below.im).toBeCloseTo(Math.sqrt(3) / 2, 10);
   });
 
   test('a comparison is read near the point', () => {

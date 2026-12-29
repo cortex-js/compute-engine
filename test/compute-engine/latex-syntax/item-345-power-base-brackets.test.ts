@@ -1,5 +1,4 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { inLatexForm } from '../../latex-function-form';
 
 /**
  * `wrapShort` decided whether to parenthesize a `Power` base from a fixed
@@ -154,7 +153,7 @@ describe('345 the precedence rule in wrapShort also reaches its other callers', 
     const d = ce.box(['D', ['Divide', 'x', 'y'], 'x']);
     expect(d.latex).toBe('\\frac{\\partial (\\frac{x}{y})}{\\partial x}');
     const sum = ce.box(['Add', ['D', ['Divide', 'x', 'y'], 'x'], 1]);
-    expect(ce.parse(sum.latex).isSame(inLatexForm(sum))).toBe(true);
+    expect(ce.parse(sum.latex).isSame(sum)).toBe(true);
   });
 });
 

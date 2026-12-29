@@ -27,13 +27,12 @@ import {
   _setExplainDDriver,
   curateChain,
 } from '../boxed-expression/explain.js';
-import { formulaOfApplication } from '../boxed-expression/applied-formula.js';
 import { isFunction, sym } from '../boxed-expression/type-guards.js';
 import { rebindEscaping } from '../boxed-expression/utils.js';
 
 function explainD(expr: Expression, options?: ExplainOptions): Explanation {
   const ce = expr.engine;
-  const canonical = formulaOfApplication(expr.canonical) ?? expr.canonical;
+  const canonical = expr.canonical;
 
   // Resolve `f` (the expression to differentiate) and `vars` (the sequence of
   // variables to differentiate by, applied left-to-right — the same order the

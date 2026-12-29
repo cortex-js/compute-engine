@@ -1,5 +1,4 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { latexForm } from '../../latex-function-form';
 
 // CE-2233: `\limits` and `\nolimits` after `\sum`, `\prod` or `\int` change
 // only where TeX draws the bounds. Before the fix, the parser of `\sum` and
@@ -28,9 +27,7 @@ describe('CE-2233 \\limits and \\nolimits on a big operator', () => {
   test.each(['\\int\\limits_0^1 x\\,dx', '\\int\\nolimits_0^1 x\\,dx'])(
     '%s',
     (latex) => {
-      expect(raw(latex)).toEqual(
-        latexForm(['Integrate', 'x', ['Tuple', 'x', 0, 1]])
-      );
+      expect(raw(latex)).toEqual(['Integrate', 'x', ['Tuple', 'x', 0, 1]]);
       expect(ce.parse(latex).evaluate().json).toEqual(['Rational', 1, 2]);
     }
   );

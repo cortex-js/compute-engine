@@ -538,13 +538,13 @@ describe('Desmos compat — D_{...} subscripted identifiers vs Euler derivative'
 
   test('single-letter Euler notation D_x f still differentiates', () => {
     const expr = ce.parse('D_x \\sin(x)');
-    expect(expr.op1!.operator).toEqual('D');
+    expect(expr.operator).toEqual('D');
     expect(expr.isValid).toBe(true);
   });
 
   test('second-order Euler notation D^2_x f still differentiates', () => {
     const expr = ce.parse('D^2_x f');
-    expect(expr.op1!.operator).toEqual('D');
+    expect(expr.operator).toEqual('D');
     expect(expr.isValid).toBe(true);
   });
 });

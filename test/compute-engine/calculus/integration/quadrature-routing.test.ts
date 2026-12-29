@@ -187,7 +187,11 @@ describe('The interior-pole check reads the values of assigned symbols', () => {
   test('Integrate((y − Evaluate(q))⁻², y, 0, 2).evaluate() with q := 1 is +∞', () => {
     // Before, the antiderivative was differenced across the pole: `-2`.
     const r = engine
-      .box(['Integrate', ['Power', ['Subtract', 'y', ['Evaluate', 'q']], -2], ['Limits', 'y', 0, 2]])
+      .box([
+        'Integrate',
+        ['Power', ['Subtract', 'y', ['Evaluate', 'q']], -2],
+        ['Limits', 'y', 0, 2],
+      ])
       .evaluate();
     expect(r.re).toBe(Infinity);
   });
@@ -215,13 +219,12 @@ describe('The interior-pole check reads the values of assigned symbols', () => {
   });
 
   test('a symbol with no value is not substituted', () => {
-    // As before: no verdict from the pole check, `NaN` from `NIntegrate`,
-    // and `Integrate(…).N()` stays inert.
+    // No verdict from the pole check: both stay unevaluated.
     const w = ['Power', ['Subtract', 'y', 'w'], -2];
     const n = engine
       .box(['NIntegrate', ['Function', w, 'y'], 0, 2] as any)
       .evaluate();
-    expect(n.isNaN).toBe(true);
+    expect(n.operator).toBe('NIntegrate');
     const i = engine.box(['Integrate', w, ['Limits', 'y', 0, 2]] as any).N();
     expect(i.operator).toBe('Integrate');
   });
@@ -322,45 +325,48 @@ describe('Integrate with a peak near a bound', () => {
   });
 });
 
-// A lone symbol that holds a number, as the integrand of `NIntegrate`, is
-// the body of a constant function, as for `ND` and `NLimit`
-// (`loneSymbolFormula()`: a symbol whose value has no candidate is "a
-// constant for the others").
+// A name alone is the name of a function, unless the variable is named.
 
-describe('NIntegrate of a lone symbol that holds a number', () => {
-  test('a user symbol with a number value', () => {
+describe('NIntegrate of a lone symbol', () => {
+  const over = (name: any, a: any, b: any): any => [
+    'NIntegrate',
+    name,
+    ['Limits', 'x', a, b],
+  ];
+
+  test('a symbol that holds a number is a type error with no variable', () => {
     const ce = new ComputeEngine();
     ce.assign('c', 5);
-    expect(ce.box(['NIntegrate', 'c', 0, 2]).evaluate().re).toBeCloseTo(
-      10,
-      12
-    );
-    // The same value as the function literal of the workaround.
+    for (const name of ['c', 'Pi'])
+      expect(ce.box(['NIntegrate', name, 0, 2]).evaluate().operator).toBe(
+        'Error'
+      );
+  });
+
+  test('a symbol that holds a number is a constant with a variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('c', 5);
+    expect(ce.box(over('c', 0, 2)).evaluate().re).toBeCloseTo(10, 12);
+    // The same value as the function literal.
     expect(
       ce.box(['NIntegrate', ['Function', 'c', 'x'], 0, 2]).evaluate().re
     ).toBeCloseTo(10, 12);
     // Bounds in decreasing order negate the integral.
-    expect(ce.box(['NIntegrate', 'c', 2, 0]).evaluate().re).toBeCloseTo(
-      -10,
-      12
-    );
+    expect(ce.box(over('c', 2, 0)).evaluate().re).toBeCloseTo(-10, 12);
     expect(
-      ce.box(['NIntegrate', 'c', 0, 'PositiveInfinity']).evaluate().toString()
+      ce
+        .box(over('c', 0, 'PositiveInfinity'))
+        .evaluate()
+        .toString()
     ).toBe('+oo');
-  });
-
-  test('a user symbol whose name is not ASCII', () => {
     // CE-4141: the bare string `'λ'` is a string literal in MathJSON.
-    const ce = new ComputeEngine();
     ce.assign('λ', 5);
-    expect(
-      ce.box(['NIntegrate', { sym: 'λ' }, 0, 2]).evaluate().re
-    ).toBeCloseTo(10, 12);
+    expect(ce.box(over({ sym: 'λ' }, 0, 2)).evaluate().re).toBeCloseTo(10, 12);
   });
 
   test('the value is read at evaluation', () => {
     const ce = new ComputeEngine();
-    const expr = ce.box(['NIntegrate', 'w', 0, 3]);
+    const expr = ce.box(over('w', 0, 3));
     ce.assign('w', 2);
     expect(expr.evaluate().re).toBeCloseTo(6, 12);
     ce.assign('w', 4);
@@ -369,12 +375,9 @@ describe('NIntegrate of a lone symbol that holds a number', () => {
 
   test('a constant and a complex value', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(['NIntegrate', 'Pi', 0, 2]).evaluate().re).toBeCloseTo(
-      2 * Math.PI,
-      12
-    );
+    expect(ce.box(over('Pi', 0, 2)).evaluate().re).toBeCloseTo(2 * Math.PI, 12);
     ce.assign('z', ce.box(['Complex', 1, 2]));
-    const z = ce.box(['NIntegrate', 'z', 0, 2]).evaluate();
+    const z = ce.box(over('z', 0, 2)).evaluate();
     expect(z.re).toBeCloseTo(2, 12);
     expect(z.im).toBeCloseTo(4, 12);
   });

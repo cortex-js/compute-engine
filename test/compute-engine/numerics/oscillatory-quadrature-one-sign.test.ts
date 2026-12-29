@@ -102,36 +102,50 @@ describe('CE-3919: an oscillating integrand of one sign', () => {
     ['Bessel', airy, 1],
     ['fast Bessel', (x) => 20 * airy(20 * x), 1],
     ['sinc squared', (x) => (sin(x) / x) ** 2, PI / 2],
-    ['nonzero minima', (x) => (2 + cos(x)) / (1 + x * x), PI * (1 + exp(-1) / 2)],
+    [
+      'nonzero minima',
+      (x) => (2 + cos(x)) / (1 + x * x),
+      PI * (1 + exp(-1) / 2),
+    ],
     ['peak at 2000', bump(2000, 4e-6), 1 + 4e-6 * sqrt(PI)],
-  ] as [string, Fn, number][])('evaluation cost and error of %s', (name, f, expected) => {
-    let total = 0;
-    const sample = (x: number) => {
-      total++;
-      return f(x);
-    };
-    const whole = quadratureWithTailPeaks(sample, 0, Infinity, {
-      singularEndpoints: true,
-    });
-    const adaptive = total;
-    const lobes = integrateOneSignOscillatory(sample, 0, Infinity, whole);
-    const result = lobes ?? whole;
-    const difference = abs(result.estimate - expected);
-    if (process.env.CE_NUMERIC_REPORT)
-      process.stdout.write(JSON.stringify({
-        name, adaptive, total, ratio: total / adaptive,
-        extrapolated: !!lobes, before: abs(whole.estimate - expected),
-        difference, error: result.error,
-      }) + '\n');
-    expect(difference).toBeLessThanOrEqual(result.error);
-    // The original pass plus the lobes cost about 2.4 adaptive passes.
-    expect(total).toBeLessThan(2.6 * adaptive);
-    if (name === 'peak at 2000') expect(lobes).toBeNull();
-    else {
-      expect(lobes).not.toBeNull();
-      expect(difference).toBeLessThan(1e-10);
+  ] as [string, Fn, number][])(
+    'evaluation cost and error of %s',
+    (name, f, expected) => {
+      let total = 0;
+      const sample = (x: number) => {
+        total++;
+        return f(x);
+      };
+      const whole = quadratureWithTailPeaks(sample, 0, Infinity, {
+        singularEndpoints: true,
+      });
+      const adaptive = total;
+      const lobes = integrateOneSignOscillatory(sample, 0, Infinity, whole);
+      const result = lobes ?? whole;
+      const difference = abs(result.estimate - expected);
+      if (process.env.CE_NUMERIC_REPORT)
+        process.stdout.write(
+          JSON.stringify({
+            name,
+            adaptive,
+            total,
+            ratio: total / adaptive,
+            extrapolated: !!lobes,
+            before: abs(whole.estimate - expected),
+            difference,
+            error: result.error,
+          }) + '\n'
+        );
+      expect(difference).toBeLessThanOrEqual(result.error);
+      // The original pass plus the lobes cost about 2.4 adaptive passes.
+      expect(total).toBeLessThan(2.6 * adaptive);
+      if (name === 'peak at 2000') expect(lobes).toBeNull();
+      else {
+        expect(lobes).not.toBeNull();
+        expect(difference).toBeLessThan(1e-10);
+      }
     }
-  });
+  );
 
   test('an expensive integrand uses fewer lobes', () => {
     let calls = 0;
@@ -258,7 +272,8 @@ describe('CE-3919: the operators', () => {
     expect(f.run({ p: 1 })).toBeCloseTo(1.89237, 4);
   });
 
-  test('the error of an inner integral stays in the error', () => {
+  // The inner integral does not depend on `t`: the formula has its value.
+  test('an inner integral that is a number', () => {
     const v = ce
       .box([
         'Integrate',
@@ -280,23 +295,64 @@ describe('CE-3919: the operators', () => {
       ])
       .N();
     if (!isFunction(v, 'Measurement')) throw new Error(v.toString());
+    expect(Math.abs(v.op1.re - 0.746824132812427 / 2)).toBeLessThan(v.op2.re);
+  });
+
+  test('the error of an inner integral that depends on the variable stays in the error', () => {
+    const v = ce
+      .box([
+        'Integrate',
+        [
+          'Function',
+          [
+            'Multiply',
+            ['Divide', ['Power', ['BesselJ', 1, 't'], 2], 't'],
+            [
+              'NIntegrate',
+              [
+                'Function',
+                [
+                  'Exp',
+                  [
+                    'Negate',
+                    ['Add', ['Power', 's', 2], ['Exp', ['Negate', 't']]],
+                  ],
+                ],
+                's',
+              ],
+              0,
+              1,
+            ],
+          ],
+          't',
+        ],
+        ['Limits', 't', 0, 'PositiveInfinity'],
+      ])
+      .N();
+    if (!isFunction(v, 'Measurement')) throw new Error(v.toString());
     expect(v.op2.re).toBeGreaterThan(1e-7);
   });
 
   test('the error covers a small peak beyond the last lobe', () => {
-    const v = ce.box([
-      'Integrate',
-      [
-        'Function',
+    const v = ce
+      .box([
+        'Integrate',
         [
-          'Add',
-          ['Divide', ['Multiply', 2, ['Power', ['BesselJ', 1, 't'], 2]], 't'],
-          ['Multiply', 4e-6, ['Exp', ['Negate', ['Power', ['Subtract', 't', 2000], 2]]]],
+          'Function',
+          [
+            'Add',
+            ['Divide', ['Multiply', 2, ['Power', ['BesselJ', 1, 't'], 2]], 't'],
+            [
+              'Multiply',
+              4e-6,
+              ['Exp', ['Negate', ['Power', ['Subtract', 't', 2000], 2]]],
+            ],
+          ],
+          't',
         ],
-        't',
-      ],
-      ['Limits', 't', 0, 'PositiveInfinity'],
-    ]).N();
+        ['Limits', 't', 0, 'PositiveInfinity'],
+      ])
+      .N();
     if (!isFunction(v, 'Measurement')) throw new Error(v.toString());
     expect(abs(v.op1.re - (1 + 4e-6 * sqrt(PI)))).toBeLessThanOrEqual(v.op2.re);
   });

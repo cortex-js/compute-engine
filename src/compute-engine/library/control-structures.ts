@@ -37,7 +37,6 @@ import {
   programBindings,
   markCallableHome,
   notePrecedingDefinition,
-  noteReplacedVariable,
   sameBindingDef,
 } from '../boxed-expression/binders.js';
 import {
@@ -6175,7 +6174,6 @@ function canonicalSequence(
           ? keptDefinition(existing)
           : detachedDefinition(existing)
       );
-      noteReplacedVariable(ce);
     }
     // A view left by an earlier program is replaced as any binding of an
     // earlier program: its initializer reads it, and a failed declaration
@@ -6261,8 +6259,7 @@ function canonicalSequence(
     }
   };
   if (scope) {
-    if (program)
-      for (const name of accepted) noteProgramName(ce, name);
+    if (program) for (const name of accepted) noteProgramName(ce, name);
     for (const name of hoistedNames)
       if (program || !scope.bindings.has(name)) hoistDeclared(scope, name);
     // Give each family a fresh target before canonicalizing any caller.
@@ -6525,7 +6522,10 @@ function canonicalSequence(
             programBindings.add(binding);
           const prior = previousBindings!.get(name);
           if (prior && !pairedSignatures.has(name))
-            noteProgramDeclarationPrevious(statement.op1, new Map([[name, prior]]));
+            noteProgramDeclarationPrevious(
+              statement.op1,
+              new Map([[name, prior]])
+            );
         }
         if (
           program &&

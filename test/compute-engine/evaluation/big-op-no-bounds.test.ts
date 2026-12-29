@@ -224,7 +224,7 @@ describe('A sum or a product with no bounds: parse route', () => {
       '\\frac{d}{dx}\\sum_{k=1}^{\\infty} \\frac{\\sin(kx)}{k}',
       '\\frac{d}{dx}\\sum_k \\frac{\\sin(kx)}{k^2}',
     ])
-      expect(ce.parse(latex).evaluate().op1!.operator).toBe('D');
+      expect(ce.parse(latex).evaluate().operator).toBe('D');
     // A finite range is still differentiated term by term.
     expect(
       ce.parse('\\frac{d}{dx}\\sum_{k=1}^{n} \\sin(kx)').evaluate().toString()
@@ -233,7 +233,7 @@ describe('A sum or a product with no bounds: parse route', () => {
 
   test('a sum with one bound only still has no derivative', () => {
     const d = ce.parse('\\frac{d}{dx}\\sum_{k=1} x^k').evaluate();
-    expect(d.op1!.operator).toBe('D');
+    expect(d.operator).toBe('D');
   });
 });
 

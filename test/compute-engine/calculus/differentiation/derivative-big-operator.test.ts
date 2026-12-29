@@ -112,8 +112,7 @@ describe('the derivative of a Sum', () => {
     ).toBe('9x^2 + 4x + 1');
   });
 
-  // CE-3406: `D` hides the values of the names of its formula, and a list
-  // held by a name was then not known to be finite.
+  // The name has its value: a finite collection gives the terms.
   describe('CE-3406: an Element indexing set over a name', () => {
     const over = (domain: unknown, term: unknown = ['Multiply', 'k', 'x']) => [
       'D',
@@ -133,29 +132,29 @@ describe('the derivative of a Sum', () => {
       ['a list', ['List', 1, 2, 3]],
       ['a finite range', ['Range', 1, 3]],
       ['a set', ['Set', 1, 2, 3]],
-      ['no value', undefined],
     ])('%s', (_, value) => {
-      const result = engine(value).box(over('L') as never).evaluate();
+      const result = engine(value)
+        .box(over('L') as never)
+        .evaluate();
+      expect(result.json).toEqual(6);
+    });
+
+    test('no value', () => {
+      const result = engine()
+        .box(over('L') as never)
+        .evaluate();
       expect(result.json).toEqual(['Sum', 'k', ['Element', 'k', 'L']]);
     });
 
     test('a collection computed from the name', () => {
       const ce = engine(['List', 3, 1, 2]);
-      expect(ce.box(over(['Reverse', 'L']) as never).evaluate().json).toEqual([
-        'Sum',
-        'k',
-        ['Element', 'k', ['Reverse', 'L']],
-      ]);
+      expect(ce.box(over(['Reverse', 'L']) as never).evaluate().json).toBe(6);
     });
 
     test('a user function in the term', () => {
       const ce = engine(['List', 1, 2, 3]);
       ce.assign('g', ce.box(['Function', ['Multiply', 'a', 'x'], 'a']));
-      expect(ce.box(over('L', ['g', 'k']) as never).evaluate().json).toEqual([
-        'Sum',
-        'k',
-        ['Element', 'k', 'L'],
-      ]);
+      expect(ce.box(over('L', ['g', 'k']) as never).evaluate().json).toBe(6);
     });
 
     // The series of derivatives Σ cos(kx) diverges.
@@ -163,7 +162,9 @@ describe('the derivative of a Sum', () => {
       ['an infinite set', 'PositiveIntegers'],
       ['an infinite range', ['Range', 1, 'PositiveInfinity']],
     ])('%s stays unevaluated', (_, value) => {
-      const result = engine(value).box(over('L', SINE) as never).evaluate();
+      const result = engine(value)
+        .box(over('L', SINE) as never)
+        .evaluate();
       expect(result.operator).toBe('D');
     });
 
@@ -172,7 +173,9 @@ describe('the derivative of a Sum', () => {
       ce.declare('L', 'collection');
       ce.assign('L', ce.box(['List', 1, 2, 3]));
       const derivative = ce.box(over('L', SINE) as never);
-      expect(derivative.evaluate().operator).toBe('Sum');
+      expect(derivative.evaluate().toString()).toBe(
+        'cos(x) + cos(2x) + cos(3x)'
+      );
       ce.assign('L', ce.box('PositiveIntegers'));
       expect(derivative.evaluate().operator).toBe('D');
     });
@@ -389,10 +392,11 @@ describe('the derivative of a Sum', () => {
     });
   });
 
-  test('a value assigned to the variable is not substituted', () => {
+  test('the derivative is taken at the value of the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
-    expect(d(ce, ['D', SUM_K_XK, 'x'])).toBe('9x^2 + 4x + 1');
+    // 9x^2 + 4x + 1 at 5
+    expect(d(ce, ['D', SUM_K_XK, 'x'])).toBe('246');
   });
 
   test('a function defined by a sum', () => {
@@ -600,9 +604,8 @@ describe('the derivative of a Product', () => {
       ).toBeCloseTo(2 * x0 + 2 * c0 + 3, 10);
   });
 
-  test('a bound larger than 2^53: the derivative stays unevaluated', () => {
+  test('one factor at a bound larger than 2^53', () => {
     const ce = new ComputeEngine();
-    // One factor, but a machine number cannot count past 10^20 one by one.
     const big = { num: '100000000000000000000' };
     const result = ce
       .box([
@@ -611,7 +614,7 @@ describe('the derivative of a Product', () => {
         'x',
       ])
       .evaluate();
-    expect(result.operator).toBe('D');
+    expect(result.json).toBe(1);
   });
 
   test('an empty range: the product is 1 and the derivative is 0', () => {
@@ -648,15 +651,10 @@ describe('the derivative of a Product', () => {
   });
 });
 
-describe("Derivative expressions in a sum or product", () => {
+describe('Derivative expressions in a sum or product', () => {
   /**
-   * CE-1134: the evaluate handler of `D` hides the value of its variable, so
-   * with `x = 5` the value of `D(x^2, x)` is `2x`. A `Sum` or a `Product` of such
-   * terms evaluated the sum (the product) of the terms again, and that second
-   * evaluation read `x`: `Sum(D(x^2, x), (i, 1, 2))` was `20`, not `4x`. The
-   * values of the symbols in the evaluated terms are now hidden for that
-   * evaluation (`evaluateFoldOfValues()`, `library/arithmetic.ts`). A symbol of
-   * the body that the evaluation of a term reads still gives its value.
+   * CE-1134: a derivative in a term is a formula in `x`, taken at the value of `x`,
+   * so the sum of the values and the value of the sum agree.
    */
 
   const ce = new ComputeEngine();
@@ -667,34 +665,18 @@ describe("Derivative expressions in a sum or product", () => {
     return ce.parse(latex).evaluate().toString();
   }
 
-  // `D(x^2, x)`, with a written variable. The variable of a LaTeX derivative is
-  // the parameter of a function, applied to `x`: `\\frac{d}{dx}x^2` is 10.
-  const dx2 = ['D', ['Power', 'x', 2], 'x'];
-  const limits = ['Limits', 'i', 1, 2];
-  const big = (op: string, term: unknown) => ce.box([op, term, limits] as any);
-
-  describe('CE-1134: a derivative in a sum or a product keeps its variable', () => {
+  describe('CE-1134: a derivative in a sum or a product is taken at the value of its variable', () => {
     test('a derivative alone', () => {
-      expect(
-        ce
-          .box(dx2 as any)
-          .evaluate()
-          .toString()
-      ).toBe('2x');
       expect(evaluate('\\frac{d}{dx}x^2')).toBe('10');
     });
 
     test('a sum of derivatives', () => {
-      expect(big('Sum', dx2).evaluate().toString()).toBe('4x');
-      const half = ['D', ['Divide', ['Power', 'x', 2], 2], 'x'];
-      expect(big('Sum', half).evaluate().toString()).toBe('2x');
-      const weighted = ['Multiply', 'i', dx2];
-      expect(big('Sum', weighted).evaluate().toString()).toBe('6x');
       expect(evaluate('\\sum_{i=1}^{2}\\frac{d}{dx}x^2')).toBe('20');
+      expect(evaluate('\\sum_{i=1}^{2}\\frac{d}{dx}\\frac{x^2}{2}')).toBe('10');
+      expect(evaluate('\\sum_{i=1}^{2} i\\frac{d}{dx}x^2')).toBe('30');
     });
 
     test('a product of derivatives', () => {
-      expect(big('Product', dx2).evaluate().toString()).toBe('4x^2');
       expect(evaluate('\\prod_{i=1}^{2}\\frac{d}{dx}x^2')).toBe('100');
     });
 
@@ -702,30 +684,40 @@ describe("Derivative expressions in a sum or product", () => {
       expect(
         ce
           .parse('\\sum_{i=1}^{2}\\frac{\\partial}{\\partial x_i}x_i^2')
-          .evaluate()
-          .latex
-      ).toBe('2x_1+2x_2');
+          .evaluate().latex
+      ).toBe('2x_2+10');
     });
 
     test('a numeric approximation', () => {
-      expect(big('Sum', dx2).N().toString()).toBe('4x');
-      expect(big('Product', dx2).N().toString()).toBe('4x^2');
+      expect(ce.parse('\\sum_{i=1}^{2}\\frac{d}{dx}x^2').N().toString()).toBe(
+        '20'
+      );
+      expect(ce.parse('\\prod_{i=1}^{2}\\frac{d}{dx}x^2').N().toString()).toBe(
+        '100'
+      );
     });
 
     test('the asynchronous evaluation', async () => {
-      const sum = await big('Sum', dx2).evaluateAsync();
-      expect(sum.toString()).toBe('4x');
-      const product = await big('Product', dx2).evaluateAsync();
-      expect(product.toString()).toBe('4x^2');
+      const sum = await ce
+        .parse('\\sum_{i=1}^{2}\\frac{d}{dx}x^2')
+        .evaluateAsync();
+      expect(sum.toString()).toBe('20');
+      const product = await ce
+        .parse('\\prod_{i=1}^{2}\\frac{d}{dx}x^2')
+        .evaluateAsync();
+      expect(product.toString()).toBe('100');
     });
 
     test('a symbol of the body still gives its value', () => {
       expect(evaluate('\\sum_{i=1}^{2} x')).toBe('10');
       expect(evaluate('\\sum_{i=1}^{2} (x + i)')).toBe('13');
       expect(evaluate('\\prod_{i=1}^{2} x')).toBe('25');
-      expect(ce.box(['Sum', ['List', 'x', 'x']]).evaluate().toString()).toBe(
-        '10'
-      );
+      expect(
+        ce
+          .box(['Sum', ['List', 'x', 'x']])
+          .evaluate()
+          .toString()
+      ).toBe('10');
     });
   });
 });
@@ -735,11 +727,7 @@ describe("Derivative expressions in a sum or product", () => {
 // the value of the index. The index stayed in the formula of the inner
 // derivative, and only the coefficients were added.
 describe('CE-3412: a sum in a function with a broadcastable parameter', () => {
-  const power = [
-    'Power',
-    ['Divide', 'x', 2],
-    ['Add', ['Multiply', 2, 'm'], 3],
-  ];
+  const power = ['Power', ['Divide', 'x', 2], ['Add', ['Multiply', 2, 'm'], 3]];
   const limits = ['Limits', 'm', 0, 4];
 
   function engine(coefficient: unknown) {

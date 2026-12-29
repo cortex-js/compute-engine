@@ -1,7 +1,6 @@
 import { Expression } from '../../../src/math-json/types.ts';
 import { engine as ce, latex, check } from '../../utils';
 import { ComputeEngine } from '../../../src/compute-engine';
-import { latexForm } from '../../latex-function-form';
 
 describe('OPERATOR oprel', () => {
   test('x=1', () =>
@@ -414,52 +413,34 @@ describe('OPERATOR partial derivative', () => {
     ));
 
   test('\\partial_x f', () =>
-    expect(check('\\partial_x f')).toMatchInlineSnapshot(
-      `["Apply", ["D", "f"], "x"]`
-    ));
+    expect(check('\\partial_x f')).toMatchInlineSnapshot(`
+      box       = ["D", "f", "x"]
+      canonical = ["D", ["f", "x"], "x"]
+      eval-auto = Apply(Derivative(f, 1), x)
+    `));
 
   test('\\partial_x f(x)', () =>
     expect(check('\\partial_x f(x)')).toMatchInlineSnapshot(`
-      box       = ["Apply", ["D", ["Function", ["f", "x"], "x"]], "x"]
+      box       = ["D", ["f", "x"], "x"]
       eval-auto = Apply(Derivative(f, 1), x)
     `));
 
   test('\\frac{\\partial f}{\\partial x}', () =>
-    expect(check('\\frac{\\partial f}{\\partial x}')).toMatchInlineSnapshot(
-      `["Apply", ["D", "f"], "x"]`
-    ));
+    expect(check('\\frac{\\partial f}{\\partial x}')).toMatchInlineSnapshot(`
+      box       = ["D", "f", "x"]
+      canonical = ["D", ["f", "x"], "x"]
+      eval-auto = Apply(Derivative(f, 1), x)
+    `));
 
   test('\\partial_{x,y} f(x,y)', () =>
     expect(check('\\partial_{x,y} f(x,y)')).toMatchInlineSnapshot(`
-      box       = [
-        "Apply",
-        [
-          "D",
-          [
-            "Function",
-            ["Apply", ["D", ["Function", ["f", "x", "y"], "x"]], "x"],
-            "y"
-          ]
-        ],
-        "y"
-      ]
+      box       = ["D", ["f", "x", "y"], "x", "y"]
       eval-auto = Apply(Derivative(f, 1, 1), x, y)
     `));
 
   test('\\partial^2_{x,y} f(x,y)', () =>
     expect(check('\\partial^2_{x,y} f(x,y)')).toMatchInlineSnapshot(`
-      box       = [
-        "Apply",
-        [
-          "D",
-          [
-            "Function",
-            ["Apply", ["D", ["Function", ["f", "x", "y"], "x"]], "x"],
-            "y"
-          ]
-        ],
-        "y"
-      ]
+      box       = ["D", ["f", "x", "y"], "x", "y"]
       eval-auto = Apply(Derivative(f, 1, 1), x, y)
     `));
 
@@ -468,18 +449,18 @@ describe('OPERATOR partial derivative', () => {
   test('\\frac{\\partial^2}{\\partial_{x,y}} f(x,y)', () =>
     expect(
       ce.parse('\\frac{\\partial^2}{\\partial_{x,y}} f(x,y)').json
-    ).toEqual(latexForm(['D', ['f', 'x', 'y'], 'x', 'y'], 'canonical')));
+    ).toEqual(['D', ['f', 'x', 'y'], 'x', 'y']));
 
   test('\\frac{\\partial^2 f(x, y, z)}{\\partial_{x,y}}', () =>
     expect(
       ce.parse('\\frac{\\partial^2 f(x, y, z)}{\\partial_{x,y}}').json
-    ).toEqual(latexForm(['D', ['f', 'x', 'y', 'z'], 'x', 'y'], 'canonical')));
+    ).toEqual(['D', ['f', 'x', 'y', 'z'], 'x', 'y']));
 
   // A chain of Euler terms gives its variables in the order written.
   test('\\frac{\\partial^3 f(x,y)}{\\partial_x^2\\partial_y}', () =>
     expect(
       ce.parse('\\frac{\\partial^3 f(x,y)}{\\partial_x^2\\partial_y}').json
-    ).toEqual(latexForm(['D', ['f', 'x', 'y'], 'x', 'x', 'y'], 'canonical')));
+    ).toEqual(['D', ['f', 'x', 'y'], 'x', 'x', 'y']));
 
   // The degree of the numerator is the order of a single variable, as in
   // `\frac{\partial^2}{\partial x} x^3`.
@@ -492,7 +473,7 @@ describe('OPERATOR partial derivative', () => {
     expect(
       ce.parse('\\frac{\\partial^2 f}{\\partial_x^2}', { canonical: false })
         .json
-    ).toEqual(latexForm(['D', 'f', 'x', 'x'], 'f')));
+    ).toEqual(['D', 'f', 'x', 'x']));
 
   // A numerator that is not a ∂ marker leaves the fraction a division.
   test('\\frac{1}{\\partial_x}', () =>
@@ -845,10 +826,7 @@ describe('OPERATOR postfix after white space', () => {
   // The body of a big operator or of an integral
   test.each([
     ['\\sum_{n=0}^{10} n !', '["Sum",["Factorial","n"],["Tuple","n",0,10]]'],
-    [
-      '\\int x ! dx',
-      '["Apply",["Integrate",["Function",["Factorial","x"],"x"]],"x"]',
-    ],
+    ['\\int x ! dx', '["Integrate",["Factorial","x"],"x"]'],
   ])('%s', (input, json) => {
     expect(raw(input)).toBe(json);
   });

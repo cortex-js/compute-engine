@@ -114,8 +114,7 @@ const VALUE_POSITIONS: [string, string, [string, ...unknown[]], string][] = [
 
 describe('CE-597: a library letter at an operand that takes any value', () => {
   describe.each(ROUTES)('route %s', (route) => {
-    // The value of a constant can hold a formula, so it is evaluated.
-    test('a limit gives the value of the letter', () => {
+    test('a limit reads the value of the letter', () => {
       const ce = new ComputeEngine();
       const expr = build(ce, route, '\\lim_{x\\to 0} N', [
         'Limit',
@@ -295,8 +294,7 @@ describe('CE-597: evaluate(), N() and subs() agree with unknowns', () => {
     const ce = new ComputeEngine();
     const expr = ce.parse('\\int_0^1 N\\,dt');
     if (!isFunction(expr, 'Integrate')) throw new Error('expected Integrate');
-    // The integrand is the body of a function of `t`
-    const n = expr.op1.op1!.op1!;
+    const n = expr.op1;
     expect(isSymbol(n, 'N')).toBe(true);
     expect(isFreeName(n)).toBe(true);
     expect(n.valueDefinition).toBeUndefined();
@@ -348,10 +346,11 @@ describe('CE-597: names bound inside the expression are not repaired', () => {
     expect(ce.box(['N', 2.3]).evaluate().toString()).toBe('2.3');
   });
 
-  test('a bare `N` statement of a function body is a variable', () => {
+  test('a bare `N` as the formula of a limit is a variable', () => {
     const ce = new ComputeEngine();
     const expr = ce.parse('\\lim_{x\\to 0} N');
     expect(expr.unknowns).toEqual(['N']);
+    expect(expr.evaluate().json).toBe('N');
     ce.assign('N', 3);
     expect(expr.evaluate().json).toBe(3);
     expect(ce.box(['Limit', ['Evaluate', 'N'], 'x', 0]).evaluate().json).toBe(

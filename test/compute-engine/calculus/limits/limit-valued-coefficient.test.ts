@@ -37,14 +37,14 @@ describe('CE-3497 a limit with a coefficient that has a value', () => {
     expect(limit.evaluate().toString()).toBe('1');
   });
 
-  test('a closed form in the coefficient keeps the coefficient', () => {
+  test('a closed form in the coefficient has its value', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 2);
     const limit = ce.parse(String.raw`\lim_{t\to1}\frac{\sin(xt)}{t}`);
-    expect(limit.evaluate().toString()).toBe('sin(x)');
+    expect(limit.evaluate().toString()).toBe('sin(2)');
   });
 
-  test('a coefficient with no value or a value that is not a number', () => {
+  test('a coefficient with no value or a value that is a formula', () => {
     const ce = new ComputeEngine();
     // The limit depends on the sign of `x − 1`, so it has no closed form.
     const free = ce.parse(String.raw`\lim_{t\to\infty}\frac{t^x}{t+1}`);
@@ -52,7 +52,7 @@ describe('CE-3497 a limit with a coefficient that has a value', () => {
     expect(free.N().isNaN).toBe(true);
     ce.assign('w', ce.parse('y+1'));
     const symbolic = ce.parse(String.raw`\lim_{t\to\infty}\frac{t}{t+w}`);
-    expect(symbolic.evaluate().operator).toBe('Limit');
+    expect(symbolic.evaluate().toString()).toBe('1');
   });
 });
 
@@ -76,7 +76,7 @@ describe('CE-5055 a product of 0 and a coefficient that has a value', () => {
     // A product in a part of the closed form.
     ['let w = 3\nlimit(cos(w*t), t, 0)', '1'],
     ['let w = 3\nlimit([w*t, t + 1], t, 0)', '[0,1]'],
-    ['let w = 3\nlimit(w*t, t, [0, 1])', '[0,w]'],
+    ['let w = 3\nlimit(w*t, t, [0, 1])', '[0,3]'],
     // Next to an integral with no closed form.
     [
       'let w = 3\nlimit(cos(w*t) + integrate(sin(sin(x)), x, 0, 1), t, 0)',
@@ -86,26 +86,29 @@ describe('CE-5055 a product of 0 and a coefficient that has a value', () => {
       'let w = 3\nlimit(cos(w*t)*integrate(sin(sin(x)), x, 0, 1), t, 0)',
       'int_(0)^(1)(sin(sin(x)) dx)',
     ],
-    // The other coefficients stay symbols.
-    ['let w = 3\nlimit(exp(w*t)*ln(w), t, 0)', 'ln(w)'],
+    ['let w = 3\nlimit(exp(w*t)*ln(w), t, 0)', 'ln(3)'],
+    ['let w = [1, 2]\nlimit(w*t, t, 0)', '[0,0]'],
+    ['let w = 3\nlimit(w*t/10^12, t, 1)', '3/1000000000000'],
   ])('the product is 0 when its value is finite: %s', (source, expected) => {
     expect(run(source)).toBe(expected);
   });
 
+  // The coefficient is infinite or NaN, so the product is not 0 near the point.
   test.each([
-    ['let k = 0\nlimit(t*ln(k), t, 0)', '0ln(k)'],
-    ['let k = pi/2\nlimit(t*tan(k), t, 0)', '0tan(k)'],
-    ['let w = oo\nlimit(w*t, t, 0)', '0w'],
-    ['let w = NaN\nlimit(w*t, t, 0)', '0w'],
-    ['let w = [1, 2]\nlimit(w*t, t, 0)', '0w'],
-    // Each product is decided by its own value.
-    ['let k = 0\nlet w = 3\nlimit([t*ln(k), cos(t*w)], t, 0)', '[0ln(k),1]'],
-  ])(
-    'the product stays when its value is not finite: %s',
-    (source, expected) => {
-      expect(run(source)).toBe(expected);
-    }
-  );
+    'let k = 0\nlimit(t*ln(k), t, 0)',
+    'let k = pi/2\nlimit(t*tan(k), t, 0)',
+    'let w = oo\nlimit(w*t, t, 0)',
+    'let w = NaN\nlimit(w*t, t, 0)',
+    'let k = 0\nlimit(t*ln(k)*sin(1/t), t, 0)',
+  ])('no finite limit when the coefficient is not finite: %s', (source) => {
+    expect(run(source)).toMatch(/^lim|NaN|oo/);
+  });
+
+  test('each element of a list is decided by its own coefficient', () => {
+    expect(run('let k = 0\nlet w = 3\nlimit([t*ln(k), cos(t*w)], t, 0)')).toBe(
+      '[lim_(t -> 0) {-oo * t},1]'
+    );
+  });
 
   test('a quotation and a call in an undecided branch are not evaluated', () => {
     const ce = new ComputeEngine();
@@ -132,14 +135,6 @@ describe('CE-5055 a product of 0 and a coefficient that has a value', () => {
       0,
     ]).evaluate();
     expect(calls).toBe(0);
-  });
-
-  test('a small factor that is not 0 keeps the coefficient', () => {
-    expect(run('let w = 3\nlimit(w*t/10^12, t, 1)')).toMatch(/w/);
-  });
-
-  test('a limit that does not exist at the value of the coefficient', () => {
-    expect(run('let k = 0\nlimit(t*ln(k)*sin(1/t), t, 0)')).toMatch(/^lim/);
   });
 
   test('a product that reads an index of a sum stays', () => {

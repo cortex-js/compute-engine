@@ -642,8 +642,9 @@ describe('A SYMBOL HOLDING AN ERROR AT A PARAMETER THAT IS NOT A CALLBACK OF A C
     expect(v.toString()).toBe('1/2');
   });
 
-  test('`Integrate(w, w)` binds `w`', () => {
-    expect(ce.box(['Integrate', 'w', 'w']).evaluate().isValid).toBe(true);
+  test('`Integrate(w, w)` is `w^2/2` at the value of `w`, which is the error', () => {
+    const v = ce.box(['Integrate', 'w', 'w']).evaluate();
+    expect(v.toString()).toBe(ce.box('w').evaluate().toString());
   });
 
   test('`Limit(w, 0)` reads the stored error', () => {

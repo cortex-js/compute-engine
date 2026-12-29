@@ -2,6 +2,17 @@
 
 27 December 2026 · Design investigation, for review
 
+**Superseded for operators that expect a function.** The rule for `D`, `integrate`,
+`limit`, `series`, `solve`, `nSolve`, `nIntegrate`, `nLimit` and `nd` is now in
+[Operators that expect a function](../SCOPING-MODEL.md#operators-that-expect-a-function):
+their operand is a function, or a formula. A formula with a named variable is evaluated
+with no value for that variable, as below. A formula with no named variable is held and
+read as a function. Two results below change: with `x = 5`, `D(3x^2, x)` is `30`, not an
+error, and a formula with several names and no named variable is an error. The rule below still
+applies to operators that transform a formula: `factor`, `partialFraction`,
+`coefficientList`, `polynomialDegree` and the target of `replaceAll`. The evidence and
+the measurements remain valid for the engine that they describe.
+
 **Status.** Proposal. No source, test, contract or issue was changed. This
 version replaces the first proposal (letters, and an operator that hides its
 variable). The evidence gathered for that proposal is in the
@@ -312,40 +323,6 @@ Each step can be reverted alone.
 | 6 | Apply the rule, one operator family at a time, with its documents | suites, applications, compiled values, timing within 3% | |
 | 7 | Remove the exceptions in the table, review the 32 issues | | |
 
-**Result of step 3:** interpreted, done for `D`, `integrate`, `limit`, `solve`
-and `nSolve`: a literal and a name give the same result
-(`test/compute-engine/calculus/function-forms.test.ts`). Compiled, `D(f)(x)`,
-`integrate(f)(x)`, `integrate(f, a, b)` and a limit at a constant point give the
-value for a literal and for a name. `solve`, a limit at a variable point and an
-antiderivative with no closed form decline. `series` does not have the
-function form with a point. `integrate(t => t^2, t, b)`, where the first bound
-has the name of the parameter, is still read as an integral in `t` and `b`: R4
-removes this reading in step 6.
-
-**Result of step 4:** done for derivatives and indefinite integrals, and in part
-for definite integrals and limits. `f(2) = 12` and `f(3) = 9`, and with `p := x^2`,
-`\frac{d}{dx}p` is `0`, `\int_0^1 p\,dx` is `x^2` and `\lim_{x\to 3}p` is `x^2`
-(`test/compute-engine/calculus/latex-function-forms.test.ts`).
-
-- *A function parameter must be a name.* Where the variable is computed, as `x_i`
-  with `i` the index of an enclosing sum or product, R2 does not apply: the
-  derivative stays the ordinary call `D(e, x_i)`, and R1 evaluates its operands in
-  each term. Outside such a binder, `x_i` is a name and gets the function form.
-- *Left for step 6.* A definite integral and a limit have one canonical form for
-  the form with a variable and the form with a function. With `g(k) := k x`,
-  `\int_0^1 g(2)\,dx` is `1` and `\lim_{x\to 3}g(2)` is `6`, where the rule gives
-  `2x`; `\int_0^1 2p\,dx` is `2p`, where the rule gives `2x^2`.
-- *Compiled code.* A call whose argument reads the variable of a calculus operator
-  in the called function declines, for each spelling. It gave another value.
-- *Notebooks.* In 695 graphs, 32 have a derivative and 34 an integral. A stored
-  formula is the operand in 3 graphs, one of which changes its curve.
-
-**Result of step 5:** done. The letters are removed, with the part of `Evaluate`
-that opened them. The `assume` program gives `0` and `-1`
-(`test/compute-engine/symbolic/polynomial/factor-stored-value.test.ts`). Until
-step 6, a stored `factor(k + 1, k)` reads the value of `k`, as a stored `k + 1`
-does.
-
 **Result of steps 1 and 2:** both conditions of step 1 are met, except that the
 differences were classified by kind and sampled. For step 2, the unused code was
 measured and not deleted, and compiled code was compared on nine functions only.
@@ -626,3 +603,45 @@ after their variables have gone. A common *fix* is not demonstrated.
   check, compiled comparison or memory measurement was made.
 - One suite did not finish, and 5 of the 50 sampled differences are not
   classified.
+
+## Result of step 3, after the merge
+
+Measured on 28 and 29 December 2026. This replaces the earlier results of step 3 in the
+plan above: a formula with several names now names its variable,
+`nIntegrate(k*G, (x, 0, 1))`. The operators of
+[Operators that expect a function](../SCOPING-MODEL.md#operators-that-expect-a-function)
+follow the rule. The gaps that remain are listed there.
+
+- **Existing tests.** The first complete merge
+  (`f617a301355119bd66e92f1079eb025c2863b5fa`) made 1,833 of 13,051 tests fail, in 161
+  files. Most of them recorded results of the earlier rules. The update of the tests
+  changed 145 files and removed more than it added (4,515 lines added, 11,009
+  removed): many tests of a repair of names became one test of the rule. 278 failures
+  that the update left were defects of the engine. Two reviewers who did not write the
+  updates checked 143 of the files.
+- **Rest of the suite.** 59 of about 105,000 tests failed in the other files. At the end, all
+  of the 120,025 tests of the suite pass.
+- **Application programs.** 51 of 51 give the same results as before
+  (`b359163a329760e65d37dde0cd23f2d25cb96a27`).
+- **Guides.** The examples of the Compute Engine guides and of the library reference on
+  cortexjs.io were run before and after the change. At least 13 of them give another value:
+  all follow from the rule, except one (a `solve` over an interval, reported as a
+  defect).
+- **Issues.** Of the 32 issues that the scoping model listed as defects of the earlier
+  rule, the witnesses of 6 still give a wrong value: CE-4925, CE-5175, CE-5177, CE-5181,
+  CE-5183 and CE-5347. The other witnesses give the value of the rule, or have no value
+  or an error by the rule. CE-5445 is also solved.
+- **Step 5** is done: the mathematical letters are removed, with the part of `Evaluate`
+  that opened them.
+- **Removal of the old code.** Against `65a893b3d835a1bdcdc728b6ddb30e8b7cfeb8c2`, the
+  TypeScript of `src/` has 5,733 lines added and 16,031 removed, and the tests 8,178 added and
+  12,029 removed. The largest reductions are in `quotation.ts`, `calculus-formulas.ts`,
+  `integrate.ts`, `calculus.ts`, `function-utils.ts` and `prepare-quotation.ts`. The
+  functions to remove were found with the coverage of 217 test files of calculus. What is
+  left of the quotation code serves `hold` functions, macros, rules and `Hold`.
+- **Review.** Three reviewers who did not write the code ran about 1,200 programs on the old
+  and on the new engine. They found wrong or lost values that no test showed (a name in a
+  branch that is not decided, the limit of a list, a binder of a `bind` parameter, a function
+  held by a parameter). Each fix has a test in
+  `test/epsil/operators-that-expect-a-function.test.ts` or
+  `test/epsil/operators-in-calls.test.ts`.

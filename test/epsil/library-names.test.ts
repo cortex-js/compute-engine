@@ -158,7 +158,13 @@ describe('the exclusions', () => {
       expect([name, epsilNameOf(name)]).toEqual([name, undefined]);
     for (const name of ['Approx', 'Tilde', 'Precedes', 'PlusMinus'])
       expect([name, epsilNameOf(name)]).toEqual([name, undefined]);
-    for (const name of ['ErrorCode', 'RuntimeError', 'Signature', 'Object'])
+    for (const name of [
+      'AsFunction',
+      'ErrorCode',
+      'RuntimeError',
+      'Signature',
+      'Object',
+    ])
       expect([name, epsilNameOf(name)]).toEqual([name, undefined]);
   });
 
@@ -591,7 +597,10 @@ describe('the resolution pass', () => {
       'ForAll',
       'Integrate',
       'Loop',
+      'ND',
       'NDSolveFunction',
+      'NIntegrate',
+      'NLimit',
       'NotExists',
       'NotForAll',
       'ParallelComprehension',

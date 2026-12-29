@@ -5,14 +5,14 @@ function run(call: string) {
   const ce = new ComputeEngine();
   const { value, diagnostics } = executeEpsil(
     ce,
-    `let g = (t) => D(D(y * t^3), t); ${call}`
+    `let g = (t) => D(abs(sin(t) + i), t); ${call}`
   );
   expect(diagnostics).toEqual([]);
   return value;
 }
 
 describe('an unresolved derivative at the argument of a call', () => {
-  const at = (point: string) => `((t) => D(D(y * t^3), t))|_(${point})`;
+  const at = (point: string) => `((t) => D(|sin(t) + i|, t))|_(${point})`;
   test.each([
     ['2', at('2')],
     ['x', at('x')],
@@ -39,7 +39,7 @@ describe('an unresolved derivative at the argument of a call', () => {
   });
 
   test('an identity argument needs no point', () => {
-    expect(String(run('g(t)'))).toBe('D(D(y * t^3), t)');
+    expect(String(run('g(t)'))).toBe('D(|sin(t) + i|, t)');
   });
 
   test('explicit differentiation variables still give a number', () => {

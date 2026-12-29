@@ -79,6 +79,8 @@ An ordinary call may supply fewer arguments than a function declares: \`f(1)\` o
 
 If the elements are pairs (or tuples) and the callback meant to take one apart, write the parameter as a tuple pattern: \`Map(((p, q)) => p + q, pairs)\` — the extra parentheses make it ONE parameter that is destructured, not two parameters.
 
+An expression in the place of a function is read as a function of the names written in it, whether or not they have a value: \`map(k*x, xs)\` has two names, \`k\` and \`x\`. Write the function, \`map(x => k*x, xs)\`, or, for an operator that takes one, name the variable: \`integrate(k*x, (x, 0, 1))\`.
+
 A few operators read the callback's arity as a choice between two modes and accept either: \`Sort\` takes a unary sort key or a binary comparator, and \`Iterate\` takes \`f(previous)\` or \`f(index, previous)\`. Those report this error only when the callback matches neither.
 
 A pipe stage is checked on the same grounds but reports \`pipe-stage-arity\`, because the remedy there is different.`,
@@ -219,7 +221,7 @@ Write \`a === 1\` for structural identity of the values or \`a == 1\` for mathem
 
   'function-named-unit': `A name after a pipe is a function when the program or the library defines it, and a unit otherwise. A few units have the name of a library function, such as \`min\` (minute) and \`second\`. With \`let q = 90 s\`, \`q |> min\` calls the function \`min\` and gives \`90 s\`. Write the unit as a string to convert: \`q |> "min"\` gives \`quantity(3/2, min)\`. The string form also writes a compound unit, as \`unitConvert\` does: \`q |> "gal/min"\`. The newton \`N\` is not reported: \`q |> N\` is the numeric approximation of \`q\`, and \`q |> "N"\` converts to newtons.`,
 
-  'pipe-into-variable': `A pipe adds the piped value to a call only when a required argument is missing. The variable of \`solve\`, \`D\`, \`factor\`, \`series\` and the other operators on polynomials can be left out (\`solve(x^2 == 4)\` finds its unknown), so \`solve(x)\` is a complete call that solves the expression \`x\`. As a result, \`x^2 == 4 |> solve(x)\` gives \`[0]\`, and \`x^3 |> D(x)\` gives \`1\`.
+  'pipe-into-variable': `A pipe adds the piped value to a call only when a required argument is missing. The variable of \`solve\`, \`D\`, \`factor\`, \`series\` and the other operators on polynomials can be left out (\`solve(x^2 == 4)\` finds its unknown), so \`solve(x)\` is a complete call about the expression \`x\`, and the pipe does not add the value to it. As a result, \`x^2 == 4 |> solve(x)\` is a type error, \`x^3 |> D(x)\` stays unevaluated, and \`x^2-1 |> factor(x)\` gives \`(x^2 - 2) * x^2\`.
 
 Write \`_\` where the piped value goes: \`x^2 == 4 |> solve(_, x)\` gives \`[2, -2]\`, and \`x^3 |> D(_, x)\` gives \`3x^2\`. When the variable can be left out, name the function alone: \`x^2 == 4 |> solve\`. It is a warning: the program still runs.`,
 

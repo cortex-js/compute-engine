@@ -124,10 +124,9 @@ describe('Integral whose outer limit names no variable', () => {
       ['Limits', 'Nothing', 0, 1],
       ['Limits', 'Nothing', 0, 'x'],
     ]);
-    expect(e.evaluate().toString()).toBe('[1/3,1/3]');
-    const [a, b] = JSON.parse(numeric(e)).slice(1);
-    expect(a).toBeCloseTo(1 / 3, 12);
-    expect(b).toBeCloseTo(1 / 3, 12);
+    // The parameters are the names of the function, and the bound `x` is the `x` of
+    // the program.
+    expect(e.evaluate().toString()).toBe('[1/2 * x,x^2]');
   });
 
   test('a tuple integrand', () => {
@@ -413,7 +412,7 @@ describe('Integration variable with the name of a constant', () => {
     expect(e.evaluate().toString()).toBe('2i');
   });
 
-  test('the canonical form names the variable and is stable', () => {
+  test('the canonical form is the one of a function with bounds, and is stable', () => {
     const ce = new ComputeEngine();
     const e = ce.box([
       'Integrate',
@@ -423,7 +422,8 @@ describe('Integration variable with the name of a constant', () => {
     expect(e.json).toEqual([
       'Integrate',
       ['Function', ['Block', ['Multiply', 2, 'i']], 'i'],
-      ['Limits', 'i', 0, 2],
+      0,
+      2,
     ]);
     expect(ce.box(e.json).isSame(e)).toBe(true);
     // The declaration of the variable stays in the scope of the integral.

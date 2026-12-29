@@ -511,6 +511,8 @@ describe('CE-3451: an equation that reads a variable with no value', () => {
       'a',
     ],
     ['let a: real\nSolve(u == 2 and u == a, Element(u, 1..3))', 'a'],
+    // The equations are evaluated before the elements are tried.
+    ['let a: real\nSolve(u == 7 and u == a, Element(u, 1..3))', 'a'],
     ['let a: real\nSolve([u == 4, Element(u, 0..a)], u)', 'a'],
   ])('%s', async (source, name) => {
     for (const execute of [executeEpsil, executeEpsilAsync]) {
@@ -526,7 +528,7 @@ describe('CE-3451: an equation that reads a variable with no value', () => {
   });
 
   test.each([
-    ['an assigned variable', 'let a: real\na = 3\nsolve(u == a, u)', '[a]'],
+    ['an assigned variable', 'let a: real\na = 3\nsolve(u == a, u)', '[3]'],
     ['the unknown', 'let u: real\nsolve(u^2 == 4, u)', '[2,-2]'],
     ['an unknown that is not written', 'let a: real\nsolve(a == 2)', '[2]'],
     ['a name with no declaration', 'solve(u == a, u)', '[a]'],
@@ -558,7 +560,7 @@ describe('CE-3451: an equation that reads a variable with no value', () => {
     [
       'a branch beside the unknown',
       'let a: real\nlet k = 1\nsolve((if k > 3 { a*u } else { u }) == 2, u)',
-      'Solve(If(3 < k, {a * u}, {u}) == 2, u)',
+      '[2]',
     ],
     [
       'a branch that the condition of the domain excludes',
@@ -584,11 +586,6 @@ describe('CE-3451: an equation that reads a variable with no value', () => {
       'a branch at a root that is not in the domain',
       'let a: real\nSolve((u^2 - 4)*(if u > 0 { 1 } else { a }) == 0, Element(u, 1..5))',
       '[2]',
-    ],
-    [
-      'an equation after one that is false for each element',
-      'let a: real\nSolve(u == 7 and u == a, Element(u, 1..3))',
-      '[]',
     ],
     [
       'a local that the called function assigns',

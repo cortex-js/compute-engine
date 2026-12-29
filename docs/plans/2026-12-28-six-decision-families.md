@@ -13,6 +13,11 @@ compiler before changing how existing formula arguments are read. The prototype 
 the missing series term and the indexed derivative. It still lost a local
 variable when a branch also used a caller's formula.
 
+The rule for family 2 changed: an operator such as `D` or `integrate` takes a function,
+or a formula, and a named variable is that name everywhere in the formula
+([Operators that expect a function](../SCOPING-MODEL.md#operators-that-expect-a-function)).
+A formula with no named variable is held and read as a function.
+
 The [proposed rules](#proposed-rules-for-users) describe what programs
 should do. Some examples require changes to the language. The
 [implementation notes](#implementation-implications) separate current

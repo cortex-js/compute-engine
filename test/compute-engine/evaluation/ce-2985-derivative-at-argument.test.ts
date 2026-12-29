@@ -28,12 +28,6 @@ describe('a derivative in a parameter, at the argument of the call', () => {
       '12',
     ],
     [
-      'no variable written',
-      'let y = 3; let g = (t) => if u > 0 { D(evaluate(y) * t^2) } else { 0 }; g(2)',
-      'If(0 < u, {D(Evaluate(y) * Evaluate(2)^2)}, {0})',
-      'D(() => 12)',
-    ],
-    [
       'a coefficient that is another parameter takes its value (CE-3410)',
       'let g = (t, s) => if u > 0 { D(s * t^2, t) } else { 0 }; g(2, 5)',
       'If(0 < u, {((t) => D(5t^2, t))|_(2)}, {0})',
@@ -85,7 +79,7 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     [
       'an argument that holds the name of the variable',
       'let g = (t, s) => if u > 0 { D(evaluate(s) * t^2, t) } else { 0 }; g(2, t)',
-      'If(0 < u, {((t) => D(ReleaseHold(Hold(t)) * t^2, t))|_(2)}, {0})',
+      'If(0 < u, {((t) => D(Evaluate(t) * t^2, t))|_(2)}, {0})',
       '12',
     ],
     [
@@ -97,14 +91,8 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     [
       'a series',
       'let y = 3; let g = (t) => if u > 0 { Series(evaluate(y) * Sin(t), t) } else { 0 }; g(2)',
-      'If(0 < u, {((t) => Series(Evaluate(y) * sin(t), t))|_(2)}, {0})',
+      'If(0 < u, {((t) => Series(sin(t) * Evaluate(y), t, 0, 5))|_(2)}, {0})',
       '14/5 + BigO(128)',
-    ],
-    [
-      'a series with no variable written',
-      'let y = 3; let g = (t) => if u > 0 { Series(evaluate(y) * Sin(t)) } else { 0 }; g(2)',
-      'If(0 < u, {Series(Evaluate(y) * sin(Evaluate(2)))}, {0})',
-      'Series(3sin(2))',
     ],
     [
       'a local of the call in the formula',
@@ -156,10 +144,10 @@ describe('a derivative in a parameter, at the argument of the call', () => {
   // A derivative that stays as it is keeps the point when evaluated.
   test('a derivative that stays as it is, in the branch', () => {
     const { ce, value } = run(
-      'let g = (t) => if u > 0 { D(D(y * t^3), t) } else { 0 }; g(2)'
+      'let g = (t) => if u > 0 { D(abs(sin(t) + i), t) } else { 0 }; g(2)'
     );
     ce.assign('u', 1);
-    const expected = '((t) => D(D(y * t^3), t))|_(2)';
+    const expected = '((t) => D(|sin(t) + i|, t))|_(2)';
     expect(String(value.evaluate())).toBe(expected);
     expect(String(value.N())).toBe(expected);
   });
@@ -168,9 +156,7 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     const { ce, value } = run(
       'let g = (t, s) => if u > 0 { D(evaluate(s) * t^2, t) } else { 0 }; g(t, t)'
     );
-    expect(String(value)).toBe(
-      'If(0 < u, {D(ReleaseHold(Hold(t)) * t^2, t)}, {0})'
-    );
+    expect(String(value)).toBe('If(0 < u, {D(Evaluate(t) * t^2, t)}, {0})');
     ce.assign('u', 1);
     expect(String(value.N())).toBe('3t^2');
   });
@@ -182,7 +168,7 @@ describe('a derivative in a parameter, at the argument of the call', () => {
       'let g = (t, s) => if u > 0 { (x) => D(evaluate(s) * evaluate(x) * t^2, t) } else { 0 }; g(2, x)'
     );
     expect(String(value)).toBe(
-      'If(0 < u, {("x_1") => ((t) => D(ReleaseHold(Hold(x)) * Evaluate("x_1") * t^2, t))|_(2)}, {0})'
+      'If(0 < u, {("x_1") => ((t) => D(Evaluate(x) * Evaluate("x_1") * t^2, t))|_(2)}, {0})'
     );
   });
 
@@ -191,7 +177,7 @@ describe('a derivative in a parameter, at the argument of the call', () => {
       'let g = (t, s) => if u > 0 { (x) => ({d: D(evaluate(s) * evaluate(x) * t^2, t)}) } else { 0 }; g(2, x)'
     );
     expect(String(value)).toBe(
-      'If(0 < u, {("x_1") => {"d" -> ((t) => D(ReleaseHold(Hold(x)) * Evaluate("x_1") * t^2, t))|_(2)}}, {0})'
+      'If(0 < u, {("x_1") => {"d" -> ((t) => D(Evaluate(x) * Evaluate("x_1") * t^2, t))|_(2)}}, {0})'
     );
   });
 

@@ -118,9 +118,7 @@ describe('Integrals of powers of sin and cos', () => {
   }
 });
 
-// `isInteger` is true for a symbol of type `integer`, but the exponent has no
-// value to expand with. An integral in a list is computed again when the loop
-// index has its value (CE-4355).
+// An exponent that is a name has its value in the formula.
 describe('CE-4359: an integer symbol as the exponent of sin or cos', () => {
   const run = (source: string) =>
     executeEpsil(new ComputeEngine(), source).value;
@@ -130,23 +128,20 @@ describe('CE-4359: an integer symbol as the exponent of sin or cos', () => {
       '[integrate(sin(r)^k, r) for k in 1..2]',
       '[-cos(r),1/2 * r - 1/4 * sin(2r)]',
     ],
-    [
-      '[integrate(cos(r)^k, r) for k in 2..2]',
-      '[1/2 * r + 1/4 * sin(2r)]',
-    ],
+    ['[integrate(cos(r)^k, r) for k in 2..2]', '[1/2 * r + 1/4 * sin(2r)]'],
     [
       '[integrate(sin(r)^k*cos(r), (r,0,1)) for k in 1..3]',
       '[1/2 * sin(1)^2,1/3 * sin(1)^3,1/4 * sin(1)^4]',
     ],
     [
       '[integrate(cos(r)^k*sin(r), r) for k in 1..3]',
-      '[-1/2 * cos(r)^2,-1/3 * cos(r)^3,-1/4 * cos(r)^4]',
+      '[1/2 * sin(r)^2,-1/3 * cos(r)^3,-1/4 * cos(r)^4]',
     ],
     [
       'sum(integrate(sin(r)^k, (r,0,1)), (k,1,2))',
       '3/2 - 1/4 * sin(2) - cos(1)',
     ],
-    ['let k: integer = 2; integrate(sin(r)^k, r)', 'int(sin(r)^k dr)'],
+    ['let k: integer = 2; integrate(sin(r)^k, r)', '1/2 * r - 1/4 * sin(2r)'],
     [
       'f(k) = integrate(sin(r)^k, r); [f(1),f(2)]',
       '[-cos(r),1/2 * r - 1/4 * sin(2r)]',

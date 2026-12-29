@@ -43,7 +43,7 @@ print(h(mk()))`);
     ['nIntegrate(w => w*sum(p), 0, 1)', 7.5],
     ['nIntegrate(u => u*w*sum(p), 0, 1)', 52.5],
     ['nIntegrate(u => u*p[1], 0, 1)', 2.5],
-    ['nIntegrate(u*sum(p), 0, 1)', 7.5],
+    ['nIntegrate(u*sum(p), (u, 0, 1))', 7.5],
     ['nIntegrate(u => nIntegrate(v => u*sum(p), 0, 1), 0, 1)', 7.5],
     ['nLimit(u => u*sum(p), 2)', 30],
     ['nd(u => u*sum(p), 0)', 15],
@@ -146,11 +146,11 @@ ${last}`;
     expect(numbers(GLOBAL + program('b'))[0]).toBeCloseTo(150, 7);
   });
 
-  test('a name with no value in the caller is still the variable', () => {
+  test('a name with no value in the caller is not the parameter', () => {
     const [x] = numbers(
       'function mk() { let w = 5; [1, 2] |> map(x => x*w*t) }\nfunction g(p) { [nIntegrate(t => sum(p), 0, 1) for k in 1..1] }\ng(mk())'
     );
-    expect(x).toBeCloseTo(7.5, 7);
+    expect(x).toBeNaN();
   });
 
   // The collection reads the `w` of the outer call of the same function.

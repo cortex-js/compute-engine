@@ -3,12 +3,10 @@ import { executeEpsil } from '../../../src/epsil.js';
 import type { MathJsonExpression } from '../../../src/math-json/types.js';
 
 //
-// CE-3806: the first operand of `NIntegrate`, `NLimit` and `ND` that holds a
-// request (`Evaluate(F)`, `ReleaseHold(h)`) gives its formula at evaluation,
-// and the variable is chosen from that formula. Before, the variable was
-// chosen from the operand as written: `F` in `Evaluate(F)` was the variable
-// when `F` had no value at boxing (an Epsil `let`), and
-// `NIntegrate(Evaluate(F), 0, 1)` was the integral of the variable, 0.5.
+// CE-3806: in the first operand of `NIntegrate`, `NLimit` and `ND` with no named
+// variable, `Evaluate(F)` and `ReleaseHold(h)` are replaced by their value before the
+// parameters of the expression are found (`docs/SCOPING-MODEL.md`, "Operators that
+// expect a function").
 //
 
 function printed(source: string): string[] {
@@ -25,27 +23,40 @@ function printed(source: string): string[] {
 }
 
 describe('CE-3806: a request in the operand of a numerical operator', () => {
-  test.each(['NLimit', 'ND', 'NIntegrate'])('CE-3851: %s runs a request before folding', (head) => {
-    const ce = new ComputeEngine();
-    let calls = 0;
-    ce.declare('tick', {
-      signature: '() -> number',
-      pure: false,
-      evaluate: () => {
-        calls++;
-        return ce.One;
-      },
-    });
-    const body: MathJsonExpression = ['Multiply', 0, 2, ['Evaluate', ['tick']]];
-    const expr = ce.box([head, body, 0, ...(head === 'NIntegrate' ? [1] : [])]);
-    expect(calls).toBe(0);
-    expect(expr.evaluate().re).toBe(0);
-    expect(calls).toBe(1);
-  });
+  test.each(['NLimit', 'ND', 'NIntegrate'])(
+    'CE-3851: %s runs a request before folding',
+    (head) => {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('tick', {
+        signature: '() -> number',
+        pure: false,
+        evaluate: () => {
+          calls++;
+          return ce.One;
+        },
+      });
+      const body: MathJsonExpression = [
+        'Multiply',
+        0,
+        'x',
+        ['Evaluate', ['tick']],
+      ];
+      const expr = ce.box([
+        head,
+        body,
+        0,
+        ...(head === 'NIntegrate' ? [1] : []),
+      ]);
+      expect(calls).toBe(0);
+      expect(expr.evaluate().re).toBe(0);
+      expect(calls).toBe(1);
+    }
+  );
 
   test('the witness', () => {
     const [bare, evaluated, product, infinite] = printed(`let F = exp(-t)
-print(nIntegrate(F, 0, 1))
+print(nIntegrate(F, (t, 0, 1)))
 print(nIntegrate(evaluate(F), 0, 1))
 print(nIntegrate(evaluate(F * t), 0, 1))
 print(nIntegrate(evaluate(F), 0, Infinity))`).map(Number);
@@ -83,21 +94,12 @@ print(g(x^2))`).map(Number);
     expect(held.evaluate().re).toBeCloseTo(1 / 3, 12);
   });
 
-  test('a request whose value is a symbol: the symbol is the variable', () => {
+  test('a request whose value is a name: the name of a function', () => {
     const ce = new ComputeEngine();
-    ce.assign('P', ce.box('t'));
     const value = (json: unknown) =>
       ce.box(json as MathJsonExpression).evaluate().re;
-    expect(value(['NIntegrate', ['Evaluate', 'P'], 0, 1])).toBeCloseTo(0.5, 12);
-    expect(value(['NLimit', ['Evaluate', 'P'], 2])).toBeCloseTo(2, 12);
-    expect(value(['ND', ['Evaluate', 'P'], 2])).toBeCloseTo(1, 8);
-    // A constant stays a constant, as when it is written in place.
-    expect(value(['NIntegrate', ['Evaluate', 'Pi'], 0, 1])).toBeCloseTo(
-      Math.PI,
-      12
-    );
-    expect(value(['ND', ['Evaluate', 'Pi'], 2])).toBeCloseTo(0, 8);
-    // A function name keeps its meaning.
+    // A constant is not a function.
+    expect(value(['NIntegrate', ['Evaluate', 'Pi'], 0, 1])).toBeNaN();
     expect(value(['NIntegrate', ['Evaluate', 'Sin'], 0, 1])).toBeCloseTo(
       1 - Math.cos(1),
       12

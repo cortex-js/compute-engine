@@ -853,6 +853,7 @@ describe('A VARIABLE NAMED ExponentialE', () => {
     ).toBe(true);
   });
 
+  // The result is a formula in `Pi`, taken at the value of `Pi`.
   test('an integral in Pi keeps the part that has a closed form', () => {
     const ce = new ComputeEngine();
     expect(
@@ -864,7 +865,7 @@ describe('A VARIABLE NAMED ExponentialE', () => {
         ])
         .evaluate()
         .toString()
-    ).toBe('int(e^(sin(e^(pi))) dpi) + 1/2 * pi^2');
+    ).toBe('(("Pi_1") => int(e^(sin(e^("Pi_1"))) d"Pi_1"))|_(pi) + 1/2 * pi^2');
   });
 
   test('compiled code', () => {

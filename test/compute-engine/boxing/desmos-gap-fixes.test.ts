@@ -1,6 +1,5 @@
 import { Expression } from '../../../src/math-json/types.ts';
 import { engine } from '../../utils';
-import { latexForm } from '../../latex-function-form';
 
 const ce = engine;
 
@@ -167,32 +166,38 @@ describe('Desmos gap fixes', () => {
 
     describe('Leibniz notation still parses', () => {
       test('\\frac{d}{dx} f', () => {
-        expect(parse('\\frac{d}{dx}\\sin x')).toEqual(
-          latexForm(['D', ['Sin', 'x'], 'x'], 'canonical')
-        );
+        expect(parse('\\frac{d}{dx}\\sin x')).toEqual(['D', ['Sin', 'x'], 'x']);
       });
 
       test('\\frac{dy}{dx}', () => {
-        expect(parse('\\frac{dy}{dx}')).toEqual(
-          latexForm(['D', 'y', 'x'], 'canonical')
-        );
+        expect(parse('\\frac{dy}{dx}')).toEqual([
+          'D',
+          'y',
+          'x',
+        ]);
       });
 
       test('\\frac{d^2}{dx^2} (upright \\mathrm{d} too)', () => {
-        expect(parse('\\frac{d^2y}{dx^2}')).toEqual(
-          latexForm(['D', ['D', 'y', 'x'], 'x'], 'canonical')
-        );
-        expect(parse('\\frac{\\mathrm{d}}{\\mathrm{d}x}\\sin x')).toEqual(
-          latexForm(['D', ['Sin', 'x'], 'x'], 'canonical')
-        );
+        expect(parse('\\frac{d^2y}{dx^2}')).toEqual([
+          'D',
+          ['D', 'y', 'x'],
+          'x',
+        ]);
+        expect(parse('\\frac{\\mathrm{d}}{\\mathrm{d}x}\\sin x')).toEqual([
+          'D',
+          ['Sin', 'x'],
+          'x',
+        ]);
       });
 
       test('partial derivatives unaffected', () => {
         // `f` is declared a function by the shared test engine: the
-        // derivative is that of `f`.
-        expect(parse('\\frac{\\partial f}{\\partial x}')).toEqual(
-          latexForm(['D', 'f', 'x'], 'f')
-        );
+        // derivative is that of `f(x)`.
+        expect(parse('\\frac{\\partial f}{\\partial x}')).toEqual([
+          'D',
+          ['f', 'x'],
+          'x',
+        ]);
       });
     });
   });

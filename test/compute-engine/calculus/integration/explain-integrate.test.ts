@@ -132,9 +132,7 @@ describe('explain("Integrate") — errors', () => {
 
   test('an unclosable integrand reports could-not-integrate', () => {
     // xˣ is left inert by the rules (and the built-in antiderivative).
-    expect(ce.parse('\\int x^x\\,dx').evaluate().op1!.operator).toBe(
-      'Integrate'
-    );
+    expect(ce.parse('\\int x^x\\,dx').evaluate().operator).toBe('Integrate');
     expect(() =>
       ce.parse('x^x').explain('Integrate', { variable: 'x' })
     ).toThrow(/could not integrate/);

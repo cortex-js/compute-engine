@@ -1,4 +1,9 @@
-import { isUnivariateFunction } from '../boxed-expression/function-forms.js';
+import {
+  asFunction,
+  isNameCountError,
+  implicitFunction,
+  functionOperatorHandlers,
+} from '../boxed-expression/implicit-function.js';
 import {
   registerResultStorage,
   registerSymbolicServices,
@@ -26,10 +31,8 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
-  solverVariables,
 } from '../boxed-expression/quotation.js';
 import {
-  formulaEvaluation,
   prepareQuotation,
   prepareQuotationAsync,
 } from '../boxed-expression/prepare-quotation.js';
@@ -178,11 +181,8 @@ import {
   noteShieldedResult,
   shadowsQualifiedName,
   snapshotRunVariables,
-  solverApartFromCallees,
   withWrittenScope,
   viewOverSavedValues,
-  atPoint,
-  receivesFormula,
   type ApplyOptions,
   type SavedView,
 } from '../function-utils.js';
@@ -200,6 +200,7 @@ import {
   activationRecordOf,
   markValueFreeScope,
   scopeActivationTemplate,
+  isClosedSymbol,
 } from '../boxed-expression/ambient-chain.js';
 import {
   isNumericFrame,
@@ -220,7 +221,6 @@ import {
   freeAnonymousSlots,
   functionLiteralArity,
   functionLiteralDeclaredEffects,
-  functionLiteralParameterNames,
   optionalParameterDefault,
   isListReceivingParameter,
   isUnknownParameterType,
@@ -345,11 +345,8 @@ import {
 import {
   canonicalSolve,
   evaluateSolve,
-  isRestrictedUnknown,
-  solveForConstants,
   solveUnknownNames,
 } from '../boxed-expression/solve-domain.js';
-import { readCoefficientsOfCalls } from '../symbolic/derivative.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
 import {
   isImportView,
@@ -435,14 +432,10 @@ import {
   readsActivationHalf,
   replacedProgramConstant,
   programBindings,
-  rewriteWithBinders,
   withBorrowedBinding,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
-import {
-  resultVariableNames,
-  scopeForRebuild,
-} from '../boxed-expression/binding-sites.js';
+import { scopeForRebuild } from '../boxed-expression/binding-sites.js';
 import { isTensorProductOperand } from '../boxed-expression/order.js';
 import {
   isLibraryOperator,
@@ -474,7 +467,6 @@ import {
   callsImpureHostOperator,
   formulaSymbols,
   withDecidedJuxtapositions,
-  withBodiesReadingUnknowns,
   needsNumericResult,
   numericResult,
   withNumericResult,
@@ -625,7 +617,6 @@ import {
   numericDerivativeOfApply,
   removableDerivativeOfApply,
   seriesDerivativeOfApply,
-  withFunctionForm,
 } from './calculus.js';
 import {
   isNumber,
@@ -715,149 +706,15 @@ const ABSENCE_MARKERS: ReadonlySet<string> = new Set(['Nothing', 'Missing']);
 const MODULE_OPERATOR = 'Module';
 
 /**
- * The variables of `expr` when it is a `D`, a `Series`, an indefinite
- * `Integrate` or a `JacobianMatrix`: a node whose value is a function of its
- * variables. Empty for any other node.
- */
-function pointVariablesOf(expr: Expression): string[] {
-  if (!isFunction(expr)) return [];
-  if (expr.operator === 'JacobianMatrix')
-    return [...(resultVariableNames(expr) ?? [])];
-  const variables =
-    expr.operator === 'D'
-      ? expr.ops.slice(1)
-      : expr.operator === 'Series'
-        ? expr.ops.slice(1, 2)
-        : expr.operator === 'Integrate'
-          ? expr.ops
-              .slice(1)
-              .map((op) =>
-                isFunction(op, 'Limits') &&
-                isSymbol(op.ops[1], 'Nothing') &&
-                isSymbol(op.ops[2], 'Nothing')
-                  ? op.op1
-                  : op
-              )
-          : [];
-  return variables.flatMap((v) => (isSymbol(v) ? [v.symbol] : []));
-}
-
-/**
- * Whether `expr` contains a node of `pointVariablesOf()` on one of `names`.
- * A function literal in `expr` is a value with its own parameters, and is
- * not read: `x ↦ (x ↦ D(x^2, x))` at `3` is the inner literal.
- *
- * A node that is the same as one of `fromPoints` (and the nodes inside it)
- * is not read: it is a `D`, a `Series` or an `Integrate` that the caller
- * passed in a point, not a node of the body of the function.
- */
-function hasPointNodeOf(
-  expr: Expression,
-  names: ReadonlySet<string>,
-  fromPoints: ReadonlyArray<Expression> = [],
-  visited: Set<Expression> = new Set()
-): boolean {
-  if (names.size === 0) return false;
-  if (!isFunction(expr) || expr.operator === 'Function') return false;
-  // A node shared by several parents (a value made by repeated
-  // substitution is a DAG) is read once, and written-out data (a list of
-  // numbers, a list stored as numbers) holds no `D`, `Series` or `Integrate`.
-  if (visited.has(expr) || expr._isLiteralData()) return false;
-  visited.add(expr);
-  if (fromPoints.some((x) => x.isSame(expr))) return false;
-  if (pointVariablesOf(expr).some((v) => names.has(v))) return true;
-  return expr.ops.some((op) => hasPointNodeOf(op, names, fromPoints, visited));
-}
-
-/**
  * The `D`, `Series`, `Integrate` and `JacobianMatrix` nodes of the points
  * `points`. A value of a function at these points can contain them, and they do
- * not come from the body of the function (see `hasPointNodeOf()`).
+ * not come from the body of the function.
  */
 function pointNodesOf(points: ReadonlyArray<Expression>): Expression[] {
   return points.flatMap((p) =>
     ['D', 'Series', 'Integrate', 'JacobianMatrix'].flatMap((h) => [
       ...p.getSubexpressions(h),
     ])
-  );
-}
-
-/**
- * Whether a part of `body` outside its `D`, `Series` and `Integrate` nodes can
- * give one of these nodes on a name of `names`: a variable whose value holds one,
- * or a call of a function of the program. That node is an expression in the
- * variable of the caller. With
- * `function k(x, y) { EvaluateAt(t => integrate(x, t) + y, 5) }`, the `t` of
- * `integrate(q(t), t)` given for `y` is not 5.
- */
-function bringsPointNode(
-  body: Expression,
-  names: ReadonlySet<string>,
-  visited: Set<Expression> = new Set()
-): boolean {
-  if (visited.has(body)) return false;
-  visited.add(body);
-  if (isSymbol(body)) {
-    const value = body.value;
-    return value !== undefined && hasPointNodeOf(value, names);
-  }
-  if (!isFunction(body) || body._isLiteralData()) return false;
-  if (pointVariablesOf(body).some((v) => names.has(v))) return false;
-  return (
-    body.valueDefinition !== undefined ||
-    body.operatorDefinition?.lambda !== undefined ||
-    body.ops.some((op) => bringsPointNode(op, names, visited))
-  );
-}
-
-/**
- * `value`, the value at `points` of a literal with the parameters `names`, with
- * each `D`, `Series` or `Integrate` of a parameter that is left in it taken at the
- * points. `undefined` when a node of the body `body` does not receive a formula
- * from a parameter around the literal (the value of a parameter can be in the
- * body: the `y` of `y => (x => EvaluateAt(t => integrate(x, t) + y, 5))`), or when
- * a node of `value` can come from the caller: from a variable or a call in the
- * body (`bringsPointNode()`), or from a point.
- *
- * With `function f(x) { EvaluateAt(t => integrate(x, t), 5) }`, `f(q(t))` is
- * `EvaluateAt(t ↦ Integrate(q(t), t), 5)`. The literal as written names `x`, which
- * has no value after the call.
- */
-function receivedFormulasAt(
-  value: Expression,
-  body: Expression,
-  names: ReadonlyArray<string>,
-  points: ReadonlyArray<Expression>
-): Expression | undefined {
-  const nodes = pointNodesOf([body]);
-  if (
-    nodes.length === 0 ||
-    !nodes.every(receivesFormula) ||
-    bringsPointNode(body, new Set(names)) ||
-    points.some((point) => hasPointNodeOf(point, new Set(names)))
-  )
-    return undefined;
-  return rewriteWithBinders(
-    value,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    (app, ops, shadowed) => {
-      if (!isFunction(app)) return undefined;
-      const variables = [...new Set(pointVariablesOf(app))].filter(
-        (v) => names.includes(v) && shadowed?.has(v) !== true
-      );
-      if (variables.length === 0) return undefined;
-      const node = ops.every((op, i) => op === app.ops[i])
-        ? app
-        : app.engine._fn(app.operator, [...ops], { scope: app.localScope });
-      return atPoint(
-        node,
-        variables,
-        variables.map((v) => points[names.indexOf(v)])
-      );
-    }
   );
 }
 
@@ -1573,7 +1430,15 @@ function knownRuleStage(
       ? binding.operator.signature.type
       : undefined;
   const arms = signatureArms(signature);
-  if (arms && isFunction(stage) && implicitTopicArityFits(arms, stage.nops))
+  if (
+    arms &&
+    isFunction(stage) &&
+    (implicitTopicArityFits(arms, stage.nops) ||
+      holdsOnlyBounds(
+        stage.operator,
+        stage.ops.map((x) => describe(x))
+      ))
+  )
     return false;
   const type =
     (binding && 'operator' in binding && !isLibraryOperator(stage)
@@ -1627,7 +1492,8 @@ function isRefutablePipeTarget(f: Expression): boolean {
  * - the written argument count must be below every signature arm's minimum
  *   arity — required parameters plus a one-or-more variadic's minimum (the
  *   call is incomplete however it is read) — and the completed count must
- *   fit some arm's arity.
+ *   fit some arm's arity. `integrate((x, 0, 1))` and `integrate(0, 1)` have
+ *   the bounds and not the function (`holdsOnlyBounds`).
  *
  * The placeholder fills a slot that qualifies twice over: its declared type
  * is one the topic provably satisfies, and the written arguments still fit
@@ -1716,7 +1582,14 @@ function pipeStageWithImplicitTopic(
       : undefined;
   const arms = member?.signatures ?? signatureArms(opDef?.signature.type);
   if (arms === undefined) return undefined;
-  if (!implicitTopicArityFits(arms, written.length)) return undefined;
+  if (
+    !implicitTopicArityFits(arms, written.length) &&
+    !holdsOnlyBounds(
+      name,
+      written.map((x) => describe(x))
+    )
+  )
+    return undefined;
   const at =
     member?.receiver === true
       ? 0
@@ -1817,6 +1690,22 @@ function implicitTopicArityFits(
       a.variadicArg !== undefined ? Infinity : req + (a.optArgs?.length ?? 0);
     return n + 1 <= max;
   });
+}
+
+/** Whether the arguments `args` of `Integrate` start with bounds, `(x, 0, 1)` or a
+ * number: the function that it expects before them is missing. */
+function holdsOnlyBounds(
+  head: string,
+  args: ReadonlyArray<OperandDescriptor>
+): boolean {
+  if (head !== 'Integrate') return false;
+  const st = args[0]?.structureOf?.();
+  if (st?.kind === 'number') return true;
+  return (
+    st?.kind === 'tuple' &&
+    st.arity === 3 &&
+    st.elements[0].structureOf?.()?.kind === 'symbol'
+  );
 }
 
 /**
@@ -3422,11 +3311,17 @@ function pipeStep(
   if (isSymbol(f) && f.valueDefinition && !f.type.matches('function'))
     return dynamic();
   if (!isSymbol(f) && !isFunction(f, 'Function')) {
-    const lifted = canonicalFunctionLiteral(f);
-    // A stage whose free unknowns became parameters is applied as
-    // lifted here, so that `apply()` does not lift it a second time.
+    const implicit = implicitFunction(f, { operator: 'Pipe', counts: [1] });
+    if (isFunction(implicit, 'AsFunction')) {
+      f = implicit;
+      return dynamic();
+    }
+    const lifted = implicit ?? canonicalFunctionLiteral(f);
+    // A stage whose names became parameters is applied as lifted here, so
+    // that `apply()` does not lift it a second time.
     if (isFunction(lifted, 'Function') && lifted.nops > 1)
       return pipeApplicationStep(ce, x, lifted, numericApproximation);
+    if (isNameCountError(lifted)) return { kind: 'value', value: lifted };
     // A stage of UNKNOWN type comes back unchanged from
     // `canonicalFunctionLiteral`, held as a function value (its
     // `isHeldCallee`): `Compose(Sqrt, Sqrt)` for an undefined
@@ -3434,8 +3329,13 @@ function pipeStep(
     // value that is still of unknown type leaves the pipe
     // unevaluated, where `apply()` would answer an inert `Apply`.
     const held = lifted === f && !isFunction(f, 'Function') && f.type.isUnknown;
-    if ((isFunction(lifted, 'Function') && lifted.nops === 1) || held)
-      return dynamic();
+    // A call that gives a function, as `D(x => x^2)`: its value is the function.
+    const givesFunction =
+      lifted === f &&
+      f.type.matches('function') &&
+      freeAnonymousSlots(f).size === 0;
+    // A stage with no name is evaluated: its value can be a function.
+    if (isFunction(lifted, 'Error') || held || givesFunction) return dynamic();
   }
   // The name of a function takes the piped value as a unary function
   // literal does. A stage that is the VALUE of an expression (the step
@@ -4408,7 +4308,11 @@ function pipeImplicitTopicCallType(
         context.engine.lookupDefinition(call.head)?.operator?.signature.type
     );
   if (arms === undefined) return undefined;
-  if (!implicitTopicArityFits(arms, written.length)) return undefined;
+  if (
+    !implicitTopicArityFits(arms, written.length) &&
+    !holdsOnlyBounds(call.head, written)
+  )
+    return undefined;
   const at =
     member?.receiver === true
       ? 0
@@ -10766,6 +10670,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                 ) ?? ce._fn('Apply', args)
               );
           }
+          // A function that a call put in a formula has a scope of its own
+          // (`closedSymbol()`), where a call by name cannot find it.
+          if (isClosedSymbol(callee)) return ce._fn('Apply', args);
           // The callee keeps the constant that a later program declared again,
           // and a function value keeps its function: the name can be the one
           // that the statement declares (`let f = wrap(f)`).
@@ -10813,15 +10720,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             args[0].ops.slice(1),
             callArgs
           );
-        // The `x` of `Apply(D(f), x)` is a number, as in `D(x^3, x)`
-        if (
-          isFunction(args[0]) &&
-          (isLibraryOperator(args[0], 'D') ||
-            isLibraryOperator(args[0], 'Integrate')) &&
-          args[1]?.type.isUnknown &&
-          isUnivariateFunction(args[0].op1)
-        )
-          args[1]._infer(() => 'number');
         // An argument that certainly does not match a parameter the literal
         // annotates is its `incompatible-type` error, as for a call of a
         // named function assigned the same literal
@@ -11949,7 +11847,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const current = scope.bindings.get(name);
           if (
             previous &&
-            (!current || (isValueDef(current) && current.value.storedValue === undefined))
+            (!current ||
+              (isValueDef(current) && current.value.storedValue === undefined))
           )
             scope.bindings.set(name, previous);
           if (e instanceof RedefinitionError)
@@ -13260,7 +13159,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // An undecided test keeps the list it made (`[x, 1]` from
           // `map(f, [a, 1])`), so that a later evaluation does not list the
           // collection again and run its functions again.
-          return v === value && !(subject.canonical.isLazyCollection && !v.isLazyCollection)
+          return v === value &&
+            !(subject.canonical.isLazyCollection && !v.isLazyCollection)
             ? undefined
             : ce._fn('Conforms', [v, ...protocols]);
         }
@@ -13410,6 +13310,33 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // The approximation runs in the precision window of the request, for
         // the digits of `N(Evaluate(Pi), 30)`.
         return numericValueAsync(value, opts);
+      },
+    },
+
+    // The function that an operator reads in an expression with a request:
+    // `map(evaluate(k)*x, L)` is `Map(AsFunction(Evaluate(k)*x, "Map", [1], False), L)`.
+    // The canonical form of the operator makes this call (`implicitFunction()`).
+    AsFunction: {
+      description:
+        'The function that an operator reads in an expression, once the value of each `Evaluate` in it is in place.',
+      lazy: true,
+      signature: '(any, string, list<integer>, boolean) -> function',
+      examples: ['AsFunction(x * Evaluate(1 + 1), "Map", [1], False)'],
+      canonical: (ops, { engine: ce }) =>
+        ce._fn('AsFunction', checkArity(ce, ops, 4)),
+      evaluate: ([e, ...place], options) => {
+        const prepared = prepareQuotation(e, options);
+        return 'error' in prepared
+          ? prepared.error
+          : asFunction(prepared.value, place);
+      },
+      evaluateAsync: async ([e, ...place], options) => {
+        const prepared = await prepareQuotationAsync(e, options);
+        return 'error' in prepared
+          ? prepared.error
+          : options.engine.withEvaluationContext(options, () =>
+              asFunction(prepared.value, place)
+            );
       },
     },
 
@@ -13595,11 +13522,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           lazyCallee || !options.numericApproximation
             ? value
             : evaluateInOwnBindings(ce, value, options);
-        // The names that the parameters of `f` bind, when `f` is a function
-        // literal or a user function defined by one: an annotated parameter
-        // (`x: number`) and the names of a destructuring one included. They
-        // are read only to keep the form when the value still has a `D`, a
-        // `Series` or an `Integrate` of a parameter (see `valueAtPoint`).
         const literal = isFunction(f, 'Function')
           ? f
           : isSymbol(f)
@@ -13608,15 +13530,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                   { _lambdaLiteral?: Expression } | undefined
               )?._lambdaLiteral
             : undefined;
-        const params = new Set(
-          isFunction(literal, 'Function')
-            ? literal.ops
-                .slice(1)
-                .flatMap((p) => functionLiteralParameterNames(p))
-            : []
-        );
-        // The body of the literal, when it is known: only the body can hold
-        // a node that drops the point (see `valueAtPoint`).
+        // The body of the literal, when it is known.
         const body = isFunction(literal, 'Function')
           ? literal.ops[0]
           : undefined;
@@ -13631,15 +13545,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // The application is the one of `Apply`, with the same value: a
         // point that contains the name of a parameter is not renamed.
         //
-        // When the value still has a `D`, a `Series` or an `Integrate` of a
-        // parameter that comes from the body (no closed form:
-        // `Series(e^(1/x), x, 0, 3)`, or an antiderivative that stays an
-        // `Integrate`), the value would drop the point. Only the body can
-        // drop a point: a body with no such node of a parameter is not
-        // checked, and a node of the value that is a node of a point (and
-        // not of the body) is not a reason to keep the form. The identity
-        // `x ↦ x` at `Series(e^(1/x), x, 0, 3)` is that series, whatever the
-        // name of the parameter.
+        // A `D`, a `Series` or an `Integrate` of the body with no closed form
+        // gives a form that keeps its own point (`withOperatorsAt()` in
+        // `named-variable-evaluation.ts`).
         const valueAtPoint = (
           points: ReadonlyArray<Expression>
         ): Expression | undefined => {
@@ -13656,8 +13564,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // operand, `p(Random())` is `Random()`, and the draw is not made.
           if (lazyCallee) return result;
           // An unresolved derivative can return this same literal at this
-          // same point. The derivative is inside the literal, which
-          // hasPointNodeOf skips. A numeric request would apply it again.
+          // same point. A numeric request would apply it again.
           if (
             isFunction(result, 'EvaluateAt') &&
             result.nops === 2 &&
@@ -13667,37 +13574,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             result.op1.isSame(f)
           )
             return result;
-          const bodyNodes = body !== undefined ? pointNodesOf([body]) : [];
-          let fromPoints = pointNodesOf(points).filter(
-            (x) => !bodyNodes.some((y) => y.isSame(x))
-          );
-          // A node of the body that receives a formula can have the value of a
-          // node of a point: `integrate(x, t)` with the value `q(t)` for `x`,
-          // at the point `integrate(q(t), t)`.
-          // With a number in place of each such point, the value has only the
-          // nodes of the body.
-          if (
-            fromPoints.length > 0 &&
-            body?.isPure &&
-            bodyNodes.some(receivesFormula)
-          ) {
-            const elsewhere = application(
-              points.map((x) => (pointNodesOf([x]).length > 0 ? ce.One : x))
-            );
-            const received = elsewhere ? pointNodesOf([elsewhere]) : [];
-            fromPoints = fromPoints.filter(
-              (x) => !received.some((y) => y.isSame(x))
-            );
-          }
-          if (
-            hasIntegrateNotFrom(result, fromPoints) ||
-            (body !== undefined &&
-              hasPointNodeOf(body, params) &&
-              hasPointNodeOf(result, params, fromPoints))
-          )
-            return body !== undefined && params.size === points.length
-              ? receivedFormulasAt(result, body, [...params], points)
-              : undefined;
           // See `requested` above.
           return requested(result);
         };
@@ -14241,14 +14117,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve(equation, unknown): the list of solutions of an equation for the',
         'unknown. The equation may be an `Equal` expression or a bare expression',
         '(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.',
-        "The unknown may be omitted: it defaults to the equation's single free",
-        'variable, or to `x` when there are several and one of them is `x`.',
-        'When no unknown can be chosen, Solve stays unevaluated.',
-        'A function of one variable supplies the unknown, so that',
-        '`Solve(t => t^2 - 4)` gives `[2, -2]`.',
-        'A bare first name supplies its value once, including a stored system.',
-        'A compound equation is literal. Use `Evaluate(a)` to read a coefficient',
-        'or `ReleaseHold(h)` to splice a held equation.',
+        'The formulas that the equation reads are formulas in the unknown; the',
+        'other names have their values. Without the unknown, the equation has one',
+        'name, which is the unknown: `Solve(x^2 == 1)`.',
         'If a host function returns an error while reducing a coefficient,',
         'Solve stays unevaluated. An empty list means there are no solutions.',
         'A solution outside the declared range of an unknown',
@@ -14290,7 +14161,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       parameters: [
         {
           description:
-            'An equation, a bare expression read as `= 0`, a function of one variable, or a list of equations.',
+            'An equation, a bare expression read as `= 0`, or a list of equations.',
           sample: 'x^2 - 1 == 0',
         },
         {
@@ -14307,20 +14178,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       ],
       canonical: (ops, { engine: ce, scope }) =>
         withWrittenScope(canonicalSolve(ce, ops), scope),
-      ...formulaEvaluation(
-        withFunctionForm((ops, options) =>
-          numericResult(
-            solvePrepared(
-              options.engine,
-              ops,
-              false,
-              options.expression?.localScope
-            ),
-            options
-          )
-        ),
-        undefined,
-        { exactInputs: true }
+      ...functionOperatorHandlers('Solve', (ops, options) =>
+        numericResult(solvePrepared(options.engine, ops), options)
       ),
     },
 
@@ -14416,9 +14275,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'It is Mathematica `NSolve`: it takes the same operands as `Solve`,',
         'including literal unknowns, `Evaluate(vs)` for computed names,',
         'domain specs and systems of equations, and gives the `N` of',
-        'each solution of `Solve`. A bare first name supplies its value.',
-        'Inside an equation use `Evaluate(a)` to read a coefficient or',
-        '`ReleaseHold(h)` to splice held syntax. For example,',
+        'each solution of `Solve`. For example,',
         '`NSolve(x^2 == 2, x)` → `[1.414…, -1.414…]`. When `Solve` finds no',
         'solution set, `NSolve` stays unevaluated: for a polynomial `Solve`',
         'already gives numeric roots when there is no closed form, and',
@@ -14432,7 +14289,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       parameters: [
         {
           description:
-            'The equation, an expression read as `= 0`, a function of one variable, or a list of equations.',
+            'The equation, an expression read as `= 0`, or a list of equations.',
           sample: 'x^2 == 2',
         },
         {
@@ -14446,7 +14303,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // same function. `canonicalSolve()` builds a `Solve` expression, and only
       // its head is changed here.
       canonical: (ops, { engine: ce, scope }) => {
-        const solve = canonicalSolve(ce, ops);
+        const solve = canonicalSolve(ce, ops, 'NSolve');
         if (!isFunction(solve, 'Solve')) return solve;
         return withWrittenScope(ce._fn('NSolve', solve.ops), scope);
       },
@@ -14456,12 +14313,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // root near its start value, and a list of one root would read as the
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
-      ...formulaEvaluation(
-        withFunctionForm((ops, { engine, expression }) =>
-          solvePrepared(engine, ops, true, expression?.localScope)
-        ),
-        undefined,
-        { exactInputs: true }
+      ...functionOperatorHandlers('NSolve', (ops, { engine }) =>
+        solvePrepared(engine, ops, true)
       ),
     },
 
@@ -15405,7 +15258,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // a name that the program computes. The value of that symbol can be of
       // any type, so `Symbol(nm) + 1` is valid, as `x + 1` is. In the formula
       // of `D`, `Integrate` or `Solve`, such a call is a request that runs
-      // in the caller (`requestComputedNames()`), so the formula reads the
+      // in the caller (`withComputedNames()`), so the formula reads the
       // symbol as its variable, not as a constant or as its value.
       type: (args, context) => {
         if (args.length === 0)
@@ -15439,7 +15292,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // where the call is written. The value is the value of the symbol
         // that the name makes, as for the name written out: with `x = 5`
         // and `nm = "x"`, `Symbol(nm) + 1` is 6. A formula operator reads
-        // the call by its name (`symbolOfNameCall()`, `formulaParts()`).
+        // the call by its name (`symbolOfNameCall()`).
         // The symbol is made in the current context, so the name is
         // resolved as if dynamically scoped:
         // let x = 5;
@@ -21610,49 +21463,9 @@ function* declareValueSteps(
 function solvePrepared(
   ce: ComputeEngine,
   ops: readonly Expression[],
-  numeric = false,
-  scope?: Scope
+  numeric = false
 ): Expression {
   if (!ops[0]) return evaluateSolve(ce, ops);
-  const head = numeric ? 'NSolve' : 'Solve';
-  // Before the canonical form of the equation, which reads the constant.
-  const solved = solveForConstants(ce, head, ops, scope, (renamed) =>
-    solvePrepared(ce, renamed, numeric, scope)
-  );
-  if (solved !== undefined) return solved;
-  // Before the reduction of the equation, which writes the body of a called
-  // function in place of its call.
-  const node = ce._fn(head, [...ops], { scope });
-  const unknowns = new Set(solverVariables(node).flatMap((x) => sym(x) ?? []));
-  const { eq, isComplete } = withBodiesReadingUnknowns(ops[0], unknowns);
-  const apart = solverApartFromCallees(
-    eq === ops[0] ? node : ce._fn(head, [eq, ...ops.slice(1)], { scope })
-  );
-  if (apart === null || (apart && !isComplete)) return node;
-  if (apart && isFunction(apart)) {
-    // The solver reads the declared type of an unknown, and the assumptions about
-    // it, by its name. The new name can also be a declared one.
-    const renamed = new Set(
-      solverVariables(apart).flatMap((x) => sym(x) ?? [])
-    );
-    for (const name of new Set([...unknowns, ...renamed]))
-      if (
-        !(unknowns.has(name) && renamed.has(name)) &&
-        isRestrictedUnknown(ce, name)
-      )
-        return node;
-    ops = apart.ops;
-  }
-  return solveWithUnknownsApart(ce, ops, numeric);
-}
-
-/** `solvePrepared()` for an equation whose called functions have no free name
- * with the spelling of an unknown, except the functions called by their name. */
-function solveWithUnknownsApart(
-  ce: ComputeEngine,
-  ops: readonly Expression[],
-  numeric: boolean
-): Expression {
   const [written, ...rawSpecs] = ops;
   // A domain whose unknown read as a constant is held as written
   // (`canonicalSolve()`). Here the name is a variable: the parameter `i` of a
@@ -21706,17 +21519,6 @@ function solveWithUnknownsApart(
         )
       )
         return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
-      // The reduction of the equation writes a called body in place of its
-      // call. A value that the body reads must be read before that, when the
-      // equation has a coefficient of the same name.
-      const read = readCoefficientsOfCalls(
-        formula,
-        [...unknowns],
-        coefficients
-      );
-      if (read === null)
-        return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
-      eq = read ?? eq;
       const result = evaluateSolve(ce, [eq, ...specs]);
       if (!numeric) return result;
       return isFunction(result, 'Solve')

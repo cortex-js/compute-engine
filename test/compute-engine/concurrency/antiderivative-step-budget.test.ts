@@ -45,10 +45,8 @@ describe('ANTIDERIVATIVE STEP BUDGET', () => {
     const ce = new ComputeEngine();
     antiderivativeBudget.steps = 100;
     const result = ce.parse(NO_PROGRESS).evaluate();
-    expect(result.op1!.operator).toBe('Integrate');
-    expect(result.toString()).toBe(
-      'Apply(int(e^y * (sin(y) + cos(2y) + 1)^(12) dy), y)'
-    );
+    expect(result.operator).toBe('Integrate');
+    expect(result.toString()).toBe('int(e^y * (sin(y) + cos(2y) + 1)^(12) dy)');
     expect(antiderivativeStats.spent).toBe(true);
     expect(antiderivativeStats.steps).toBeGreaterThan(100);
   }, 120_000);
@@ -71,7 +69,9 @@ describe('ANTIDERIVATIVE STEP BUDGET', () => {
         v,
       ])
       .evaluate();
-    expect(result.operator).toBe('Integrate');
+    // The unevaluated integral, taken at the value of the constant.
+    expect(result.operator).toBe('EvaluateAt');
+    expect(result.has('Integrate')).toBe(true);
     expect(antiderivativeStats.spent).toBe(true);
     expect(
       withBudget.mock.calls.filter(([limit]) => limit.steps === 100).length
@@ -84,9 +84,7 @@ describe('ANTIDERIVATIVE STEP BUDGET', () => {
     // rule steps it took about 15 minutes).
     const ce = new ComputeEngine();
     const result = ce.parse(NO_PROGRESS).evaluate();
-    expect(result.toString()).toBe(
-      'Apply(int(e^y * (sin(y) + cos(2y) + 1)^(12) dy), y)'
-    );
+    expect(result.toString()).toBe('int(e^y * (sin(y) + cos(2y) + 1)^(12) dy)');
     expect(antiderivativeStats.spent).toBe(true);
     expect(antiderivativeStats.steps).toBeGreaterThan(
       ANTIDERIVATIVE_STEP_BUDGET

@@ -12,7 +12,6 @@ import {
   isSymbol,
   sym,
 } from './boxed-expression/type-guards.js';
-import { formulaOfApplication } from './boxed-expression/applied-formula.js';
 import {
   rk45System,
   rk45Sample,
@@ -96,7 +95,6 @@ export function derivativeOrderOfDependent(
   dependentName: string,
   independentName: string
 ): number | undefined {
-  expr = formulaOfApplication(expr) ?? expr;
   if (isFunction(expr, 'D')) {
     const variables = expr.ops.slice(1);
     if (

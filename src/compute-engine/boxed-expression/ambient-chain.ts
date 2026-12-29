@@ -283,6 +283,60 @@ export function activationOnLinks(
   return scope;
 }
 
+// The definitions that only a symbol holds, and no scope.
+const closedDefinitions = new WeakSet<object>();
+
+/** Record that no scope holds the definition `def` (`closedSymbol()`,
+ * `function-utils.ts`). */
+export function markClosedDefinition(def: object): void {
+  closedDefinitions.add(def);
+}
+
+/** Whether no scope holds the definition of the symbol `x`. Its name does not denote
+ * it, so a copy or a call by that name is another expression. */
+export function isClosedSymbol(x: Expression): boolean {
+  return closedValue(x) !== undefined;
+}
+
+/** The value of the symbol `x` when no scope holds its definition: what the symbol is
+ * written as, because its name means nothing elsewhere. */
+export function closedValue(x: Expression): Expression | undefined {
+  const def = x.valueDefinition;
+  return def !== undefined && closedDefinitions.has(def)
+    ? def.value
+    : undefined;
+}
+
+/** Whether the values of the names of `scope` are in an activation of it: the scope is
+ * in a function or a block that was evaluated, and is not an activation. The scope of a
+ * program or of a document holds its own values. */
+function isTemplate(scope: Scope): boolean {
+  if (activationValues.has(scope)) return false;
+  for (let s: Scope | null | undefined = scope; s; s = s.parent)
+    if (activationValues.has(s) || activatedTemplates.has(s)) return true;
+  return false;
+}
+
+/** The scope around a node that was written in the scope `written` and is evaluated
+ * on the links from `from`: the activation of `written`, or `from` when it has none on
+ * these links. A value that a call receives or that a variable holds was written
+ * outside the frame that reads it. */
+export function scopeAroundWritten(
+  from: Scope | undefined,
+  written: Scope | null | undefined
+): Scope | undefined {
+  if (!written) return from;
+  const scope = definingActivation(from, {
+    parent: written,
+    bindings: new Map(),
+  });
+  return scope === written &&
+    isTemplate(written) &&
+    !chainContains(from, written)
+    ? from
+    : (scope ?? from);
+}
+
 /**
  * The parent of a call frame of the function literal whose body scope is
  * `bodyScope`, for a call made while `from` is the lexical scope: the
@@ -525,19 +579,6 @@ export function endCallVariables(
     (def as ActivatedDefinition)._activated = true;
   }
   endedCalls.add(values);
-}
-
-/** What the variable `def` of a call that has ended stands for
- * (`endCallVariables()`), read from the scope `from`, or `undefined` when no
- * activation on the links from `from` holds `def` as such a variable. */
-export function endedCallVariable(
-  def: object,
-  from: Scope | null | undefined
-): unknown {
-  const values = activationRecordOf(def, from);
-  return values !== undefined && endedCalls.has(values)
-    ? values.get(def)
-    : undefined;
 }
 
 /**

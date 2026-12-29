@@ -16,6 +16,12 @@
  */
 
 import {
+  isFunctionForm,
+  parameterNames,
+  numericalCallOfFunction,
+  OTHER_VARIABLE,
+} from '../../boxed-expression/function-form.js';
+import {
   constructVariant,
   equalsEmptyVariant,
   variantType,
@@ -71,9 +77,8 @@ import {
 } from '../../boxed-expression/effects-inference.js';
 import { hasDefinedEffect } from '../../boxed-expression/effects-of.js';
 import {
-  hasFormulaRequests,
+  hasWrittenRequests,
   isFormulaHead,
-  pendingFormula,
 } from '../../boxed-expression/quotation.js';
 import { referenceTypeOf, referencesInForce } from '../references.js';
 import { readsActivationHalf } from '../../boxed-expression/binders.js';
@@ -248,10 +253,7 @@ import {
   OVERRIDABLE_CONTROL_FLOW_HEADS,
 } from '../compiler-tables.js';
 import { derivativeClosedForm } from '../derivative-closed-form.js';
-import { calculusOfFormulaArgument } from '../formula-arguments.js';
 import { integralClosedForm } from '../interval-quadrature.js';
-import { isUnivariateFunction } from '../../boxed-expression/function-forms.js';
-import { staleImplicitOperand } from '../../boxed-expression/implicit-variable-rule.js';
 import {
   distributionFormInDoubles,
   distributionKernel,
@@ -544,11 +546,6 @@ const DISTRIBUTION_KERNELS: Readonly<
     GammaDistribution: 'gammacdf',
   },
 };
-
-/** The reason of the decline of a numerical operator whose variable the
- * evaluation chooses again (`staleImplicitOperand()`). */
-const STALE_VARIABLE =
-  'a numerical operator whose variable depends on a formula assigned after it was boxed';
 
 const NO_CLOSED_FORM = `a derivative with no closed form of at most ${CLOSED_SIZE} nodes in radians at compile time`;
 
@@ -1138,10 +1135,7 @@ function lowerOnce(
       e.nops > 0 &&
       isLibraryLowering(e as never, e.operator)
     ) {
-      if (
-        pendingFormula(e) ||
-        (!e.isCanonical && hasFormulaRequests(e.operator, e.ops))
-      )
+      if (hasWrittenRequests(e.operator, e.ops))
         decline(e, 'a symbolic formula with a construction request');
       // The symbolic operator itself can be pure while its quoted body
       // contains a draw. A numeric kernel would execute the quoted call.
@@ -1163,11 +1157,6 @@ function lowerOnce(
     });
   };
   reach(root);
-  const formula = calculusOfFormulaArgument(root, (e) =>
-    isFunction(e) ? userBinding(e)?.literal : undefined
-  );
-  if (formula !== undefined)
-    decline(formula, 'an argument that reads the variable of a calculus operator');
   // Can a list of NaNs stand in for an absent list? Every use must
   // preserve the distinction wherever a reader can observe it. Length,
   // Rest and absence checks can distinguish the two representations.
@@ -4883,8 +4872,7 @@ function lowerOnce(
       }
       case 'Integrate':
       case 'NIntegrate':
-        if (staleImplicitOperand(e.op1)) decline(e, STALE_VARIABLE);
-        return integral(withLiteralOperand(e));
+        return integral(e);
       case 'D': {
         // A variable that holds a value (not a `vars` name) is read with it
         // by the engine. With no closed form, JavaScript takes the stencil of
@@ -4917,8 +4905,7 @@ function lowerOnce(
       case 'CDF':
         return distributionApplication(e, want);
       case 'ND':
-        if (staleImplicitOperand(e.op1)) decline(e, STALE_VARIABLE);
-        return numericDerivativeCall(withLiteralOperand(e));
+        return numericDerivativeCall(e);
       case 'Limit': {
         // A closed limit only: its value at compile time, the interpreter's
         // (`N()`). Another limit declines: the interpreter computes a
@@ -5569,26 +5556,8 @@ function lowerOnce(
     );
   };
 
-  /** `Integrate(f, Limits(Nothing, a, b))`, `NIntegrate(f, a, b)` or
-   *  `ND(f, x)`, where `f` is a function of one variable that is not written
-   *  as a literal (a name, `D(g)`): the same call of the literal `t ↦ f(t)`.
-   *  A name that the walk binds is not known here. */
-  const withLiteralOperand = (e: Fn): Fn => {
-    const [f, ...rest] = e.ops;
-    if (
-      isFunction(f, 'Function') ||
-      (isSymbol(f) && lookup(f.symbol)) ||
-      (e.operator === 'Integrate' &&
-        !(isFunction(rest[0], 'Limits') && isSymbol(rest[0].op1, 'Nothing'))) ||
-      !isUnivariateFunction(f)
-    )
-      return e;
-    const t = ce.symbol(ce.temporaryName('t', e));
-    const literal = ce.function('Function', [ce.function('Apply', [f, t]), t]);
-    return ce._fn(e.operator, [literal, ...rest]) as Fn;
-  };
-
   const numericDerivativeCall = (e: Fn): V => {
+    e = numericalCallOfFunction(e) ?? decline(e, OTHER_VARIABLE);
     // `ND(f, x)` of a function literal of one parameter whose body is a
     // pure real number: the stencil of `D` with no closed form
     // (`_SYS.nd`), which the interpreter's `ND` runs too
@@ -6162,11 +6131,14 @@ function lowerOnce(
   const localName = (n: string): boolean =>
     (lookup(n)?.binding.role ?? 'input') !== 'input';
 
-  /** `D(f)` of a function alone, as `Derivative(f, 1)`. */
-  const asDerivative = (g: Expression): Expression =>
-    isFunction(g, 'D') && g.nops === 1 && isLibrary(g)
-      ? ce.function('Derivative', [asDerivative(g.op1), ce.One])
-      : g;
+  /** `D(f)` of a function of one variable, as `Derivative(f, 1)`. */
+  const asDerivative = (g: Expression): Expression => {
+    if (!isFunction(g, 'D') || !isFunctionForm('D', g.ops) || !isLibrary(g))
+      return g;
+    if (parameterNames(g.op1)?.length !== 1)
+      decline(g, 'a derivative of a function of several variables');
+    return ce.function('Derivative', [asDerivative(g.op1), ce.One]);
+  };
 
   const applyCall = (
     e: Fn,
@@ -8344,12 +8316,12 @@ function lowerOnce(
     return v;
   };
 
-/**
- * Resolve a free name read by the callee using its binding. A local,
- * loop index or parameter of the same name in the caller must not
- * hide an outer input. Capture that input separately when necessary
- * and decline if the binding cannot be identified.
- */
+  /**
+   * Resolve a free name read by the callee using its binding. A local,
+   * loop index or parameter of the same name in the caller must not
+   * hide an outer input. Capture that input separately when necessary
+   * and decline if the binding cannot be identified.
+   */
   const free = (
     e: Fn,
     name: string,
@@ -12002,10 +11974,15 @@ function lowerOnce(
           const binding = isSymbol(name)
             ? ce.lookupDefinition(name.symbol)
             : undefined;
-          const candidate = binding && ('operator' in binding
-            ? (binding.operator as { _lambdaLiteral?: Expression })._lambdaLiteral
-            : binding.value.value);
-          const installed = isFunction(candidate, 'Function') ? candidate : undefined;
+          const candidate =
+            binding &&
+            ('operator' in binding
+              ? (binding.operator as { _lambdaLiteral?: Expression })
+                  ._lambdaLiteral
+              : binding.value.value);
+          const installed = isFunction(candidate, 'Function')
+            ? candidate
+            : undefined;
           const callsLiteral = (x: Expression, inBody: boolean): boolean => {
             if (!isFunction(x) || x === literal) return true;
             if (isSymbol(name) && x.operator === name.symbol) {
@@ -12021,7 +11998,8 @@ function lowerOnce(
                 // original operands and the scope in which it read them.
                 if (!isFunction(literal, 'Function')) return false;
                 const before =
-                  provisionalLiteral(literal) ?? provisionalLiteral(literal.op1);
+                  provisionalLiteral(literal) ??
+                  provisionalLiteral(literal.op1);
                 const after =
                   provisionalLiteral(called) ?? provisionalLiteral(called.op1);
                 if (

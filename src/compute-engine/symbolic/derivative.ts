@@ -1,11 +1,9 @@
-import { bindNestedIntegral } from '../boxed-expression/prepare-quotation.js';
 import { isFormulaHead } from '../boxed-expression/quotation.js';
 import { pointVariableNames } from '../boxed-expression/binding-sites.js';
 import {
   apply,
   functionWithReachableNames,
   isApplicableDef,
-  renamesReadVariable,
   valueBinderNames,
 } from '../function-utils.js';
 import {
@@ -25,9 +23,7 @@ import {
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
 import {
   inFormulaCaller,
-  isEnclosingCoefficient,
   noteHiddenValueRead,
-  valueIsHidden,
 } from '../boxed-expression/hidden-values.js';
 import {
   holdsSpreadInBinder,
@@ -70,7 +66,6 @@ import {
   functionLiteralParameterName,
   isDestructuringParameter,
   isScalarType,
-  localFunctionSource,
 } from '../boxed-expression/function-literal.js';
 import {
   POINT_ACCESSOR_SLOT,
@@ -89,13 +84,8 @@ import {
   isClosedFormCandidate,
   isTransformerCall,
   reduceClosedFormCall,
-  ownBoundNames,
-  readValuesAndCalls,
-  renameBinderCapturingCalls,
-  resolveBoundSymbols,
   withValueShield,
   functionLiteralOfSymbol,
-  valueDefinitionOfOccurrence,
   isImpureHostDefinition,
   callsImpureHostOperator,
   enclosingVariableNames,
@@ -115,7 +105,6 @@ import {
   withoutReplacedOperators,
 } from '../library-shadowing.js';
 import { multiClauseState } from '../multi-clause.js';
-import { formulaOfApplication } from '../boxed-expression/applied-formula.js';
 import { isFoldingConstant } from '../boxed-expression/simplify.js';
 import {
   beginStoreGuard,
@@ -142,7 +131,6 @@ import {
 } from '../../common/type/subtype.js';
 import {
   boundVariableBindings,
-  boundVariableNames,
   boundVariableNamesInOperand,
   isBinderVariable,
   rewriteWithBinders,
@@ -212,6 +200,20 @@ const MAX_DIFFERENTIATION_DEPTH = 100;
  * still bounds.
  */
 const MAX_DERIVATIVE_NODES = 25_000;
+
+/** The list of the numbers that the arguments `ops` of `Min` or `Max` give: the one
+ * list, or the numbers and the elements of the written lists. */
+function listOfNumbers(ops: ReadonlyArray<Expression>): Expression | undefined {
+  if (ops.length === 1)
+    return ops[0].type.matches('list<number>') ? ops[0] : undefined;
+  const elements = ops.flatMap((x) => (isFunction(x, 'List') ? x.ops : [x]));
+  // A name with no type is read as a number, as in the other rules.
+  const isNumber = (x: Expression) =>
+    x.type.matches('number') || (isSymbol(x) && x.type.isUnknown);
+  return elements.length > 0 && elements.every(isNumber)
+    ? ops[0].engine._fn('List', elements)
+    : undefined;
+}
 
 /**
  * The largest value, in nodes, of the derivative of `Min` or `Max` of a
@@ -1253,12 +1255,6 @@ function userFunctionBody(
   const name = sym(fn)!;
   const literal = userFunctionLiteral(fn);
   if (literal !== undefined) {
-    // With `dd(a) = \frac{d}{dx}(a x^3)`, no substitution puts the `x` of `dd(x)`
-    // under the derivative.
-    const names = boundVariableNames(literal);
-    for (const [i, arg] of args.entries())
-      if (names[i] && renamesReadVariable(literal, names[i], arg, names))
-        return undefined;
     const body = partialFromFunctionLiteral(ce, literal, args);
     if (body !== undefined) return body;
   }
@@ -1394,63 +1390,6 @@ function heldCallValue(call: Expression, v: string): Expression | undefined {
 }
 
 /**
- * `expr` with each call of a user function that reads one of the `names`
- * replaced by its value, with the `names` shielded. The value holds the values
- * of the parameters and the locals that the function reads, also when its body
- * has several statements and cannot be written in place of the call: with
- * `g(c) = { let f = z => { let w = z; w*c }; D(f(x), x) }`, the `f(x)` of
- * `g(x)` is `x*x`.
- *
- * The variable of a derivative inside `expr` is shielded too, and does not
- * capture a name of the value: the `x` of the value is that variable, as in
- * `D(D(f(x), x), x)`.
- *
- * `enclosing` holds the names bound around `expr`.
- *
- * A call is kept when its function is recursive, not pure or has no function
- * literal, and when its value holds a function: that function reads the
- * locals of the call. It is also kept when a name of an argument is the
- * variable of a derivative or an indefinite integral of the function, as in
- * `dd(x)` with `dd(a) = D(a*x^3, x)`: the two variables cannot be told apart.
- */
-export function withEvaluatedCalls(
-  expr: Expression,
-  names: ReadonlyArray<string>,
-  enclosing?: ReadonlySet<string>
-): Expression {
-  const ce = expr.engine;
-  const inner = innerPointVariables(expr);
-  const shielded = [...new Set([...names, ...inner])];
-  return rewriteWithBinders(
-    expr,
-    (s) => s,
-    enclosing,
-    false,
-    undefined,
-    (app, args, shadowed) => {
-      const read = namesReadByCalledFunctions(app);
-      if (!shielded.some((name) => read.has(name))) return undefined;
-      // A binder that was not renamed would capture a name of the value.
-      if (
-        shadowed &&
-        [...read].some((name) => shadowed.has(name) && !inner.has(name))
-      )
-        return undefined;
-      return withCallableBinding(app, () => {
-        const fn = ce.symbol(app.operator);
-        if (!isUserFunction(fn) || isRecursiveUserFunction(fn))
-          return undefined;
-        // A protocol member and a host function have no literal.
-        if (userFunctionLiteral(fn) === undefined) return undefined;
-        const call = ce.function(app.operator, [...args]);
-        return shieldedCallValue(call, fn, args, shielded);
-      });
-    },
-    renamedCapturingBinder
-  );
-}
-
-/**
  * The value of `call`, a call of the function `fn` with the arguments `args`,
  * with the names `shielded` and the variables `definitions` kept as names.
  * `undefined` when the value cannot be put in the place of the call: see
@@ -1513,7 +1452,7 @@ function recursiveCallValue(
   // The variables of the enclosing call that a local function reads.
   const own = new Map<string, object>();
   // Whether that call has ended, as in a function that it returned.
-  let ownHasEnded = false;
+  let hasEnded = false;
   // Each variable with one of the names. A function that the body calls can read
   // another one than the body does, such as the global variable.
   const definitions = new Set<object>();
@@ -1525,14 +1464,13 @@ function recursiveCallValue(
       if (isValueDef(binding)) {
         if (isNearest && isActivatedDefinition(binding.value)) {
           own.set(name, binding.value);
-          ownHasEnded ||= !isRunningVariable(ce, binding.value);
+          hasEnded ||= !isRunningVariable(ce, binding.value);
         }
         if (!binding.value.isConstant) definitions.add(binding.value);
       }
       isNearest = false;
     }
   }
-  const hasEnded = localFunctionSource(fn) !== undefined || ownHasEnded;
   let value: Expression | undefined;
   try {
     value = shieldedCallValue(call, fn, args, names, definitions, hasEnded);
@@ -1587,78 +1525,13 @@ function differentiateRecursiveCall(
   return differentiate(value, v, depth + 1, trace);
 }
 
-/**
- * The derivative formula `expr` in the variables `names` with each application of
- * a recursive local function that reads one of the variables replaced by its value
- * ({@link recursiveCallValue}). The variables of the derivatives inside `expr` are
- * kept as names too. An application with no such value is kept, and so are all of
- * them when `expr` has a binder other than a derivative ({@link derivativeNames}).
- */
-export function withRecursiveCallValues(
-  expr: Expression,
-  names: ReadonlyArray<string>
-): Expression {
-  const inner = derivativeNames(expr);
-  if (inner === undefined) return expr;
-  const variables = [...new Set([...names, ...inner])];
-  return rewriteWithBinders(
+/** Whether `expr` can call a user function that calls itself. */
+export function callsRecursiveFunction(expr: Expression): boolean {
+  return reaches(
     expr,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    (app, args) => {
-      if (!isLocalApplication(app)) return undefined;
-      const [fn, ...rest] = args;
-      return isFunction(fn, 'Function') &&
-        callsRecursiveReader(fn.op1, variables)
-        ? recursiveCallValue(app, fn, rest, variables)
-        : undefined;
-    }
+    () => false,
+    (callee) => isUserFunction(callee) && isRecursiveUserFunction(callee)
   );
-}
-
-/** Whether `expr` applies a local function whose call has ended. */
-function isLocalApplication(expr: Expression): boolean {
-  return (
-    isFunction(expr, 'Apply') && localFunctionSource(expr.op1) !== undefined
-  );
-}
-
-/**
- * The variables of the derivatives in `expr`, also of one taken at a point, as in
- * `EvaluateAt(x ↦ D(f, x), 7)`. `undefined` when `expr` has another binder: a
- * function that is applied below it can read a name that this binder has too (the
- * variable of an integral), or one that is not a variable (the index of a `Sum`).
- * The binders in the local functions that `expr` applies do not count.
- */
-function derivativeNames(expr: Expression): ReadonlySet<string> | undefined {
-  const points = new Set<string>();
-  const bound = new Set<string>();
-  const formulas = new Set<Expression>();
-  const pending: Expression[] = [expr];
-  const visited = new Set<Expression>();
-  for (let e = pending.pop(); e; e = pending.pop()) {
-    if (visited.has(e) || !isFunction(e) || e._numericStore !== undefined)
-      continue;
-    visited.add(e);
-    const isPoint = e.operator === 'D';
-    if (isPoint)
-      for (const name of pointVariableNames(e) ?? []) points.add(name);
-    if (
-      (isPoint || e.operator === 'EvaluateAt') &&
-      isFunction(e.op1, 'Function')
-    ) {
-      formulas.add(e.op1).add(e.op1.op1);
-      for (const name of ownBoundNames(e.op1)) bound.add(name);
-    }
-    if (!formulas.has(e))
-      for (const name of ownBoundNames(e))
-        if (!isPoint || !points.has(name)) return undefined;
-    for (const op of isLocalApplication(e) ? e.ops.slice(1) : e.ops)
-      pending.push(op);
-  }
-  return [...bound].every((name) => points.has(name)) ? points : undefined;
 }
 
 /** Whether `expr` can call a recursive user function that reads one of the
@@ -1684,206 +1557,6 @@ function callsRecursiveReader(
   );
 }
 
-/**
- * `read(expr)`, where `read` puts the bodies of the called functions in the
- * formula `expr`, with the values of the coefficients of the formula visible to
- * these bodies. The result of `read` is given back when it is `null` or
- * `undefined`.
- *
- * A coefficient that is written in the formula stays a name, but a body that
- * reads the same variable reads its value: with
- * `g(a) = { let c = a; let f = z => z + c; D(f(x) + c, x) }`, the formula of
- * `g(x)` is `x + x + c`. Both occurrences have one definition, so the written
- * coefficients have temporary names while `read` runs.
- *
- * `null` when a called function has a derivative or an indefinite integral in a
- * variable with the name of a coefficient: that variable cannot be told apart
- * from the coefficient in an argument of the call.
- */
-export function withCoefficientsApart(
-  expr: Expression,
-  read: (expr: Expression) => Expression | null | undefined
-): Expression | null | undefined {
-  const ce = expr.engine;
-  const written: Record<string, Expression> = {};
-  const result = inFormulaCaller(() => {
-    // The temporary name of each coefficient, by its definition.
-    const temporaries = new Map<object, string>();
-    const names = new Set<string>();
-    ce.pushScope();
-    try {
-      const apart = rewriteWithBinders(expr, (symbol) => {
-        const def = valueDefinitionOfOccurrence(symbol);
-        if (!def || !isEnclosingCoefficient(def) || valueIsHidden(def))
-          return symbol;
-        let name = temporaries.get(def);
-        if (name === undefined) {
-          name = ce.temporaryName('coefficient', expr);
-          ce.declare(name, def.type.type);
-          temporaries.set(def, name);
-          written[name] = symbol;
-          names.add(symbol.symbol);
-        }
-        return ce.symbol(name);
-      });
-      const result = read(apart);
-      if (!result) return result;
-      if (names.size > 0) {
-        const own = new Set(apart.subexpressions);
-        const clashes = (e: Expression) =>
-          !own.has(e) &&
-          [...(pointVariableNames(e) ?? [])].some((name) => names.has(name));
-        if (reaches(apart, clashes)) return null;
-      }
-      return result === apart ? expr : result;
-    } finally {
-      ce.popScope();
-    }
-  });
-  // The names are put back with the values of the coefficients hidden again.
-  if (!result || result === expr || Object.keys(written).length === 0)
-    return result;
-  return result.subs(written);
-}
-
-/**
- * The equation `expr` with the calls that read one of the unknowns `names`
- * replaced by their bodies, when a body reads one of the `coefficients` too
- * (`withCoefficientsApart()`): with `c := x` and `f := z ↦ z + c`, the equation
- * `f(x) + c = 4` is `x + x + c = 4`. `undefined` when there is no such call, and
- * `null` when one cannot be replaced.
- */
-export function readCoefficientsOfCalls(
-  expr: Expression,
-  names: ReadonlyArray<string>,
-  coefficients: ReadonlyArray<string>
-): Expression | null | undefined {
-  // Without a coefficient in a body, the solver reads the calls itself.
-  const read = namesReadByCalledFunctions(expr);
-  if (!coefficients.some((name) => read.has(name))) return undefined;
-  return withCoefficientsApart(expr, (formula) => {
-    const hidden = namesReadByCalledFunctions(formula, false, 'values');
-    return names.some((name) => hidden.has(name))
-      ? expandHiddenReads(formula, names, false)
-      : undefined;
-  });
-}
-
-/** `expr` with the calls that read one of the `names` through a stored formula
- * replaced (`expandFormulaCalls()`, `library/calculus-formulas.ts`), or `null` when one cannot be. */
-export function expandHiddenReads(
-  expr: Expression,
-  names: readonly string[],
-  derivative: boolean
-): Expression | null {
-  const read = (formula: Expression): Expression | null => {
-    const result = readValuesAndCalls(formula, names, 'calculus');
-    return result && holdsUnreadValue(result, names) ? null : result;
-  };
-  let expanded = read(expr);
-  // A body of several statements cannot be written in place of its call, and a
-  // value cannot be read under a nested operator in its variable. For a
-  // derivative, the value of the call can.
-  if (expanded === null) {
-    const evaluated = derivative
-      ? withEvaluatedCalls(expr, names)
-      : withEvaluatedCallsInDerivatives(expr, names);
-    if (evaluated !== expr) expanded = read(evaluated);
-  }
-  // A call that binds the point variable as a parameter can remain
-  // unchanged: fp(x) with fp := x ↦ D(x³, x). Renaming the inner x
-  // before the substitution would give the derivative zero.
-  if (derivative && expanded !== null) {
-    const left = namesReadByCalledFunctions(expanded, false, 'derivative');
-    if (names.some((name) => left.has(name))) return null;
-  }
-  return expanded;
-}
-
-/**
- * Whether `expr`, a formula whose written coefficients have temporary names
- * (`withCoefficientsApart()`), holds the name of a coefficient that a called body
- * brought in and whose value reads one of the `names` or the variable of a nested
- * operator. Such a name is left under a binder of a name of the value: with
- * `c := k*x` and `f := z ↦ Σ_{k=1}^{2} k·c·z`, the `c` of `f` stays under the sum.
- * It would be taken for the written `c`.
- */
-function holdsUnreadValue(
-  expr: Expression,
-  names: ReadonlyArray<string>
-): boolean {
-  const variables = new Set([...names, ...innerPointVariables(expr)]);
-  return expr.subexpressions.some((e) => {
-    if (!isSymbol(e)) return false;
-    const def = valueDefinitionOfOccurrence(e);
-    return (
-      def !== undefined &&
-      isEnclosingCoefficient(def) &&
-      !valueIsHidden(def) &&
-      resolveBoundSymbols(e, variables, undefined, undefined, true) !== e
-    );
-  });
-}
-
-/** `node` with new names for the variables that would capture a name read by a
- * call below it, or `undefined` when there is none. The variable of a calculus
- * operator is not renamed: it is the name that the call reads. */
-function renamedCapturingBinder(node: Expression): Expression | undefined {
-  if (isFormulaHead(node.operator)) return undefined;
-  const renamed = renameBinderCapturingCalls(node);
-  return renamed === node ? undefined : renamed;
-}
-
-/**
- * `expr` with {@link withEvaluatedCalls} applied to each `D` inside it, as in
- * `integrate(D(f(x), x), (x, 0, 1))`.
- */
-export function withEvaluatedCallsInDerivatives(
-  expr: Expression,
-  names: ReadonlyArray<string>
-): Expression {
-  return rewriteWithBinders(
-    expr,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    undefined,
-    (node, shadowed) => {
-      if (node.operator !== 'D') return renamedCapturingBinder(node);
-      const evaluated = withEvaluatedCalls(node, names, shadowed);
-      return evaluated === node ? undefined : evaluated;
-    }
-  );
-}
-
-/** The variables of the derivatives and the indefinite integrals written in
- * `expr`, without a name that another binder of `expr` (a `Sum`, a function
- * literal) binds too: that binder can capture the name. */
-function innerPointVariables(expr: Expression): ReadonlySet<string> {
-  const points = new Set<string>();
-  const others = new Set<string>();
-  const visited = new Set<Expression>();
-  const formulas = new Set<Expression>();
-  const pending: Expression[] = [expr];
-  while (pending.length > 0) {
-    const e = pending.pop()!;
-    if (visited.has(e)) continue;
-    visited.add(e);
-    if (!isFunction(e) || e._numericStore !== undefined) continue;
-    const point = pointVariableNames(e);
-    for (const name of point ?? []) points.add(name);
-    if (point !== undefined && isFunction(e.op1, 'Function'))
-      formulas.add(e.op1).add(e.op1.op1);
-    if (!formulas.has(e))
-      for (const name of ownBoundNames(e))
-        if (!point?.has(name)) others.add(name);
-    pending.push(...e.ops);
-  }
-  for (const name of others) points.delete(name);
-  return points;
-}
-
 /** Whether `expr` holds a function literal that is not the formula of a
  * calculus operator. */
 function holdsFunctionValue(expr: Expression): boolean {
@@ -1907,7 +1580,7 @@ function holdsFunctionValue(expr: Expression): boolean {
 
 /**
  * Whether the definition of the user function `fn` calls `fn` again: the
- * body of its literal reaches the function (`reachesUserFunction()`), as in
+ * body of its literal reaches the function (`reaches()`), as in
  * `f(x) := x·f(x − 1)`, two functions that call each other, or
  * `F(x) := G(F, x)`. Such a function is not expanded in a derivative: its
  * derivative would hold `f(x − 1)` too, and the final evaluation of the
@@ -1921,11 +1594,26 @@ function holdsFunctionValue(expr: Expression): boolean {
  */
 function isRecursiveUserFunction(fn: Expression): boolean {
   const name = sym(fn);
-  const literal = userFunctionLiteral(fn);
+  const literal = userFunctionLiteral(fn) ?? holdFunctionLiteral(fn);
   if (name === undefined || literal === undefined || !isFunction(literal))
     return false;
-  return reachesUserFunction(literal.op1, name);
+  // Another function can have the same name: the parameter `f` of two functions. A
+  // symbol with no definition (`F` in `G(F, x)`, read before `F` has one) is read by
+  // its name.
+  const definition = definitionOfCallee(fn);
+  return reaches(
+    literal.op1,
+    () => false,
+    (callee) =>
+      callee.symbol === name &&
+      [definition, name].includes(definitionOfCallee(callee))
+  );
 }
+
+/** The definition that the name `callee` of a function is bound to, or the name
+ * when it has none. */
+const definitionOfCallee = (callee: Expression) =>
+  callee.operatorDefinition ?? callee.valueDefinition ?? sym(callee);
 
 /** Whether `expr` has a subexpression that is the same as `node`. */
 function containsSame(expr: Expression, node: Expression): boolean {
@@ -3587,7 +3275,11 @@ function zeroOfType(
  * `(1, 2)` gives `(0, 0)`. Otherwise `d` stays the scalar `0`, and a
  * selector that reads the list declines (`withZeroPoints()`).
  */
-function withZeroOfShape(op: Expression, d: Expression, v: string): Expression {
+export function withZeroOfShape(
+  op: Expression,
+  d: Expression,
+  v: string
+): Expression {
   if (!d.isSame(0)) return d;
   if (typeContainsMissing(op.type.type)) {
     if (dependsOnVariable(op, v)) return d;
@@ -4723,8 +4415,7 @@ function chainRuleProduct(
       if (trace) trace.length = recorded;
       return undefined;
     }
-    if (trace?.[recorded])
-      trace[recorded].template = build(dPlaceholder(g, v));
+    if (trace?.[recorded]) trace[recorded].template = build(dPlaceholder(g, v));
     return result;
   };
 
@@ -4902,7 +4593,7 @@ function differentiateNode(
   // passes and the rules run: a call that they rebuild by name reads the
   // library. A partial `Derivative(Zeta, 1)` still reads `Zeta` by name when
   // it is evaluated, after the handler returns, so the handler leaves the
-  // `D` unevaluated when its value holds one (`calculusEvaluation()`,
+  // `D` unevaluated when its value holds one (`calculusHandlers()`,
   // `calculus-formulas.ts`).
   if (libraryRuleBlocked(expr, isApplicableDef, { calculus: true }))
     return dependsOnVariable(expr, v) ? undefined : ce.Zero;
@@ -5221,6 +4912,20 @@ function differentiateNode(
   // `Last([(0, 0), Missing])`, which is `Missing`. When the value is not
   // known, the zero is built from the type, and the derivative declines if
   // the type says that a value can be absent.
+  // `map(p => p[2], take(P, ceil(u)))`, the value of `PointY(take(P, ceil(u)))`, is
+  // constant between the jumps of its list.
+  if (
+    isFunction(expr, 'Map') &&
+    expr.nops === 2 &&
+    isFunction(expr.op1, 'Function') &&
+    !dependsOnVariable(expr.op1, v)
+  ) {
+    let zero = differentiate(expr.op2, v, depth + 1, trace);
+    while (isFunction(zero) && ELEMENT_SELECTOR_ARITY[zero.operator])
+      zero = zero.op1;
+    if (zero && isZeroValue(zero)) return zeroOfConstantValue(expr, false);
+  }
+
   const selection = selectorKind(expr, v, depth);
   if (selection === 'variable') return undefined;
   if (selection === 'keyed') {
@@ -5255,7 +4960,8 @@ function differentiateNode(
     return accessorOfContainerDerivative(expr, dContainer);
   }
 
-  // `Min` or `Max` of one list of numbers is the element at the position
+  // `Min` or `Max` of a list `L` of numbers, or of several numbers, which are
+  // read as the list of them, is the element at the position
   // of the smallest or the largest element, so its derivative is the
   // derivative of that element:
   //
@@ -5286,14 +4992,12 @@ function differentiateNode(
   // `differentiateApplied()`.
   //
   // The generic chain rule has no correct form for a list argument
-  // (`isUnmappedCollectionDerivative()`). `Min` or `Max` with several
-  // arguments is left to it: it declines when one of them is a list.
-  if (
-    (expr.operator === 'Min' || expr.operator === 'Max') &&
-    expr.nops === 1 &&
-    expr.op1.type.matches('list<number>')
-  ) {
-    const list = expr.op1;
+  // (`isUnmappedCollectionDerivative()`).
+  const list =
+    expr.operator === 'Min' || expr.operator === 'Max'
+      ? listOfNumbers(expr.ops)
+      : undefined;
+  if (list !== undefined) {
     if (!dependsOnVariable(list, v)) return ce.Zero;
     if (!list.isPure || list.getSubexpressions('Function').length > 0)
       return undefined;
@@ -5411,41 +5115,15 @@ function differentiateNode(
   if (expr.operator === 'Sum' || expr.operator === 'Product')
     return differentiateBigOp(expr, v, depth, trace);
 
-  // The value of an antiderivative at a name is the integral in that name.
-  const formula = formulaOfApplication(expr);
-  if (formula) {
-    const first = trace?.length ?? 0;
-    const d = differentiateNode(formula, v, depth, trace);
-    // The first step is for the node as written.
-    if (trace?.[first]) trace[first] = { ...trace[first], node: expr };
-    return d;
-  }
-
   // An integral: through its closed form, or under the integral sign; an
   // indefinite integral in its own variable gives its integrand. See
   // `differentiateIntegral()`.
   if (expr.operator === 'Integrate') {
     const integral = inFormulaCaller(() =>
-      withValueShield(expr.engine, [v], () => bindNestedIntegral(expr))
+      withValueShield(expr.engine, [v], () => integralOfFormula(expr))
     );
-    // The prepared integral may no longer mention the stored name.
+    // The integral may no longer mention the stored name.
     if (integral !== expr) noteStateReads(symbolDependencies(expr, integral));
-    // A prepared scalar name can remain a symbol. In that case use
-    // the integral's closed form, as for a literal body below.
-    if (
-      integral !== expr &&
-      isFunction(integral, 'Integrate') &&
-      isSymbol(integral.op1)
-    ) {
-      const closed = integral.evaluate();
-      noteStateReads(symbolDependencies(expr, closed));
-      if (
-        closed.isValid &&
-        !containsOperator(closed, 'Integrate') &&
-        !hasNonFiniteNumber(closed)
-      )
-        return differentiate(closed, v, depth + 1, trace);
-    }
     return isFunction(integral, 'Integrate')
       ? differentiateIntegral(integral, v, depth, trace)
       : undefined;
@@ -5473,12 +5151,10 @@ function differentiateNode(
   }
 
   // D - evaluate the derivative first, then differentiate the result
-  // (`D(e, x)`, or the value of `D(f)` at a point)
-  const applied = isFunction(expr, 'Apply') && isFunction(expr.op1, 'D');
-  if (expr.operator === 'D' || applied) {
+  if (expr.operator === 'D') {
     const evaluated = expr.evaluate();
     // Avoid infinite recursion if D doesn't simplify
-    if (evaluated.operator === 'D' || evaluated.isSame(expr)) return undefined;
+    if (evaluated.operator === 'D') return undefined;
     recordD(trace, expr, v, 'derivative.rewrite', () =>
       dPlaceholder(evaluated, v)
     );
@@ -5507,6 +5183,10 @@ function differentiateNode(
     noteStateReads(symbolDependencies(evaluated, simplified));
     return differentiate(simplified, v, depth + 1, trace);
   }
+
+  // `evaluate(u)` in the body of a function has the value of `u`.
+  if (isFunction(expr, 'Evaluate') && expr.nops === 1)
+    return differentiate(expr.op1, v, depth + 1, trace);
 
   // EvaluateAt - the value of a function at a point: evaluate it first, then
   // differentiate the value. `subs()` of the variable of a `D`, a `Series` or
@@ -5600,6 +5280,11 @@ function differentiateNode(
 
   // Product rule
   if (expr.operator === 'Multiply') {
+    if (
+      expr.nops > MAX_EXPANDED_PRODUCT_FACTORS &&
+      expr.ops.filter((x) => x.has(v)).length > MAX_EXPANDED_PRODUCT_FACTORS
+    )
+      return undefined;
     // The product of two matrices does not commute, so the derivative of
     // each factor replaces that factor IN PLACE: (f·g)' is f'·g + f·g', not
     // f'·g + g'·f. A product with no factor that may be a matrix keeps the
@@ -5857,7 +5542,12 @@ function differentiateNode(
         : libraryFn(ce, 'Ln', [base]);
       const outer = expr.mul(lnBase);
       const product = chainRuleProduct(
-        outer, exponent, gPrime, v, trace, recorded
+        outer,
+        exponent,
+        gPrime,
+        v,
+        trace,
+        recorded
       );
       return product && simplifyDerivative(product);
     }
@@ -6292,9 +5982,13 @@ function differentiateNode(
   // to each cell. Inside `D(u(x), x)`, with `u` declared
   // `(broadcastable<number>) -> number`, the variable `x` has that type.
   if (
-    expr.operator === 'Abs' &&
+    // The value of `|P|` is `Norm(P)` when the coordinates of `P` are not known.
+    (expr.operator === 'Abs' ||
+      (expr.operator === 'Norm' && isFunction(expr.op1, 'PointList'))) &&
     expr.nops === 1 &&
     expr.op1.isNumber !== true &&
+    // The variable is a number when its type is not known.
+    !(isSymbol(expr.op1, v) && expr.op1.type.isUnknown) &&
     !mapsAsScalar(expr.op1.type.type)
   ) {
     // A norm that does not mention `v` is constant in `v`, whatever its
@@ -6473,16 +6167,24 @@ function differentiateNode(
   );
   const gPrime =
     differentiate(g, v, depth + 1, trace) ?? ce._fn('D', [g, ce.symbol(v)]);
-  const product = chainRuleProduct(derivFormula, g, gPrime, v, trace, recorded, {
-    operator: expr.operator,
-    formula: h,
-  });
+  const product = chainRuleProduct(
+    derivFormula,
+    g,
+    gPrime,
+    v,
+    trace,
+    recorded,
+    {
+      operator: expr.operator,
+      formula: h,
+    }
+  );
   return product && simplifyDerivative(product);
 }
 
 /**
- * The largest number of factors a `Product` is expanded to before it is
- * differentiated (see `differentiateBigOp()`). The product rule writes one
+ * The largest number of factors that hold the variable in a product that is
+ * differentiated, written out or as a `Product` (`differentiateBigOp()`). The product rule writes one
  * term per factor, and each term repeats the other factors, so the size of
  * the derivative grows with the square of this number.
  */
@@ -6567,21 +6269,6 @@ function containsOperator(expr: Expression, op: string): boolean {
   return expr.operator === op || expr.ops.some((x) => containsOperator(x, op));
 }
 
-/**
- * Whether `expr` can call the user function `name`: it names `name`, as the
- * operator of a call or as a symbol (a function passed as an argument,
- * `G(f, x)`), or it names a user function whose literal can call `name`, at
- * any depth (`f` calls `g`, which calls `f`). Each function literal is
- * walked once.
- */
-function reachesUserFunction(expr: Expression, name: string): boolean {
-  return reaches(
-    expr,
-    (e) => (isFunction(e) ? e.operator : sym(e)) === name,
-    (callee) => callee.symbol === name
-  );
-}
-
 /** Whether `test` accepts a node of `expr`, or of the literal of a user function
  * that `expr` names, at any depth, or whether `testCallee` accepts the symbol of
  * a function that is called there. */
@@ -6617,8 +6304,7 @@ function reaches(
     else if (isDictionary(e)) pending.push(...e.values);
     if (callee === undefined || !isSymbol(callee)) continue;
     if (testCallee?.(callee)) return true;
-    const definition =
-      callee.operatorDefinition ?? callee.valueDefinition ?? callee.symbol;
+    const definition = definitionOfCallee(callee);
     if (followed.has(definition)) continue;
     followed.add(definition);
     if (!isUserFunction(callee)) continue;
@@ -7414,6 +7100,25 @@ function differentiateIntegral(
     return undefined;
 
   const body = fn.op1;
+  // An integral of an integral is one integral over the variables of both.
+  const inner = isFunction(body, 'Block') && body.nops === 1 ? body.op1 : body;
+  if (
+    !indefinite &&
+    isFunction(inner, 'Integrate') &&
+    isFunction(inner.op1, 'Function') &&
+    !inner.op1.ops
+      .slice(1)
+      .some((p) => variables.includes(functionLiteralParameterName(p)))
+  ) {
+    const [formula, ...parameters] = inner.op1.ops;
+    const merged = ce.function('Integrate', [
+      ce.function('Function', [formula, ...fn.ops.slice(1), ...parameters]),
+      ...sets,
+      ...inner.ops.slice(1),
+    ]);
+    if (isFunction(merged, 'Integrate') && merged.isValid)
+      return differentiateIntegral(merged, v, depth, trace);
+  }
   // `dependsOnVariable()` does not walk into a function literal with a
   // parameter named like the variable, so it does not see a call in that
   // literal of a user function that reads the outer variable. An integrand
@@ -8914,4 +8619,16 @@ function renameCapturingBinders(
   } finally {
     ce.popScope();
   }
+}
+
+/** The integral `expr` with the formula that each of its names holds in place: `a` in
+ * `Integrate(a, t)`, with `a = t^2`, is a formula in `t`. */
+function integralOfFormula(expr: Expression): Expression {
+  const formulas = expr.symbols.flatMap((name): [string, Expression][] => {
+    const value = expr.engine.symbol(name).value;
+    return value !== undefined && value.unknowns.length > 0
+      ? [[name, value]]
+      : [];
+  });
+  return formulas.length > 0 ? expr.subs(Object.fromEntries(formulas)) : expr;
 }

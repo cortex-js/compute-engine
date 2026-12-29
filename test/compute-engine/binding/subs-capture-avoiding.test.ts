@@ -13,11 +13,7 @@ const ce = new ComputeEngine();
 
 type Json = Parameters<typeof ce.box>[0];
 
-function subs(
-  json: Json,
-  map: Record<string, Json>,
-  form?: 'raw'
-): Expression {
+function subs(json: Json, map: Record<string, Json>, form?: 'raw'): Expression {
   const expr = ce.box(json, form ? { form } : undefined);
   const boxed: Record<string, Expression> = {};
   for (const [k, v] of Object.entries(map)) boxed[k] = ce.box(v);
@@ -38,10 +34,9 @@ describe('SUBS RENAMES A BINDER THAT WOULD CAPTURE A REPLACEMENT', () => {
   });
 
   test('Product', () => {
-    const result = subs(
-      ['Product', ['Add', 'j', 'k'], ['Limits', 'k', 1, 3]],
-      { j: 'k' }
-    );
+    const result = subs(['Product', ['Add', 'j', 'k'], ['Limits', 'k', 1, 3]], {
+      j: 'k',
+    });
     expect(result.json).toEqual([
       'Product',
       ['Add', 'k', 'k_1'],
@@ -154,12 +149,11 @@ describe('SUBS RENAMES A BINDER THAT WOULD CAPTURE A REPLACEMENT', () => {
     ]);
   });
 
-  test('an extra parameter of an integrand is replaced, with no capture', () => {
-    // The parameter list of an integrand is not read: `a` is free.
+  test('a free name of an integrand is replaced, with no capture', () => {
     const result = subs(
       [
         'Integrate',
-        ['Function', ['Multiply', 'a', 'x'], 'x', 'a'],
+        ['Function', ['Multiply', 'a', 'x'], 'x'],
         ['Limits', 'x', 0, 1],
       ],
       { a: 'x' }
@@ -188,9 +182,12 @@ describe('SUBS RENAMES A BINDER THAT WOULD CAPTURE A REPLACEMENT', () => {
       ]),
       engine.box(['Limits', 'k', 1, 3]),
     ]);
-    expect(sum.subs({ j: engine.symbol('k') }).evaluate().toString()).toBe(
-      '6k + 6'
-    );
+    expect(
+      sum
+        .subs({ j: engine.symbol('k') })
+        .evaluate()
+        .toString()
+    ).toBe('6k + 6');
   });
 
   test('a substitution object changed between two calls', () => {
@@ -229,9 +226,7 @@ describe('SUBS DOES NOT RENAME A BINDER WITH NO CAPTURE', () => {
 
   test('the variable of D is replaced at a point', () => {
     expect(
-      subs(['D', ['Power', 'x', 2], 'x'], { x: 3 })
-        .evaluate()
-        .json
+      subs(['D', ['Power', 'x', 2], 'x'], { x: 3 }).evaluate().json
     ).toEqual(6);
   });
 
@@ -427,7 +422,7 @@ describe('SUBS RENAMES A BINDER THAT CAPTURES THE POINT OF A DERIVATIVE', () => 
             'Integrate',
             [
               'Function',
-              ['Block', ['Multiply', 'y', ['Power', 'x_1', 2]]],
+              ['Block', ['Multiply', ['Power', 'x_1', 2], 'y']],
               'x_1',
               'y',
             ],

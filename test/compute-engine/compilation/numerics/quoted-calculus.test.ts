@@ -38,8 +38,11 @@ test('folding a limit cannot invoke an effectful named function', () => {
 const heads = ['D', 'Integrate', 'Limit', 'Series'];
 describe.each(heads)('%s formula compilation', (head) => {
   const args =
-    head === 'Integrate' ? [['Limits', 'x', 0, 1]] :
-    head === 'Limit' ? ['x', 2] : ['x'];
+    head === 'Integrate'
+      ? [['Limits', 'x', 0, 1]]
+      : head === 'Limit'
+        ? ['x', 2]
+        : ['x'];
 
   test('lowering never runs an escape, even within a larger expression', () => {
     const ce = new ComputeEngine();
@@ -66,7 +69,8 @@ describe.each(heads)('%s formula compilation', (head) => {
     const ce = new ComputeEngine();
     ce.declare('x', 'real');
     const formula = ce.box([head, ['Multiply', ['Random'], 'x'], ...args]);
-    expect(formula.isPure).toBe(true);
+    // The formula is evaluated, so the draw is an effect of the operator.
+    expect(formula.isPure).toBe(false);
     expect(() => compile(formula, { fallback: false })).toThrow(
       /a derivative with no closed form|an integrand with an effect|a symbolic formula with an effect/
     );

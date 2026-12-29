@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { ComputeEngine, isSymbol } from '../../../../src/compute-engine';
 import type { Expression } from '../../../../src/compute-engine/global-types';
 import { isSubtype } from '../../../../src/common/type/subtype';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
@@ -80,7 +80,9 @@ function declareSpender(name: string, ms: number) {
   if (ce.lookupDefinition(name) !== undefined) return;
   ce.declare(name, {
     signature: '(number?) -> number',
-    evaluate: () => {
+    evaluate: ([x]: any[]) => {
+      // At a sample, and not where the formula is evaluated.
+      if (isSymbol(x)) return undefined;
       const end = Date.now() + ms;
       while (Date.now() < end);
       return ce.Zero;

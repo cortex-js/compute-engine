@@ -1,7 +1,15 @@
 import { evaluatePreparedValue } from '../document-preparation/value-pass.js';
-import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
+import {
+  activationRecordOf,
+  closedValue,
+  isActivatedDefinition,
+} from './ambient-chain.js';
 import { isDeclaredLocal } from './declared-local.js';
-import { valueIsHidden } from './hidden-values.js';
+import {
+  runningVariable,
+  runningVariableKey,
+  valueIsHidden,
+} from './hidden-values.js';
 import { isBeingDefined } from './declared-parameter-result.js';
 import { anyMacroDeclared, expandMacro } from './macro.js';
 import { isScratchBinding } from '../scratch-scopes.js';
@@ -277,20 +285,41 @@ type StoredValueRoute = 0 | 1 | 2;
 
 const NUMERIC_APPROXIMATION = { numericApproximation: true } as const;
 
+/** True for the scope of the variable of an operator that is evaluated: its chain
+ * does not end at the system scope, which has definitions. */
+function isDetached(scope: Scope): boolean {
+  let root = scope;
+  while (root.parent) root = root.parent;
+  return root.bindings.size === 0;
+}
+
 /** The last resolution of a symbol (`BoxedSymbol._resolution`). */
 type SymbolResolution = {
   version: number;
   def: BoxedDefinition | undefined;
   scope: Scope | undefined;
 };
-const STORED_VALUE_MEMOS = new WeakMap<
+type StoredValueMemos = WeakMap<
   Expression,
   [
     StoredValueMemo | undefined,
     StoredValueMemo | undefined,
     StoredValueMemo | undefined,
   ]
->();
+>;
+const STORED_VALUE_MEMOS: StoredValueMemos = new WeakMap();
+/** The memos of the values that are read while an operator with a named variable is
+ * evaluated (`runningVariableKey()`). */
+const VARIABLE_VALUE_MEMOS = new WeakMap<object, StoredValueMemos>();
+
+function storedValueMemos(): StoredValueMemos {
+  const key = runningVariableKey();
+  if (key === undefined) return STORED_VALUE_MEMOS;
+  let memos = VARIABLE_VALUE_MEMOS.get(key);
+  if (memos === undefined)
+    VARIABLE_VALUE_MEMOS.set(key, (memos = new WeakMap()));
+  return memos;
+}
 
 /** The value that the value half of `binding` holds, or `undefined` when
  *  there is no binding, the binding is an operator definition, or the value
@@ -611,6 +640,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   }
 
   get json(): MathJsonExpression {
+    const closed = closedValue(this);
+    if (closed) return closed.json;
     const name = matchesSymbol(this._id) ? this._id : { sym: this._id };
     // A symbol bound to the library definition of its name, in a scope where
     // the name reads another definition (`Pi` assigned `3` in a block), is
@@ -1547,11 +1578,11 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     let cached = this._cachedResolution(version);
     if (cached === undefined) {
       const found = freeNameBindingAndScope(this.engine, this._id, home);
-      cached = this._resolution = {
-        version,
-        def: found?.def,
-        scope: found?.scope,
-      };
+      cached = { version, def: found?.def, scope: found?.scope };
+      // The scope of the variable of an operator is joined to the scope around the
+      // operator at its end (`named-variable-evaluation.ts`): the name can have a
+      // definition then.
+      if (found || !isDetached(home)) this._resolution = cached;
     } else if (RESOLUTION_PARANOID) {
       const fresh = freeNameBindingAndScope(this.engine, this._id, home);
       // A declaration can install its binding before sending its state event.
@@ -2976,11 +3007,22 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // (`binding-unit.ts`).
     if (this._isFreeName) {
       const resolved = this._resolvedFreeSymbol();
-      if (resolved === undefined) return this;
+      if (resolved === undefined)
+        return (
+          (runningVariable(this.engine, this._id, undefined) as
+            Expression | undefined) ?? this
+        );
       return this._orFreeName(resolved, resolved.evaluate(options));
     }
     const canonical = this._canonicalToEvaluate();
     if (canonical) return canonical.evaluate(options);
+
+    // The variable of an operator that evaluates its formula. The base that `Exp`
+    // makes is a constant also when the variable is `e`.
+    if (isValueDef(this._def) && !isQualifiedName(this)) {
+      const variable = runningVariable(this.engine, this._id, this._def.value);
+      if (variable) return variable as Expression;
+    }
 
     const def = this.valueDefinition;
     if (!def) return this._asFunctionValue();
@@ -3394,7 +3436,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     )
       return compute();
     const ce = this.engine;
-    const memos = STORED_VALUE_MEMOS.get(value);
+    const stored = storedValueMemos();
+    const memos = stored.get(value);
     const entry = memos?.[route];
     if (
       entry !== undefined &&
@@ -3483,7 +3526,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     };
     const slot = memos ?? [undefined, undefined, undefined];
     slot[route] = fresh;
-    STORED_VALUE_MEMOS.set(value, slot);
+    stored.set(value, slot);
     return result;
   }
 

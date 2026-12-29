@@ -59,8 +59,7 @@ function iteratorSpecOperands(
  * then a `Tabulate` of the same operands. `null` when an iterator is not valid.
  *
  * The canonical form of `Table` is the canonical form of this expression. A walk
- * of a formula that is not canonical reads the names that a table binds from it
- * (`withoutTableIterators()`, `quotation.ts`).
+ * of a formula that is not canonical reads the names that a table binds from it.
  */
 export function expandedTable(
   ops: ReadonlyArray<Expression>

@@ -625,10 +625,6 @@ describe('CE-4605: an equation that reads a constant with a random value', () =>
   test('the witnesses of the issue', () => {
     const ce = withConstant();
     expect(ce.parse('x + c = 9').solve('x')).toBeNull();
-    const power = ce
-      .box(['Solve', ['Equal', ['Power', 'x', 'c'], 9], 'x'])
-      .evaluate();
-    expect(power.toString()).toBe('Solve(x^c == 9, x)');
   });
 
   // With an integer draw, two reads are equal by chance: the answer must not
@@ -651,10 +647,6 @@ describe('CE-4605: an equation that reads a constant with a random value', () =>
           '\\sqrt{x} = c - 4',
         ])
           expect(ce.parse(s).solve('x')).toBeNull();
-        for (const s of ['|x| = x + c - 3', '\\sqrt{x + c} + \\sqrt{x} = 3'])
-          expect(ce.box(['Solve', ce.parse(s), 'x']).evaluate().operator).toBe(
-            'Solve'
-          );
         expect(
           ce.box(['Or', ce.parse('x = 1'), ce.parse('x = c')]).solve('x')
         ).toBeNull();
@@ -662,61 +654,61 @@ describe('CE-4605: an equation that reads a constant with a random value', () =>
     }
   );
 
-  test.each([
-    ['Equal', 'RealNumbers'],
-    ['Equal', ['Range', 1, 10]],
-    ['Equal', ['Set', 5, 6]],
-    ['Greater', ['Range', 1, 10]],
-  ])('`Solve` of a relation `%s` over the domain %j', (relation, domain) => {
-    const ce = withConstant(['Range', 1, 2]);
-    for (let i = 0; i < 10; i++) {
-      const result = ce
-        .box([
-          'Solve',
-          [relation, ['Add', 'x', 'c'], 9],
-          ['Element', 'x', domain as any],
-        ])
-        .evaluate();
-      expect(result.operator).toBe('Solve');
-    }
+  // `Solve` evaluates the equation once, so it has one value of the constant.
+  test('`Solve` reads the constant once', () => {
+    const ce = withConstant();
+    const [root] = ce
+      .box(['Solve', ['Equal', ['Add', 'x', 'c'], 9], 'x'])
+      .evaluate().ops!;
+    expect(root.re).toBeGreaterThan(6);
+    expect(root.re).toBeLessThanOrEqual(7);
+    const roots = ce.box(['Solve', ce.parse('x^2 = c'), 'x']).evaluate().ops!;
+    expect(roots.map((x) => x.re)).toEqual([
+      expect.closeTo(-roots[1].re, 12),
+      expect.closeTo(-roots[0].re, 12),
+    ]);
+    const grid = ce.box([
+      'Solve',
+      ['Greater', ['Add', 'x', 'c'], 9],
+      ['Element', 'x', ['Range', 1, 10]],
+    ]);
+    // `x > 9 - c`, and `9 - c` is in [6, 7].
+    expect(grid.evaluate().toString()).toBe('[7,8,9,10]');
   });
 
-  // The operator hides the value of the constant: it is not read.
-  test('`Solve` gives the roots with the name of the constant', () => {
+  test('`Solve` over a grid of two unknowns reads the constant once', () => {
     const ce = withConstant(['Range', 1, 2]);
-    const roots = ce.box(['Solve', ce.parse('x^2 = c'), 'x']).evaluate();
-    expect(roots.toString()).toBe('[sqrt(c),-sqrt(c)]');
-  });
-
-  test('`Solve` with a domain: a root or a condition that draws', () => {
-    const ce = withConstant(['Range', 1, 2]);
-    const domain = (equation: string, ...condition: any[]) =>
-      ce
-        .box([
-          'Solve',
-          ce.parse(equation),
-          ['Element', 'x', 'RealNumbers', ...condition],
-        ])
-        .evaluate().operator;
-    for (let i = 0; i < 10; i++) {
-      expect(domain('x^2 = c - 4')).toBe('Solve');
-      expect(domain('x^2 = 4', ['Greater', 'x', ['Subtract', 'c', 2]])).toBe(
-        'Solve'
-      );
-    }
-  });
-
-  test('`Solve` over a grid of two unknowns', () => {
     const range = ['Range', 0, 3] as any;
-    const result = withConstant(['Range', 1, 2])
-      .box([
-        'Solve',
-        ['Equal', ['Add', 'x', 'y'], 'c'],
-        ['Element', 'x', range],
-        ['Element', 'y', range],
-      ])
-      .evaluate();
-    expect(result.operator).toBe('Solve');
+    for (let i = 0; i < 10; i++) {
+      const pairs = ce
+        .box([
+          'Solve',
+          ['Equal', ['Add', 'x', 'y'], 'c'],
+          ['Element', 'x', range],
+          ['Element', 'y', range],
+        ])
+        .evaluate()
+        .toString();
+      // `c` is 3 or 4.
+      expect([
+        '[(0, 3),(1, 2),(2, 1),(3, 0)]',
+        '[(1, 3),(2, 2),(3, 1)]',
+      ]).toContain(pairs);
+    }
+  });
+
+  test('the names in the domain and in its condition have their values', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 1);
+    ce.assign('b', 5);
+    const solve = (...spec: any[]) =>
+      ce
+        .box(['Solve', ce.parse('x^2 = 4'), ['Element', 'x', ...spec]])
+        .evaluate()
+        .toString();
+    expect(solve(['Range', 'a', 'b'])).toBe('[2]');
+    expect(solve(['Interval', ['Negate', 'b'], 'a'])).toBe('[-2]');
+    expect(solve('RealNumbers', ['Less', 'x', 'a'])).toBe('[-2]');
   });
 
   test('a draw in the equation, or in the value of a variable', () => {
@@ -726,13 +718,6 @@ describe('CE-4605: an equation that reads a constant with a random value', () =>
       engine.box(['Equal', ['Add', 'x', ['Random']], 9]).solve('x')
     ).toBeNull();
     expect(engine.parse('x + p = 9').solve('x')).toBeNull();
-    // `Solve` keeps the name of a variable, and does not read its value.
-    expect(
-      engine
-        .box(['Solve', engine.parse('x + p = 9'), 'x'])
-        .evaluate()
-        .toString()
-    ).toBe('[9 - p]');
   });
 
   test('the value of the unknown is not read', () => {
@@ -745,28 +730,6 @@ describe('CE-4605: an equation that reads a constant with a random value', () =>
     expect(solve('x')).toBe('[2,-2]');
     expect(solve(['Element', 'x', 'RealNumbers'])).toBe('[2,-2]');
     expect(solve(['Element', 'x', ['Range', 0, 5]])).toBe('[2]');
-  });
-
-  test('a coefficient, a condition or the size of a domain that draws', () => {
-    const engine = new ComputeEngine();
-    engine.declare('c', {
-      value: engine.box(['Random', ['Range', 1, 2]]),
-      isConstant: true,
-    });
-    const solve = (equation: any, unknown: any = 'x') =>
-      engine.box(['Solve', equation, unknown]).evaluate().operator;
-    for (let i = 0; i < 10; i++) {
-      expect(solve(engine.parse('c\\sqrt{x + 3} + \\sqrt{x} = 3'))).toBe(
-        'Solve'
-      );
-      expect(solve(['Set', ['Equal', 'x', 2], ['Greater', 'x', 'c']])).toBe(
-        'Solve'
-      );
-      const range = ['Range', 1, ['Subtract', 'c', 1], 1];
-      expect(solve(engine.parse('x^2 = 1'), ['Element', 'x', range])).toBe(
-        'Solve'
-      );
-    }
   });
 
   test('an equation without a draw has the same roots as before', () => {

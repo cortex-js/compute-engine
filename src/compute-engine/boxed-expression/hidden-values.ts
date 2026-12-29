@@ -1,3 +1,5 @@
+import type { Scope } from '../types-kernel-evaluation.js';
+
 /**
  * The value definitions whose value is hidden for the extent of a call (the
  * value shield, `withValueShield()` in `utils.ts`). A read of the value of
@@ -14,17 +16,92 @@ type Shield = {
   equation: boolean;
   /** The program asks for the names to stay symbols (`HoldValues`). */
   held: boolean;
+  /** The value is the one of the variable that an operator names. A function
+   * that the formula calls reads it (`inOrdinaryCall()`). */
+  variable: boolean;
   /** The values are hidden after the end of their call too
    * (`isHiddenAfterCall()`). */
   ended: boolean;
+  /** The symbol of each variable that an operator names, while its formula is
+   * evaluated (`runningVariable()`). */
+  symbols?: ReadonlyMap<string, object>;
 };
 const hidden: Shield[] = [];
 
 /** What a shield hides the values for: the coefficients of a formula, the
  * coefficients of an equation, which is a formula that is solved, the names
- * that a `HoldValues` of the program holds, or the variables that a function
- * reads in the activation of a call that has ended. */
-export type ShieldMode = 'formula' | 'equation' | 'held' | 'ended';
+ * that a `HoldValues` of the program holds, the variables that a function
+ * reads in the activation of a call that has ended, or the variable that an
+ * operator names (`named-variable.ts`). */
+export type ShieldMode = 'formula' | 'equation' | 'held' | 'ended' | 'variable';
+
+/** Run the body of a function of the program: `D(f(3), x)` does not hide the
+ * `x` that `f` reads. */
+export function inOrdinaryCall<T>(run: () => T): T {
+  const leave = enterOrdinaryCall();
+  try {
+    return run();
+  } finally {
+    leave?.();
+  }
+}
+
+/** `inOrdinaryCall()` with no frame of its own on the stack of a recursion. The result
+ * ends it. */
+export function enterOrdinaryCall(): (() => void) | undefined {
+  if (!hidden.some((shield) => shield.variable)) return undefined;
+  const outer = hidden.splice(0);
+  hidden.push(...outer.filter((shield) => !shield.variable));
+  return () => {
+    hidden.length = 0;
+    hidden.push(...outer);
+  };
+}
+
+/** The symbol that `name`, which reads the definition `def`, stands for while the
+ * formula of an operator that names it is evaluated: the variable of that operator.
+ * A constant is no exception: `e` is the variable in `limit(D(e^3, e), e, 2)`.
+ * `undefined` when no operator that `engine` evaluates names it. */
+export function runningVariable(
+  engine: object,
+  name: string,
+  def: object | undefined
+): object | undefined {
+  for (let i = hidden.length - 1; i >= 0; i--) {
+    const symbol = hidden[i].symbols?.get(name);
+    if (
+      symbol &&
+      (symbol as { engine?: object }).engine === engine &&
+      (def === undefined ||
+        (def as { isConstant?: boolean }).isConstant === true ||
+        hidden[i].defs.includes(def))
+    )
+      return symbol;
+  }
+  return undefined;
+}
+
+/** Whether the symbol `x` is the variable of an operator that is evaluated: its scope
+ * is an empty one that no other scope contains (`detachedVariable()`), or it had such
+ * a scope around it. */
+export function isDetachedVariable(x: object): boolean {
+  let scope = (x as { _homeScope?: Scope })._homeScope;
+  while (scope?.parent) scope = scope.parent;
+  return scope !== undefined && scope.bindings.size === 0;
+}
+
+export function hasRunningVariable(): boolean {
+  return hidden.some((shield) => shield.symbols !== undefined);
+}
+
+/** The innermost operator that is evaluated with a named variable, as a key, or
+ * `undefined`: a value that is computed there can hold the variable, and another
+ * evaluation must not use it. */
+export function runningVariableKey(): object | undefined {
+  for (let i = hidden.length - 1; i >= 0; i--)
+    if (hidden[i].symbols !== undefined) return hidden[i];
+  return undefined;
+}
 
 /** True when the value of the definition `def` is hidden. */
 export function valueIsHidden(def: object): boolean {
@@ -80,14 +157,17 @@ export function hiddenVariableNames(ce: object): Set<string> {
 export function withHiddenValues<T>(
   defs: ReadonlyArray<object>,
   fn: () => T,
-  mode?: ShieldMode
+  mode?: ShieldMode,
+  symbols?: ReadonlyMap<string, object>
 ): T {
   hidden.push({
     defs,
+    symbols,
     formula: mode === 'formula' || mode === 'equation',
     equation: mode === 'equation',
     held: mode === 'held',
     ended: mode === 'ended',
+    variable: mode === 'variable',
   });
   try {
     return fn();
@@ -131,31 +211,6 @@ export function noteHiddenValueRead(): void {
   hiddenValueReads += 1;
 }
 
-/** Run `fn` with the values of the definitions `defs` visible, except those
- * that a `HoldValues` of the program hides. The variable of an integral has
- * the name of a variable of the program, and the shield of the integral hides
- * the value of the second one. A stored formula that reads the variable of the
- * program is computed with this function. */
-export function withVisibleValues<T>(
-  defs: ReadonlySet<object>,
-  fn: () => T
-): T {
-  const outer = hidden.splice(0);
-  hidden.push(
-    ...outer.map((shield) =>
-      shield.held
-        ? shield
-        : { ...shield, defs: shield.defs.filter((def) => !defs.has(def)) }
-    )
-  );
-  try {
-    return fn();
-  } finally {
-    hidden.length = 0;
-    hidden.push(...outer);
-  }
-}
-
 let zeroProductsKept = false;
 
 /** True while `withZeroProductsKept()` runs. */
@@ -182,12 +237,3 @@ export function withZeroProductsKept<T>(fn: () => T): T {
 
 /** The shields that the running calls of `inFormulaCaller()` set aside. */
 const enclosingFormulas: ReadonlyArray<Shield>[] = [];
-
-/** True when `def` is a coefficient of an enclosing formula that is being
- * computed: its value is visible to a nested binder, but the result of that
- * binder is a part of the formula, where the coefficient stays a symbol. */
-export function isEnclosingCoefficient(def: object): boolean {
-  return enclosingFormulas.some((shields) =>
-    shields.some((shield) => shield.formula && shield.defs.includes(def))
-  );
-}

@@ -1,10 +1,10 @@
-import { carryImplicitLiteral } from './implicit-variable-rule.js';
+import {
+  LAZY_VIEW_RECORDS,
+  lazyViewActivationOf,
+} from './lazy-view-activation.js';
 import { ruleWildcardNames } from './pattern-utils.js';
 import {
-  canonicalRequest,
-  captureFormulaRequest,
   isFormulaHead,
-  pendingFormula,
   preserveConstruction,
   rewriteQuotedOperand,
 } from './quotation.js';
@@ -14,6 +14,7 @@ import {
   markValueFreeScope,
   scopeActivationTemplate,
   writtenScopeOf,
+  chainContains,
 } from './ambient-chain.js';
 import {
   externalFactScope,
@@ -53,10 +54,14 @@ import {
   mapOperandParts,
   matchCaseCaptureNames,
   outsidePartsAt,
+  pointVariableNames,
   setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
-import { isInvalidNonCollection } from './error-value.js';
+import {
+  defersErrorAbsorption,
+  isInvalidNonCollection,
+} from './error-value.js';
 import {
   readHeldArgument,
   readHeldArgumentAsync,
@@ -564,21 +569,6 @@ export function unresolvedFreeHome(
   return isFreeName(occurrence) ? o._homeScope : o._freeHeadScope;
 }
 
-/** The engines on which a program declared again a variable of an earlier
- * program (`noteReplacedVariable()`). */
-const enginesWithReplacedVariables = new WeakSet<ComputeEngine>();
-
-/** Record that a program of `ce` replaces the definition of a variable of an
- * earlier program: a call boxed before can keep the replaced definition. */
-export function noteReplacedVariable(ce: ComputeEngine): void {
-  enginesWithReplacedVariables.add(ce);
-}
-
-/** Whether a call can be bound to a previous program variable. */
-export function hasReplacedVariables(ce: ComputeEngine): boolean {
-  return enginesWithReplacedVariables.has(ce);
-}
-
 /** Definitions introduced by a Program, as opposed to host declarations. */
 export const programBindings = new WeakSet<BoxedDefinition>();
 
@@ -1030,33 +1020,6 @@ export function parameterActivation(
 }
 
 /**
- * The value a running function call gave to the parameter that the operator
- * of the application `app` denotes (the `f` of `f(x)`, with `f` a parameter
- * that holds a function), or `undefined` when the operator is not such a
- * parameter. The binding is read as `parameterActivationValue` reads the
- * binding of a symbol. An operator bound to an operator definition (a user
- * function `w(x) := …`, a library function) is not a parameter.
- */
-export function calledParameterValue(
-  ce: ComputeEngine,
-  app: Expression
-): Expression | undefined {
-  if (!isFunction(app)) return undefined;
-  const own = app.valueDefinition;
-  if (own === undefined && app.operatorDefinition !== undefined)
-    return undefined;
-  // A free call head (`isFreeCallHead()`) was boxed outside the call: it
-  // never denotes a parameter.
-  if (isFreeCallHead(app)) return undefined;
-  const def =
-    own === undefined
-      ? binderBindingOf(ce, app.operator)
-      : valueDefinitionInContext(ce, app.operator, own);
-  if (def === undefined || !isActivation(def)) return undefined;
-  return def.value;
-}
-
-/**
  * The binding a BINDER holds for `name`, looked up from `scope` outward, or
  * `undefined` when the innermost binding of the name is not a binder's
  * variable.
@@ -1271,13 +1234,8 @@ export function rewriteOperandWithOwnScope(
 }
 
 /** Called by `rewriteWithBinders()` with each function node that the walk
- * copied, its copy, and the names shadowed at the node. It is not called for a
- * node that `visitBinder` replaced. */
-export type CopiedNode = (
-  node: Expression,
-  copy: Expression,
-  shadowed: ReadonlySet<string> | undefined
-) => void;
+ * copied, and its copy. It is not called for a node that `visitBinder` replaced. */
+type CopiedNode = (node: Expression, copy: Expression) => void;
 
 /**
  * Rewrite the symbols of `expr`, tracking which names are shadowed by binders
@@ -1512,29 +1470,20 @@ export function rewriteWithBinders(
     const ops = expr.ops;
     const next = ops.map((op, i) => {
       if (isLiteralUnitOperand(expr, i, op)) return op;
+      // The variable of `NIntegrate(e, Limits(x, a, b))` is a name: the function
+      // before it binds that name, and the operator has no scope of its own.
+      if (i === 0 && isFunction(expr, 'Limits') && isSymbol(op)) {
+        const name = rewrite(op, shadowed);
+        return isSymbol(name) ? name : op;
+      }
       if (options?.capture) {
-        const quoted = rewriteQuotedOperand(
-          expr,
-          i,
-          op,
-          (request, bound = []) => {
-            const next = rewrite(
-              pendingFormula(expr) ? canonicalRequest(request, bound) : request,
-              bound.length === 0
-                ? shadowed
-                : new Set([...(shadowed ?? []), ...bound])
-            );
-            return pendingFormula(expr)
-              ? captureFormulaRequest(request, next)
-              : next;
-          },
-          (value, unknowns) =>
-            rewrite(
-              value,
-              unknowns === undefined
-                ? shadowed
-                : new Set([...(shadowed ?? []), ...unknowns])
-            )
+        const quoted = rewriteQuotedOperand(expr, i, op, (part, bound = []) =>
+          rewrite(
+            part,
+            bound.length === 0
+              ? shadowed
+              : new Set([...(shadowed ?? []), ...bound])
+          )
         );
         if (quoted !== undefined) return quoted;
       }
@@ -1576,7 +1525,12 @@ export function rewriteWithBinders(
       // not prevent the rebuild in the node's own form below. A raw rebuild
       // would leave the node unbound, so `[1, err, 3] |> Map(f, _)` stayed an
       // inert `Map` that a loop could not iterate.
-      if (!next.every((x) => x.isValid || !isInvalidNonCollection(x))) {
+      // The same holds for an operator that selects its operands: an error in
+      // a branch that is not taken is not an error of the `If`.
+      if (
+        !defersErrorAbsorption(expr) &&
+        !next.every((x) => x.isValid || !isInvalidNonCollection(x))
+      ) {
         // An operand that holds an `Error` node must not be canonicalized
         // again (canonicalization short-circuits on an invalid expression),
         // so the node is rebuilt without canonical transforms. A node that
@@ -1622,9 +1576,8 @@ export function rewriteWithBinders(
   }
   if (expr !== result) {
     preserveConstruction(expr, result);
-    if (isFunction(expr, 'Function')) carryImplicitLiteral(expr, result);
     if (replacement === undefined || replacement === expr)
-      options?.copied?.(expr, result, shadowed);
+      options?.copied?.(expr, result);
   }
   if (memoKey !== undefined) {
     let byShadowing = memo.get(expr);
@@ -1652,6 +1605,15 @@ export function shadowedKey(shadowed: ReadonlySet<string> | undefined): string {
     SHADOWED_KEYS.set(shadowed, key);
   }
   return key;
+}
+
+/** The binding of `name` on the links from `scope`. */
+function bindingOf(name: string, scope: Scope): unknown {
+  for (let s: Scope | null | undefined = scope; s; s = s.parent) {
+    const binding = s.bindings.get(name);
+    if (binding) return binding;
+  }
+  return undefined;
 }
 
 /**
@@ -1705,8 +1667,6 @@ export function shadowedKey(shadowed: ReadonlySet<string> | undefined): string {
  * With `calls`, a canonical application whose operator is a name of
  * `replacements` is boxed again in the current scope, which must be `scope`,
  * so that its operator is bound to the definition of that name in `scope`.
- * `copied` is the option of `rewriteWithBinders`: `rebindWrittenFormulas()`
- * (`function-utils.ts`), so that a copy of a calculus node keeps its formula.
  */
 export function rebindToBindings(
   expr: Expression,
@@ -1716,7 +1676,6 @@ export function rebindToBindings(
     skipRootBinds?: boolean;
     accept?: (name: string) => boolean;
     calls?: boolean;
-    copied?: CopiedNode;
   }
 ): Expression {
   if (replacements.size === 0) return expr;
@@ -1731,6 +1690,19 @@ export function rebindToBindings(
       entry.value === own.value
     );
   };
+  // A scope can hold the entry of a scope around it for a name that it reads. It does
+  // not bind that name.
+  const isEntryOfOuter = (node: Expression, name: string): boolean => {
+    const entry = node.localScope?.bindings.get(name);
+    if (entry === undefined || !('value' in entry)) return false;
+    for (let s = node.localScope?.parent; s; s = s.parent) {
+      const outer = s.bindings.get(name);
+      if (outer) return 'value' in outer && outer.value === entry.value;
+    }
+    return false;
+  };
+  const isBoundOutside = (node: Expression, name: string): boolean =>
+    isOwnBinding(node, name) || isEntryOfOuter(node, name);
   return rewriteWithBinders(
     expr,
     (sym, shadowed) => {
@@ -1769,12 +1741,57 @@ export function rebindToBindings(
           });
         }
       : undefined,
-    undefined,
+    // An operator that names its variable reads the names in its formula, and the value
+    // of its variable, from the scope where it is written: `D(k^2, k)` put in a sum on
+    // `k`, or `integrate(q(x, y), (x, 0, 1))` put in a function of `y`, is written there.
+    (node, shadowed) => {
+      const around = node.localScope?.parent;
+      if (
+        !around ||
+        around === scope ||
+        !node.isCanonical ||
+        !isFunction(node) ||
+        !isFormulaHead(node.operator)
+      )
+        return undefined;
+      const isReplaced = (name: string) =>
+        replacements.has(name) &&
+        !shadowed?.has(name) &&
+        options?.accept?.(name) !== false;
+      const free = node.freeVariables;
+      const pointVariables = pointVariableNames(node);
+      if (![...(pointVariables ?? free)].some(isReplaced)) return undefined;
+      // The body of another function: another name that means something else there
+      // keeps the node where it is.
+      if (
+        !chainContains(scope.parent, around) &&
+        (node === expr ||
+          chainContains(around, scope) ||
+          !free.every(
+            (x) =>
+              isReplaced(x) ||
+              // The variable of an operator around this one.
+              (pointVariables && shadowed?.has(x)) ||
+              bindingOf(x, around) === bindingOf(x, scope)
+          ))
+      )
+        return undefined;
+      return node.engine._fn(node.operator, node.ops, {
+        scope: { ...node.localScope!, parent: scope },
+      });
+    },
     (node, names) =>
-      names.some((name) => isOwnBinding(node, name))
-        ? names.filter((name) => !isOwnBinding(node, name))
+      names.some((name) => isBoundOutside(node, name))
+        ? names.filter((name) => !isBoundOutside(node, name))
         : names,
-    { copied: options?.copied }
+    {
+      copied: (node, copy) => {
+        // A lazy collection that a call returned reads the locals of that call.
+        const activation = lazyViewActivationOf(node);
+        if (activation && !lazyViewActivationOf(copy))
+          LAZY_VIEW_RECORDS.set(copy, activation);
+      },
+    }
   );
 }
 

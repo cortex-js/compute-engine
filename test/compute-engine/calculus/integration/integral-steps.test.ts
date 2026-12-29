@@ -10,7 +10,7 @@ const integral = (
 ): MathJsonExpression => ['Integrate', ['Function', body, 'x'], ...limits];
 
 describe('Integrate: declined integrals', () => {
-  test('the integral of a function alone is a function', () => {
+  test('the integral of a function with no limit is a function', () => {
     const ce = new ComputeEngine();
     const expr = ce.box(integral(['Square', 'x']));
     expect(expr.evaluate().toString()).toBe('(x) => 1/3 * x^3');
@@ -215,16 +215,4 @@ describe('the integral that is written back is a function of its own variable', 
       expect(value.N().re).toBeCloseTo(expected as number, 4);
     }
   });
-});
-
-test('a parameter that no limit names stays a parameter of the integral', () => {
-  const ce = new ComputeEngine();
-  ce.assign('q', 5);
-  const expr = ce.expr([
-    'Integrate',
-    ['Function', ['Power', ['Add', 'x', 'q'], 'x'], 'x', 'q'],
-    ['Limits', 'x', 0, 1],
-  ]);
-  expect(expr.N().operator).toBe('Integrate');
-  expect(expr.evaluate().N().operator).toBe('Integrate');
 });

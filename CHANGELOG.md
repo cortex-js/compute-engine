@@ -2,54 +2,71 @@
 
 ### Behavior Changes
 
-- **In LaTeX, the variable of a derivative, an integral or a limit is the
-  parameter of a function.** `\frac{d}{dx}x^3` is parsed as
-  `["Apply", ["D", ["Function", ["Power", "x", 3], "x"]], "x"]`, the derivative
-  of the function `x ↦ x^3`, taken at `x`. It was `["D", ["Power", "x", 3], "x"]`.
-  `\int x^2 dx` is `["Apply", ["Integrate", ["Function", …, "x"]], "x"]`. The raw
-  form of `\int_0^1 x^2 dx` is
-  `["Integrate", ["Function", …, "x"], ["Tuple", "x", 0, 1]]`, and that of
-  `\lim_{x\to 3} x^2` is `["Limit", ["Function", …, "x"], 3]`.
-  - The value of the variable is the point: after `x := 5`, `\frac{d}{dx}x^3` is
-    `75`. It was `3x^2`.
-  - A coefficient that has a value is replaced by it: with `a := 3`,
-    `\frac{d}{dx}(a x^2)` is `6x` (it was `2a x`) and `\int a x\,dx` is `3x^2/2`.
-  - A formula that a name holds is a constant. With `p := x^2`, `\frac{d}{dx}p` is
-    `0` (it was `2x`), `\int_0^1 p\,dx` is `x^2` (it was `1/3`) and
-    `\lim_{x\to 3}p` is `x^2` (it was `9`). To read the variable, define a function:
-    with `p(x) := x^2`, `\frac{d}{dx}p(x)` is `2x`. In the same way, with
-    `g(k) := k x`, `\frac{d}{dx}g(2)` is `0`. A definite integral and a limit still
-    read the `x` in the body of `g`.
-  - `subs()` of the variable gives the value at a point,
-    `["Apply", ["D", …], 3]`, in place of an `EvaluateAt`.
-  - Where the variable is not a name, as `x_i` in a sum over `i`, the parsed form
-    is still `["D", …, variable]`.
+- **One rule for the operators that take a function.** `D`, `Integrate`, `Limit`,
+  `Series`, `Solve`, `NSolve`, `JacobianMatrix`, `NIntegrate`, `NLimit`, `ND`,
+  `Map` and the other operators with a callback now read their first operand in
+  the same way:
+  - *A function* is an ordinary argument: `integrate(x => x^2, 0, 1)`,
+    `limit(f, 2)`, `D(x => x^3)(2)`. Its parameters are its own.
+  - *A formula with a named variable* is about that name: `D(e, x)`,
+    `integrate(e, (x, a, b))`, `limit(e, x, a)`, `solve(e, x)`, and now also
+    `nIntegrate(e, (x, a, b))`, `nLimit(e, x, a)` and `nd(e, x, a)`. Every `x` in
+    `e`, and in the formulas that `e` reads, is the variable. The other names have
+    their values. The result is a formula in `x`, so it has the value of `x` when
+    `x` has one.
+    A function in `e` is taken at the variable, whatever gives it: `D(f, x)` is about
+    `f(x)`, and with `g(p) = D(p, x)`, `g(sin)` is `cos(x)`.
+    With several variables, the bound of a later one is a formula in the earlier ones:
+    with `a = 1 - x`, `integrate(1, (x, 0, 1), (y, 0, a))` is `1/2`.
+  - *A formula with no named variable* is read as a function of the names written
+    in it: `D(x^2)` is `x => 2x`. It does not matter whether a name has a value.
+    When the number of names is not the expected one, the error lists the names.
 
-  The MathJSON and Epsil forms with a variable, `D(x^3, x)` and
-  `Integrate(x^2, x)`, do not change. In the forms with a function, a name alone
-  that holds a formula is a constant too: with `p := x^2`, `Integrate(t => p, 0, 1)`
-  is `x^2`. It was `p`.
+  These programs change:
 
-- **A call whose argument reads the variable of a derivative, an integral or a
-  limit in the called function is not compiled.** With
-  `g(a) := \frac{d}{dx}(a x^2)`, `g(x)` is `3x^2`, and compiled code gave the value
-  of `2x^2`. The same applies to `Integrate`, `NIntegrate`, `NLimit` and `ND`, and
-  to the MathJSON and Epsil spellings. `g(y)` and `g(3)` still compile.
+  | Program | Before | Now | Write |
+  | --- | --- | --- | --- |
+  | `D(x^2) + 1` | `2x + 1` | type error: `D(x^2)` is a function | `D(x^2, x) + 1` |
+  | `integrate(x^2)` | unevaluated | `x => 1/3 * x^3` | `integrate(x^2, x)` for a formula |
+  | `D(a*x^2)`, `solve(a*x == 4)` | `2a * x`, `[4 / a]` | error: two names, `a` and `x` | `D(a*x^2, x)`, `solve(a*x == 4, x)` |
+  | `D(G)`, `solve(G)`, `limit(G, 2)`, with a formula in `G` | read the formula | type error: `G` is not a function | `D(G, x)`, `solve(G, x)`, `limit(G, x, 2)` |
+  | `nIntegrate(G, 0, 1)`, with `G = sin(x)` | `0.459…` | type error | `nIntegrate(G, (x, 0, 1))` |
+  | `nIntegrate(x => G, 0, 1)`, with `G = sin(x)` | `0.459…` | unevaluated: the parameter is not the `x` of `G` | `nIntegrate(G, (x, 0, 1))` |
+  | `nIntegrate(k*x, 0, 1)`, with `k = 2` | `NaN` | error: two names, `k` and `x` | `nIntegrate(k*x, (x, 0, 1))` or `x => k*x` |
+  | `D(3*G, x)`, with `G = x^2` | `0` | `6x` | |
+  | `D(a*x^2, x)`, with `a = 3` | `2a * x` | `6x` | `D(a*x^2, x)` before `a` has a value |
+  | `D(x^2, x)`, with `x = 5` | `2x` | `10` | `D(x => x^2)` for the function |
+  | `integrate(x^2, x)`, with `x = 5` | `1/3 * x^3` | `125/3` | `integrate(x^2)` for the function |
+  | `D(f(2), x)`, with `f(a) = a*x^2` and `x = 5` | `4x` | `0`: `f` runs as usual, and `f(2)` is 50 | `f(a, x) = a*x^2` and `D(f(2, x), x)` |
+  | `limit(f, a, 1)`, with a function `f` | the limit at `a` from above | the limit of `f(a)` as `a` tends to 1 | `limit(f, x, a, 1)` or `limit(t => f(t), a, 1)` |
+  | `D(t => t^2, x)` | `0` | error: a function and a variable | `D(t => t^2)` or `D(x^2, x)` |
+  | `x^2 == 4 \|> solve(x)` | `[0]` | type error | `x^2 == 4 \|> solve(_, x)` or `\|> solve` |
+  | `x^3 \|> D(x)` | `1` | unevaluated: `D(x)` is the derivative of a function named `x` | `x^3 \|> D(_, x)` or `\|> D` |
+  | `x^3 \|> integrate(x)` | `1/4 * x^4` | unevaluated, for the same reason | `x^3 \|> integrate(_, x)` |
+  | `jacobianMatrix(G)`, with a list in `G` | read the list | type error | `jacobianMatrix(G, [x, y])` |
 
-- **`D`, `Integrate`, `Limit`, `Solve` and `NSolve` accept a function alone.**
-  The function supplies the variable, and a literal and the name of a function
-  give the same result. With `let f = t => t^2`, `D(f)` is the function
-  `t => 2t`, so `D(f)(3)` is 6, `integrate(f)` is the function `t => 1/3 * t^3`,
-  `integrate(f, 0, 1)` is 1/3 and `limit(f, 2)` is 4. With
-  `let h = t => t^2 - 4`, `solve(h)` is `[2, -2]`. These stayed unevaluated or
-  were type errors. The operands after the function are values:
-  `integrate(t => t^2, a, b)` is the integral from `a` to `b`, and was
-  `a * b * t^2`. The type of `D(f)` and of `integrate(f)` is a function, so
-  `D(f) + 1` is a type error. The integral of an expression with no variable,
-  `integrate(x^2)`, reads the expression as `x => x^2`: it stayed unevaluated and
-  is now `x => 1/3 * x^3`. A function of several parameters stays unevaluated.
+  A pipe adds its value to a call only when a required argument is missing, and
+  `solve(x)`, `D(x)` and `integrate(x)` are complete calls: they are about the name
+  `x`. To put the value of a name in a formula that is read as a function, use
+  `evaluate`: with `G = sin(x)`, `nIntegrate(evaluate(2*G), 0, 1)` integrates
+  `2*sin(x)`. In LaTeX, write the differential when the integrand is a constant or a
+  single name, or has several names: `\int_0^1 2` and `\int_0^1 xy` are errors, and
+  `\int_0^1 x` is the integral of a function named `x`. `\int_0^1 x \,dx` is `1/2`. When the variable has a
+  list as its value, the result is what the formula gives at that list: with
+  `x = [1, 2]`, `D(x^2, x)` is `[2, 4]`.
   Compiled code accepts `D(f)(x)`, `integrate(f)(x)` and `integrate(f, a, b)`, and
-  `nIntegrate(f, a, b)` and `ND(f, x)` with the name of a function.
+  `nIntegrate(f, a, b)` and `ND(f, x)`, with the name of a function.
+
+- **`D`, `Integrate`, `Limit`, `Solve` and `Series` run the functions that their
+  formula calls**, once, also when a function has an effect. With
+  `function f(z) { print("run"); z * x * y }`, `D(f(1), x)` prints and is `y`; it
+  was `0`. A function whose body has several statements no longer needs a
+  `simplify` or an `evaluate` around the call. With a host function declared
+  `pure: false`, these operators stayed unevaluated.
+
+- **`ln(x^(2/3))` is `2/3 * ln(|x|)`.** It was `2/3 * ln(x)`, which is not a real
+  number for a negative `x`. `solve(ln(x^(2/3)) == 1, x)` gives both roots,
+  `[-(e^(3/2)), e^(3/2)]`, in this order.
 
 - **A set-builder reads the variables of its interval and of its condition.**
   With `let p = 3`, `Set(2 * k, Element(k, Interval(0, p)))` stayed as it is and
@@ -291,20 +308,6 @@
   [1, 1]`. Declare the symbol as a number to get `[5a,6a]`. A symbol that is not
   declared is still read as a number.
 
-- **A written `evaluate(...)` that reads a name bound inside the formula of a
-  calculus operator leaves the operator unevaluated.** The names are the index
-  of a `sum`, a `product` or a table, the variable of a `for` loop, the
-  parameter of a function in the formula, a local of a block, and a name that a
-  `match` binds. `D(sum(t*evaluate(x), (x, 1, 2)), t)` was 3 and now has no
-  value; write `t*x`. The same applies to a variable of the program whose value
-  has such a name (`evaluate(a)` with `a = x`), and, below such a binder, to
-  `ReleaseHold(q)` and `2*symbol(nm)`, which can give any name. An
-  `evaluate(...)` that reads only the arguments of the function is not changed:
-  with `function g(p) { D(sum(t*evaluate(p), (x, 1, 2)), t) }`, `g(x)` is `2x`.
-  Several of the cases that now have no value gave a wrong one:
-  `D(sum(t*evaluate(i), (i, 1, 2)), t)` was `2i` (CE-5119, CE-5121, CE-5123,
-  CE-5125, CE-5127, CE-5129, CE-5283).
-
 ### Resolved Issues
 
 - **CE-5447: the numeric value of a double integral that overflows no longer runs
@@ -347,9 +350,9 @@
 
 - **The derivative of a call of a function that prints or draws a random number is
   no longer 0 when the body of the function reads the variable.** With
-  `function f(z) { print("run"); z * x * y }`, `D(f(1), x)` was `0`. It now stays
-  unevaluated, and so do the entries of a `jacobianMatrix`. Use
-  `D(evaluate(f(1)), x)` to run the function first (CE-5435).
+  `function f(z) { print("run"); z * x * y }`, `D(f(1), x)` was `0` and is now
+  `y`. The function runs once. The same applies to the entries of a
+  `jacobianMatrix` (CE-5435).
 
 - **A function with a `bind` parameter and a rest parameter keeps every argument.**
   With `function z(hold e, bind v, ...p) { p }`, `z(w^2, w, 1, 2, 3)` was `[1]`
@@ -447,9 +450,8 @@
   with no value is a formula, not `NaN`** (CE-5297). With `F` for
   `NIntegrate(t => t*x^2, 0, 1)`, `D(F*x, x)` was `NaN` and is now
   `x * D(F, x) + F`. The same applies to `NLimit`, to a power or a function of the
-  integral, and to the elements of a written list. `F` alone is still `NaN` when
-  `x` has no value, and so is a derivative that adds a list to `F*x` or multiplies
-  it by one. Write `Integrate` to get a closed form: `3/2 * x^2`.
+  integral, and to the elements of a written list. `F` alone was `NaN` when `x` has
+  no value, and now stays unevaluated (CE-5445). Write `Integrate` to get a closed form: `3/2 * x^2`.
 
 - **Under `.N()`, a search in a collection of fractions gives its value, not a
   type error** (CE-5163). `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
@@ -493,9 +495,9 @@
   formula has a value** (CE-5055). After `let w = 3`, `limit(w*t, t, 0)` was
   `0w` and is now `0`, as it is when `w` has no value, and
   `limit(cos(w*t), t, 0)` was `cos(0w)` and is now `1`. The product stays when
-  its value is not a finite number: after `let k = 0`, `limit(t*ln(k), t, 0)` is
-  still `0ln(k)`, because `ln(0)` is infinite. Not fixed: after `let k = 0`,
-  `limit(t*ln(k) + 1, t, 0)` is `1`, although the formula has no value.
+  its value is not a finite number: after `let k = 0`, `limit(t*ln(k), t, 0)` and
+  `limit(t*ln(k) + 1, t, 0)` stay unevaluated, because `ln(0)` is infinite. The
+  second one was `1`.
 
 - **The value of an operator over a nested call holds the value of the call, so
   printing it no longer calls the function again** (CE-5029). With `h` declared
@@ -559,15 +561,11 @@
   of a pipe (CE-5407).
 
 - **The name of a function in `D(f, x)`, `integrate(f, (x, 0, 1))` and
-  `Series(f, x)` is the formula `f(x)`, also when a parameter holds the
-  function** (CE-5185). With `function g(f) { D(f, x) }`, `g(z => 5*z)` was 0
-  and is now 5. The derivative of a local function in an `if` that is decided
-  after the call was also 0. With `let f = z => 5*z`, `integrate(f, (x, 0, 1))`
-  was an `incompatible-type` error and is now `5/2`, `Series(f, x)` was `f`, and
-  `D(f, [x, 2])` was not computed. A function literal written in the operator
-  does not change: `D(z => 5*z, x)` is 0. When the function has more parameters
-  than the operator has variables, the derivative stays as written, as
-  `D(f(x), x)` does.
+  `Series(f, x)` is the formula `f(x)`** (CE-5185). With `let f = z => 5*z`,
+  `integrate(f, (x, 0, 1))` was an `incompatible-type` error and is now `5/2`,
+  `Series(f, x)` was `f` and is now `5x`, and `D(f, [x, 2])` was not computed and is
+  now `0`. When the function is a parameter that can hold a literal, write the call:
+  with `g(f) = D(f(x), x)`, `g(z => 5*z)` is 5.
 
 - **`NDSolve` and `NDSolveFunction` give the right solution when the equation
   holds a double integral whose outer variable also has a value in the program**

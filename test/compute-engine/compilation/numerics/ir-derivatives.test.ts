@@ -184,16 +184,8 @@ describe('IR profile, batch G22: derivatives (CE-1354)', () => {
     // prettier-ignore
     check(['Apply', ['Function', ['D', ['Multiply', 't', ['Sin', 't']], 't'], 't'], 'x']);
     // The derivative with respect to `x` of an expression of `t`.
-    const byX = (arg: Json): Json =>
-      // prettier-ignore
-      ['Apply', ['Function', ['D', ['Multiply', 't', ['Sin', 'x']], 'x'], 't'], arg];
-    check(byX('y'));
-    // The argument `x` is a formula in the variable of the derivative
-    // (`docs/SCOPING-MODEL.md`, "The arguments of a call"): the value is the
-    // derivative of `x·sin(x)`, which the code does not have.
-    expect(failure(() => js(byX('x')))).toMatch(
-      /an argument that reads the variable of a calculus operator/
-    );
+    // prettier-ignore
+    check(['Apply', ['Function', ['D', ['Multiply', 't', ['Sin', 'x']], 'x'], 't'], 'x']);
     check(['hd', 'x']);
     check(['Add', ['hd', 'x'], ['hd', 'y']]);
   });
@@ -320,24 +312,21 @@ const VORONOI = [
 // The numeric derivative of a derivative with no closed form
 //
 
-// The engine has no closed form for the derivative of `Min` of several
-// arguments: `D(Min(a, b), x)` keeps `Derivative(Min, 1, 0)`. (`Min` of one
-// list has one, the derivative of the selected element:
-// `derivative-min-max-of-list.test.ts`.) The corpus form is the implicit
+// The engine has no closed form for the derivative of `Clamp`:
+// `D(Clamp(a, -1000, b), x)` keeps `Derivative(Clamp, 1, 0, 0)`. Its value here is
+// the one of `Min(a, b)`, which has a closed form. The corpus form is the implicit
 // reader of Tycho's `neyret/lwuwgb9ic5`, `‖∇(Min(…) − Min(…))‖`, where one
 // `Min` is over a list written with a function, which has no closed form
 // either.
-const MIN = ['Min', ['Power', 'x', 2], ['Multiply', 2, 'x']];
-define('m', [
-  'Function',
-  ['Min', ['Power', 't', 2], ['Multiply', 2, 't']],
-  't',
-]);
+/** `Min(a, b)` for `a` above -1000, with no closed form of its derivative. */
+const least = (a: Json, b: Json): Json => ['Clamp', a, -1000, b];
+const MIN = least(['Power', 'x', 2], ['Multiply', 2, 'x']);
+define('m', ['Function', least(['Power', 't', 2], ['Multiply', 2, 't']), 't']);
 // prettier-ignore
-define('dm', ['Function', ['D', ['Min', ['Power', 's', 2], ['Multiply', 's', 'y']], 's'], 's']);
+define('dm', ['Function', ['D', least(['Power', 's', 2], ['Multiply', 's', 'y']), 's'], 's']);
 // More than 40 nodes: the existing compiler's forward-mode lowering.
 // prettier-ignore
-define('big', ['Function', ['Min', ...Array.from({ length: 12 }, (_, k) => ['Power', ['Add', 't', k], 2])], 't']);
+define('big', ['Function', least(['Add', ...Array.from({ length: 12 }, (_, k) => ['Power', ['Add', 't', k], 2])], 5000), 't']);
 
 /** The existing compiler's code: the profile's value is its value, bit for
  *  bit (the same helper `_SYS.nd`, of the same function). */
@@ -353,11 +342,11 @@ function sameAsExisting(json: Json, options: object = {}) {
 describe('IR profile, batch G22: the numeric derivative (JavaScript)', () => {
   test('D with no closed form: the existing compiler’s value', () => {
     const r = sameAsExisting(['D', MIN, 'x']);
-    // Away from x = 2, where the branches of the Min meet: 2x below.
+    // Away from x = 2, where the two branches meet: 2x below.
     expect(r.run!({ x: 0.7 } as never)).toBeCloseTo(1.4, 9);
     expect(r.run!({ x: 2.5 } as never)).toBeCloseTo(2, 9);
     // `Apply(Derivative(m), a)`: the engine's closed form keeps
-    // `Derivative(Min, 1, 0)`, which the interpreter's `N()` leaves
+    // `Derivative(Clamp, 1, 0, 0)`, which the interpreter's `N()` leaves
     // unevaluated: a decline, at each order.
     for (const k of [1, 2])
       expect(failure(() => js(['Apply', ['Derivative', 'm', k], 'x']))).toMatch(
@@ -423,16 +412,16 @@ describe('IR profile, batch G22: the numeric derivative (JavaScript)', () => {
 
   test('in a Sum, with respect to its index, in an arm, in a user function', () => {
     // prettier-ignore
-    sameAsExisting(['Sum', ['D', ['Min', ['Power', 'x', 'k'], ['Multiply', 2, 'x']], 'x'], ['Limits', 'k', 1, 3]]);
+    sameAsExisting(['Sum', ['D', least(['Power', 'x', 'k'], ['Multiply', 2, 'x']), 'x'], ['Limits', 'k', 1, 3]]);
     // prettier-ignore
-    sameAsExisting(['Sum', ['D', ['Min', ['Power', 'k', 2], ['Multiply', 'k', 'x']], 'k'], ['Limits', 'k', 1, 3]]);
+    sameAsExisting(['Sum', ['D', least(['Power', 'k', 2], ['Multiply', 'k', 'x']), 'k'], ['Limits', 'k', 1, 3]]);
     sameAsExisting(['If', ['Less', 'x', 1], ['D', MIN, 'x'], 0]);
     sameAsExisting(['dm', 'x']);
   });
 
   test('declines: a body with an effect, a list body, an order that is not a number', () => {
     // prettier-ignore
-    expect(failure(() => js(['D', ['Min', ['Multiply', ['Random'], 'x'], 'x'], 'x']))).toMatch(/a derivative with no closed form/);
+    expect(failure(() => js(['D', least(['Multiply', ['Random'], 'x'], 'x'), 'x']))).toMatch(/a derivative with no closed form/);
     expect(failure(() => js(['D', ['List', MIN, 'x'], 'x']))).toMatch(
       /a list where a scalar is required/
     );
@@ -449,7 +438,7 @@ describe('IR profile, batch G22: the numeric derivative (JavaScript)', () => {
   test('GLSL and the interval mode decline, with the cause', () => {
     for (const f of [glsl, interval])
       expect(failure(() => f(['D', MIN, 'x']))).toMatch(
-        /D\(Min\(Power\(x, 2\), Multiply\(2, x\)\), x\): a derivative with no closed form/
+        /D\(Clamp\(Power\(x, 2\), -1000, Multiply\(2, x\)\), x\): a derivative with no closed form/
       );
   });
 });
@@ -469,13 +458,9 @@ describe('a compiled numeric derivative whose body reads a name of `vars` (CE-29
     expect(Math.abs((got as number) - want)).toBeLessThan(1e-6);
 
   test('D of a body with no closed form', () => {
-    // `Min(a·x, x²)` at x = 3: `a·x` for a = 2, `x²` for a = 4.
+    // The least of `a·x` and `x²` at x = 3: `a·x` for a = 2, `x²` for a = 4.
     const r = compile(
-      engine.box([
-        'D',
-        ['Min', ['Multiply', 'a', 'x'], ['Power', 'x', 2]],
-        'x',
-      ]),
+      engine.box(['D', least(['Multiply', 'a', 'x'], ['Power', 'x', 2]), 'x']),
       options
     );
     expect(r.code).toContain('_SYS.nd(');
@@ -508,7 +493,7 @@ describe('a compiled numeric derivative whose body reads a name of `vars` (CE-29
       const d = compile(
         engine.box([
           'D',
-          ['Min', ['Multiply', 'a', 'x'], ['Power', 'x', 2]],
+          least(['Multiply', 'a', 'x'], ['Power', 'x', 2]),
           'x',
         ]),
         slider

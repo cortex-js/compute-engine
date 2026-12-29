@@ -1,15 +1,11 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
-import type { Expression } from '../../../../src/compute-engine/global-types';
 
-// The derivative of a call of a user function differentiates the body of the
-// function with the arguments in place of its parameters. The body is taken
-// from the function literal and is not evaluated, so an assigned value of a
-// symbol of the body is not read. The derivative follows the name of its
-// variable into the body of a called function whether or not the variable
-// has a value (user decision 2026-10-20): with `h := a ↦ a·x²`,
-// `D(h(k), x)` is `2kx`; it was `0` after `x := 5`, because the evaluated
-// body was `25k`. A parameter can also be the name of a called function:
-// `(f, a) ↦ f(a)` applied to `h` and `k` is `h(k)`.
+// The formula of a derivative is evaluated, and a function that it calls runs as
+// usual: the `x` in its body is the one of the program, with its value, and an
+// `x` that is left in the result is the variable (`docs/SCOPING-MODEL.md`,
+// "Operators that expect a function"). With `h := a ↦ a·x²`, `D(h(k), x)` is
+// `2kx`, and 0 after `x := 5`. A parameter can also be the name of a called
+// function: `(f, a) ↦ f(a)` applied to `h` and `k` is `h(k)`.
 
 function engine(valued: boolean): ComputeEngine {
   const ce = new ComputeEngine();
@@ -43,20 +39,26 @@ describe.each([
   ['x has no value', false],
   ['x := 5', true],
 ])('the derivative of a call of a user function, %s', (_, valued) => {
+  const inBody = (derivative: string) => (valued ? '0' : derivative);
+
   test('a function declared and then assigned a literal', () => {
-    expect(d(engine(valued), ['D', ['h', 'k'], 'x'])).toBe('2k * x');
+    expect(d(engine(valued), ['D', ['h', 'k'], 'x'])).toBe(inBody('2k * x'));
   });
 
   test('a function defined with `:=`', () => {
-    expect(d(engine(valued), ['D', ['q', 'k'], 'x'])).toBe('2k * x');
+    expect(d(engine(valued), ['D', ['q', 'k'], 'x'])).toBe(inBody('2k * x'));
   });
 
   test('a function passed as an argument', () => {
-    expect(d(engine(valued), ['D', ['G', 'h', 'k'], 'x'])).toBe('2k * x');
+    expect(d(engine(valued), ['D', ['G', 'h', 'k'], 'x'])).toBe(
+      inBody('2k * x')
+    );
   });
 
   test('a library function passed as an argument', () => {
-    expect(d(engine(valued), ['D', ['G', 'Sin', 'x'], 'x'])).toBe('cos(x)');
+    expect(d(engine(valued), ['D', ['G', 'Sin', 'x'], 'x'])).toBe(
+      valued ? 'cos(5)' : 'cos(x)'
+    );
   });
 
   test('a function literal passed as an argument', () => {
@@ -71,7 +73,7 @@ describe.each([
 
   test('a parameter used as a function name, next to the variable', () => {
     // G2(h0, k) = 2k·x
-    expect(d(engine(valued), ['D', ['G2', 'h0', 'k'], 'x'])).toBe('2k');
+    expect(d(engine(valued), ['D', ['G2', 'h0', 'k'], 'x'])).toBe(inBody('2k'));
   });
 
   test('the application of a function literal', () => {
@@ -86,10 +88,10 @@ describe.each([
     ).toBe('k');
   });
 
-  test('the variable written in the expression is not substituted either', () => {
+  test('the derivative of a written formula is taken at the value of the variable', () => {
     expect(
       d(engine(valued), ['D', ['Multiply', 'k', ['Power', 'x', 2]], 'x'])
-    ).toBe('2k * x');
+    ).toBe(valued ? '10k' : '2k * x');
   });
 });
 
@@ -238,7 +240,7 @@ describe('literals with a declared result type or a rest parameter', () => {
     ce.declare('R', 'function');
     ce.assign('R', ce.box(L as any));
     expect(d(ce, ['D', ['R', 'x'], 'x'])).toBe('[1]');
-    expect(ce.box(['D', ['Apply', L, 'x'], 'x']).evaluate().operator).toBe('D');
+    expect(d(ce, ['D', ['Apply', L, 'x'], 'x'])).toBe('[1]');
   });
 });
 
@@ -276,18 +278,12 @@ describe('a sum index with the name of a symbol that a called function reads', (
     return ce;
   }
 
-  function at(expr: Expression, values: Record<string, number>): number {
-    return expr.evaluate().subs(values).N().re;
-  }
-
-  // The derivative of the formula that `latex` writes. In LaTeX, `x` is the
-  // parameter of a function, `x ↦ Σ g(k)`, and the `x` that the body of `g`
-  // reads is another name: `\frac{d}{dx}` of the same formula is 0
-  // (`docs/SCOPING-MODEL.md`, "The variable of a LaTeX derivative, integral
-  // or limit").
-  function dx(ce: ComputeEngine, latex: string): Expression {
-    expect(ce.parse(`\\frac{d}{dx}${latex}`).evaluate().toString()).toBe('0');
-    return ce.box(['D', ce.parse(latex).json, 'x']);
+  function at(
+    ce: ComputeEngine,
+    latex: string,
+    values: Record<string, number>
+  ): number {
+    return ce.parse(latex).evaluate().subs(values).N().re;
   }
 
   describe.each([
@@ -296,40 +292,43 @@ describe('a sum index with the name of a symbol that a called function reads', (
   ])('%s', (_, declareFunction) => {
     test('the sum itself reads the slider k', () => {
       const ce = sliderEngine(true, declareFunction);
-      expect(at(ce.parse('\\sum_{k=1}^{5}g(k)'), { x: 0.3 })).toBeCloseTo(
-        9,
-        12
-      );
+      expect(at(ce, '\\sum_{k=1}^{5}g(k)', { x: 0.3 })).toBeCloseTo(9, 12);
     });
 
     test('its derivative in x, k := 2', () => {
       const ce = sliderEngine(true, declareFunction);
-      expect(dx(ce, '\\sum_{k=1}^{5}g(k)').evaluate().toString()).toBe('30');
+      expect(
+        ce.parse('\\frac{d}{dx}\\sum_{k=1}^{5}g(k)').evaluate().toString()
+      ).toBe('30');
     });
 
     test('the control: the same sum with the index j', () => {
       const ce = sliderEngine(true, declareFunction);
-      expect(dx(ce, '\\sum_{j=1}^{5}g(j)').evaluate().toString()).toBe('30');
+      expect(
+        ce.parse('\\frac{d}{dx}\\sum_{j=1}^{5}g(j)').evaluate().toString()
+      ).toBe('30');
     });
 
     test('its derivative in x, k with no value, then k = 2', () => {
       const ce = sliderEngine(false, declareFunction);
-      const latex = '\\sum_{k=1}^{5}g(k)';
-      expect(dx(ce, latex).evaluate().toString()).toBe('15k');
-      expect(at(dx(ce, latex), { k: 2, x: 0.3 })).toBeCloseTo(30, 12);
-      expect(dx(ce, '\\sum_{j=1}^{5}g(j)').evaluate().toString()).toBe('15k');
+      const latex = '\\frac{d}{dx}\\sum_{k=1}^{5}g(k)';
+      expect(ce.parse(latex).evaluate().toString()).toBe('15k');
+      expect(at(ce, latex, { k: 2, x: 0.3 })).toBeCloseTo(30, 12);
+      expect(
+        ce.parse('\\frac{d}{dx}\\sum_{j=1}^{5}g(j)').evaluate().toString()
+      ).toBe('15k');
     });
 
     test('a product, k := 2 and k with no value', () => {
       // ∏_{k=1}^{3} 2kx = 48x³, and ∏_{k=1}^{3} k·k·x with k free in the
       // body of g is 6k³x³.
       for (const index of ['k', 'j']) {
-        const latex = `\\prod_{${index}=1}^{3}g(${index})`;
+        const latex = `\\frac{d}{dx}\\prod_{${index}=1}^{3}g(${index})`;
         expect(
-          dx(sliderEngine(true, declareFunction), latex).evaluate().toString()
+          sliderEngine(true, declareFunction).parse(latex).evaluate().toString()
         ).toBe('144x^2');
         expect(
-          at(dx(sliderEngine(false, declareFunction), latex), { k: 2, x: 0.3 })
+          at(sliderEngine(false, declareFunction), latex, { k: 2, x: 0.3 })
         ).toBeCloseTo(144 * 0.09, 12);
       }
     });
@@ -338,14 +337,22 @@ describe('a sum index with the name of a symbol that a called function reads', (
   test('the index next to the call, and nested sums', () => {
     const ce = sliderEngine(true);
     // Σ_{k=1}^{5} k·2kx = 110x
-    expect(dx(ce, '\\sum_{k=1}^{5}k\\,g(k)').evaluate().toString()).toBe('110');
+    expect(
+      ce.parse('\\frac{d}{dx}\\sum_{k=1}^{5}k\\,g(k)').evaluate().toString()
+    ).toBe('110');
     // Σ_{k=1}^{3} Σ_{j=1}^{k} 2jx = 20x
     expect(
-      dx(ce, '\\sum_{k=1}^{3}\\sum_{j=1}^{k}g(j)').evaluate().toString()
+      ce
+        .parse('\\frac{d}{dx}\\sum_{k=1}^{3}\\sum_{j=1}^{k}g(j)')
+        .evaluate()
+        .toString()
     ).toBe('20');
     // Σ_{k=1}^{3} k·Σ_{m=1}^{k} 2mx = 50x
     expect(
-      dx(ce, '\\sum_{k=1}^{3}k\\sum_{m=1}^{k}g(m)').evaluate().toString()
+      ce
+        .parse('\\frac{d}{dx}\\sum_{k=1}^{3}k\\sum_{m=1}^{k}g(m)')
+        .evaluate()
+        .toString()
     ).toBe('50');
     // A set of values: Σ_{k ∈ {1, 2, 3}} 2kx = 12x
     expect(
@@ -381,7 +388,9 @@ describe('a sum index with the name of a symbol that a called function reads', (
       expect(
         explanation.steps.filter((s) => s.id === 'derivative.rewrite').length
       ).toBe(1);
-      expect(dx(ce, latex).evaluate().toString()).toBe(expected);
+      expect(ce.parse(`\\frac{d}{dx}${latex}`).evaluate().toString()).toBe(
+        expected
+      );
       expect(spy.mock.calls.filter(([ok]) => !ok)).toEqual([]);
     } finally {
       spy.mockRestore();
@@ -409,9 +418,9 @@ describe('a sum index with the name of a symbol that a called function reads', (
 
   test('a symbolic bound: the index is renamed', () => {
     const ce = sliderEngine(true);
-    const result = dx(ce, '\\sum_{k=1}^{n}g(k)').evaluate();
+    const result = ce.parse('\\frac{d}{dx}\\sum_{k=1}^{n}g(k)').evaluate();
     expect(JSON.stringify(result.json)).toBe(
-      '["Sum",["Multiply","k","k_1"],["Limits","k_1",1,"n"]]'
+      '["Sum",["Multiply",2,"k_1"],["Limits","k_1",1,"n"]]'
     );
     expect(result.subs({ n: 5 }).evaluate().toString()).toBe('30');
   });
@@ -503,7 +512,11 @@ describe('an index read by a function made before the index had a value', () => 
       expect(d(ce, ['D', sum, 'x'])).toBe(valued ? '60' : '6k * "k_1"');
       expect(
         d(ce, ['D', ['Sum', ['gk', 'k'], ['Limits', 'k', 1, 'n']], 'x'])
-      ).toBe('sum_(k_2=1)^(n)(k * "k_1" * "k_2")');
+      ).toBe(
+        valued
+          ? 'sum_(k_2=1)^(n)(10 * "k_2")'
+          : 'sum_(k_2=1)^(n)(k * "k_1" * "k_2")'
+      );
     }
   );
 

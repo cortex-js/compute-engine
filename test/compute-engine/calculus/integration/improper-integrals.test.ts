@@ -122,9 +122,7 @@ describe('IMPROPER INTEGRATION (ROADMAP B3)', () => {
 
   test('∫₀^∞ (e^(−st) + e^(2st)) needs s > 0 and s < 0: unevaluated (CE-3168)', () =>
     expect(
-      engine
-        .parse('\\int_0^\\infty (e^{-st}+e^{2st}) dt')
-        .evaluate().operator
+      engine.parse('\\int_0^\\infty (e^{-st}+e^{2st}) dt').evaluate().operator
     ).toBe('Integrate'));
 
   test('∫₀^∞ t sin(t) e^(−st), a term that is not P(t)·e^(ct), stays unevaluated (CE-3168)', () =>
@@ -241,15 +239,9 @@ describe('INTEGRATE: interior pole', () => {
   test('circular functions of a linear argument', () => {
     // tan/sec blow up at π/2 + kπ, cot/csc and a sin/cos denominator at kπ.
     // Each one changes sign across its pole: the integral has no value.
-    expect(evaluated('\\int_{0}^{2} \\tan t \\, dt').toString()).toBe(
-      'NaN'
-    );
-    expect(evaluated('\\int_{0}^{2} \\sec t \\, dt').toString()).toBe(
-      'NaN'
-    );
-    expect(evaluated('\\int_{1}^{4} \\cot t \\, dt').toString()).toBe(
-      'NaN'
-    );
+    expect(evaluated('\\int_{0}^{2} \\tan t \\, dt').toString()).toBe('NaN');
+    expect(evaluated('\\int_{0}^{2} \\sec t \\, dt').toString()).toBe('NaN');
+    expect(evaluated('\\int_{1}^{4} \\cot t \\, dt').toString()).toBe('NaN');
     // No antiderivative is found for these two: they stay unevaluated.
     expect(evaluated('\\int_{0}^{2} \\frac{1}{\\cos t} dt').operator).toBe(
       'Integrate'
@@ -316,9 +308,9 @@ describe('INTEGRATE: interior pole — hyperbolic, reciprocal and near-bound fam
       ce.parse('\\int_{-1}^{1} \\csch^2 t\\,dt').evaluate().toString()
     ).toBe('+oo');
     // coth changes sign across its pole: the integral has no value.
-    expect(
-      ce.parse('\\int_{-1}^{1} \\coth t\\,dt').evaluate().toString()
-    ).toBe('NaN');
+    expect(ce.parse('\\int_{-1}^{1} \\coth t\\,dt').evaluate().toString()).toBe(
+      'NaN'
+    );
     expect(inert('\\int_{-1}^{1} \\frac{1}{\\sinh t} dt')).toBe(true);
   });
 
@@ -384,7 +376,11 @@ describe('INTEGRATE: a divergent integral is reported as such by evaluate() and 
     const engine = new ComputeEngine();
     const at = (lower: unknown) =>
       engine
-        .box(['Integrate', ['Divide', 1, 't'], ['Limits', 't', lower, 1]] as any)
+        .box([
+          'Integrate',
+          ['Divide', 1, 't'],
+          ['Limits', 't', lower, 1],
+        ] as any)
         .evaluate();
     expect(at(-1).isNaN).toBe(true);
     for (const lower of [-1.5, ['Negate', ['Sin', 1.5]], 'b']) {
@@ -470,7 +466,7 @@ describe('INTEGRATE: divergence verdict — orientation, sign crossings, truncat
     expect(joint.operator).toBe('Measurement');
   });
 
-  test('a spare Function parameter is refused before the pole check runs', () => {
+  test('a function of two variables with one named variable is an error', () => {
     ce.assign('q', ce.number(0));
     const r = ce
       .box([
@@ -479,7 +475,7 @@ describe('INTEGRATE: divergence verdict — orientation, sign crossings, truncat
         ['Limits', 'x', -1, 1],
       ])
       .N();
-    expect(r.operator).toBe('Integrate');
+    expect(r.operator).toBe('Error');
   });
 });
 
@@ -555,9 +551,9 @@ describe('INTEGRATE: a pole at a constant such as π', () => {
     expect(
       integral(inverseSquare('ExponentialE'), 0, 4).evaluate().toString()
     ).toBe('+oo');
-    expect(
-      ce.parse('\\int_0^4 (y-\\pi)^{-2}\\,dy').evaluate().toString()
-    ).toBe('+oo');
+    expect(ce.parse('\\int_0^4 (y-\\pi)^{-2}\\,dy').evaluate().toString()).toBe(
+      '+oo'
+    );
   });
 
   test('a sign change across a pole at π leaves no value', () => {
@@ -574,9 +570,10 @@ describe('INTEGRATE: a pole at a constant such as π', () => {
     expect(exact.toString()).toBe('-1 / pi - 1 / (3 - pi)');
     expect(exact.N().re).toBeCloseTo(expected, 12);
     const n = e.N();
-    expect(
-      (n.operator === 'Measurement' ? n.op1 : n).re
-    ).toBeCloseTo(expected, 10);
+    expect((n.operator === 'Measurement' ? n.op1 : n).re).toBeCloseTo(
+      expected,
+      10
+    );
   });
 
   test('a pole at π exactly AT a bound is not a finite value', () => {

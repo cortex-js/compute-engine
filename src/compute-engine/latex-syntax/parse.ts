@@ -89,7 +89,6 @@ import {
   normalizeKeywordText,
   normalizeContinuationRanges,
   parseBrackets,
-  formulaOfVariable,
 } from './dictionary/definitions-core.js';
 import { isFunctionArgumentStopSuspended } from './dictionary/definitions-trigonometry.js';
 import {
@@ -194,13 +193,12 @@ function isFactorHead(list: MathJsonExpression, name: string): boolean {
 
 /** The binders that the parser makes, and that bind the names after their
  * first operand: the index of `Sum` and `Product`, the variable of
- * `Integrate`, the parameters of `Function` (which also holds the variable
- * of `Limit`). In the body of `\sum_{k=1}^{2}`, a joined name `x_k` that one
+ * `Integrate`, the parameters of `Function`. The variable of `Limit` is before
+ * its point (`innerBoundNames()`). In the body of `\sum_{k=1}^{2}`, a joined name `x_k` that one
  * of these binds stays one name.
  *
- * The function of a derivative is an exception. The parameter of a function is
- * a name, and `x_k` is computed from the index, so the derivative is written
- * `D(e, Subscript(x, k))`, whose operands follow the index. Each term of
+ * `D` is not in the list: its variable is free in its value, so `x_k` there
+ * is `Subscript(x, k)` and follows the index. Each term of
  * `\sum_{k=1}^{2}\frac{\partial}{\partial x_k} x_k^2` differentiates with
  * respect to its own variable, and the sum is `2x_1 + 2x_2`
  * (`subscriptVariableAsSymbol()` in `library/calculus.ts`). */
@@ -224,6 +222,7 @@ const BOUND_NAME_WRAPPERS = new Set([
  * `Integrate(f, x, 0, b)`) is read as a name too, which only keeps that name
  * as it is. */
 function innerBoundNames(fn: ReadonlyArray<MathJsonExpression>): string[] {
+  if (fn[0] === 'Limit' && fn.length > 3) fn = ['Function', fn[1], fn[2]];
   if (typeof fn[0] !== 'string' || !PARSED_BINDERS.has(fn[0])) return [];
   const result: string[] = [];
   for (const op of fn.slice(2)) {
@@ -5211,17 +5210,6 @@ export class _Parser implements Parser {
       (e: MathJsonExpression): MathJsonExpression => {
         const fn = functionElements(e);
         if (fn !== null) {
-          // A parameter is a name. The variable `x_k` is computed from the
-          // index, so the derivative keeps it as an operand.
-          const formula = formulaOfVariable(e);
-          const variable = symbol(operand(e, 2));
-          if (
-            operator(formula) === 'D' &&
-            variable !== null &&
-            !kept.has(variable) &&
-            subscriptOfJoinedName(variable) !== null
-          )
-            return visitIn(kept)(formula!);
           const inner = innerBoundNames(fn);
           const visit =
             inner.length === 0

@@ -7,41 +7,22 @@ function run(source: string): string {
   return value!.toString();
 }
 
-describe('CE-4751: a function is not solved over a domain', () => {
-  test('the witness', () => {
-    const lines: string[] = [];
-    const ce = new ComputeEngine();
-    ce.effects = {
-      console: {
-        log: (line) => void lines.push(line),
-        readLine: () => undefined,
-      },
-    };
-    const { diagnostics } = executeEpsil(
-      ce,
-      [
-        'print(solve(x => 2*x == 4, x in 1..5))',
-        'print(solve(2*x == 4, x in 1..5))',
-      ].join('\n')
-    );
-    expect(diagnostics).toEqual([]);
-    expect(lines).toEqual(['Solve((x) => 2x == 4, Element(x, 1..5))', '[2]']);
+// A function is taken at the named variable. A literal whose parameter is the variable
+// is the canonical form of a formula.
+describe('a function and a domain (CE-4751)', () => {
+  test.each([
+    ['solve(x => 2*x == 4, x in 1..5)', '[2]'],
+    ['nSolve(x => 2*x == 4, x in 1..5)', '[2]'],
+    ['solve(x => 2*x - 4, x in 1..5)', '[2]'],
+    ['solve((x, y) => x + y == 4, x in 1..2, y in 1..5)', '[(1, 3),(2, 2)]'],
+    ['f(x) = 2*x == 4\nsolve(f, x in 1..5)', '[2]'],
+    ['solve(Sin, x in 1..5)', '[]'],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
   });
 
   // `[]` states that there is no solution.
   test.each([
-    [
-      'nSolve(x => 2*x == 4, x in 1..5)',
-      'NSolve((x) => 2x == 4, Element(x, 1..5))',
-    ],
-    [
-      'solve(x => 2*x - 4, x in 1..5)',
-      'Solve((x) => 2x - 4, Element(x, 1..5))',
-    ],
-    [
-      'solve((x, y) => x + y == 4, x in 1..2, y in 1..5)',
-      'Solve((x, y) => x + y == 4, Element(x, 1..2), Element(y, 1..5))',
-    ],
     [
       'solve([x => 2*x == 4], x in 1..5)',
       'Solve([(x) => 2x == 4], Element(x, 1..5))',
@@ -54,8 +35,6 @@ describe('CE-4751: a function is not solved over a domain', () => {
       'solve([x => 2*x == 4, x in 1..5], x)',
       'Solve([(x) => 2x == 4,Element(x, 1..5)], x)',
     ],
-    ['f(x) = 2*x == 4\nsolve(f, x in 1..5)', 'Solve(f, Element(x, 1..5))'],
-    ['solve(Sin, x in 1..5)', 'Solve(sin, Element(x, 1..5))'],
     ['solve("ab", x in 1..5)', 'Solve("ab", Element(x, 1..5))'],
   ])('%s', (source, expected) => {
     expect(run(source)).toBe(expected);

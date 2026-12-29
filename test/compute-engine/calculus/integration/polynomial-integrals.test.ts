@@ -33,7 +33,7 @@ describe("Powers of polynomial bases", () => {
     });
 
     test('a power whose expanded degree is above the cap stays unevaluated', () => {
-      expect(ce.parse('\\int (x^2+1)^{20}\\,dx').evaluate().op1!.operator).toBe(
+      expect(ce.parse('\\int (x^2+1)^{20}\\,dx').evaluate().operator).toBe(
         'Integrate'
       );
     });

@@ -601,9 +601,9 @@ describe('CE-4059: A CONSTANT THAT HOLDS A FUNCTION IS DECLARED AGAIN', () => {
   });
 
   test.each([
-    ['ND(c, 1)', 0],
-    ['NLimit(c, 1)', 5],
-    ['NIntegrate(c, 0, 2)', 10],
+    ['ND(x => c * x, 1)', 5],
+    ['NLimit(x => c, 1)', 5],
+    ['NIntegrate(x => c, 0, 2)', 10],
   ])('a number constant is kept: %s', (body, expected) => {
     const ce = new ComputeEngine();
     session([`const c = 5\nfunction g() { ${body} }\ng()`], ce);
@@ -614,7 +614,10 @@ describe('CE-4059: A CONSTANT THAT HOLDS A FUNCTION IS DECLARED AGAIN', () => {
 
   test('a list constant is kept by ND', () => {
     const ce = new ComputeEngine();
-    session(['const c = [1, 2]\nfunction g() { ND(c, 1) }', 'const c = 7'], ce);
+    session(
+      ['const c = [1, 2]\nfunction g() { ND(x => c, 1) }', 'const c = 7'],
+      ce
+    );
     expect(ce.box(['g']).N().operator).toBe('List');
   });
 
@@ -772,7 +775,9 @@ function s() { Simplify(x + sum(c, c in 1..3)) }`
   test('CE-4459: a call shared through a dictionary keeps its constant', () => {
     const ce = new ComputeEngine();
     run(ce, 'const c = 1');
-    const saved = ce.function('Simplify', [ce.symbol('c', { canonical: false })]);
+    const saved = ce.function('Simplify', [
+      ce.symbol('c', { canonical: false }),
+    ]);
     const dict = ce.box(['Dictionary', ['Tuple', { str: 'a' }, saved]]);
     expect(isDictionary(dict) && dict.get('a') === saved).toBe(true);
     run(ce, 'const c = 10');

@@ -4249,7 +4249,14 @@ function isFiniteNumericValue(root: Expression): boolean {
  */
 export function unknownType(ce: ComputeEngine, x: string): Expression['type'] {
   const symbol = ce.symbol(x);
-  if (isSymbol(symbol) && hasInferredType(symbol) && symbol.value !== undefined)
+  // The value itself is hidden while the operator runs.
+  if (
+    isSymbol(symbol) &&
+    hasInferredType(symbol) &&
+    (symbol.value !== undefined ||
+      (symbol.valueDefinition as { _presentValue?: Expression } | undefined)
+        ?._presentValue !== undefined)
+  )
     return ce.type('unknown');
   return typeWithFacts(symbol);
 }

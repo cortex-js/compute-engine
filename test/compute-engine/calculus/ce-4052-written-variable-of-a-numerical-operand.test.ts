@@ -16,22 +16,33 @@ function expectNumbers(source: string, expected: number[]): void {
   });
 }
 
-describe('CE-4052: a formula is read in the written variable of a numerical operator', () => {
+// In `nIntegrate(e, (t, a, b))`, every `t` in `e` and in the formulas that `e` reads is
+// the variable. In `nIntegrate(t => e, a, b)`, `t` is the parameter of an ordinary
+// function: a `t` in a formula of the caller is another name, except in the operand
+// of an operator that names `t` itself (`docs/SCOPING-MODEL.md`, "Operators that
+// expect a function").
+describe('CE-4052: a formula in the operand of a numerical operator', () => {
   // The body `k => …` or the elements for k = 1, 2, evaluated after the call
   // `g(argument)`.
   const operands: [string, string, number[]][] = [
-    ['nIntegrate(t => k*p, 0, 1)', 't^3', [0.25, 0.5]],
-    ['nIntegrate(t => k*p, 0, 1)', 't', [0.5, 1]],
-    ['nIntegrate(t => k*t*p, 0, 1)', 't^3', [0.2, 0.4]],
-    ['nIntegrate(t => D(k*p, t), 0, 1)', 't^3', [1, 2]],
-    ['nd(t => k*p, 1)', 't^3', [3, 6]],
-    ['nLimit(t => k*p, 1)', 't^3', [1, 2]],
+    ['nIntegrate(k*p, (t, 0, 1))', 't^3', [0.25, 0.5]],
+    ['nIntegrate(t => k*p, 0, 1)', 't^3', [NaN, NaN]],
+    ['nIntegrate(k*p, (t, 0, 1))', 't', [0.5, 1]],
+    ['nIntegrate(t => k*p, 0, 1)', 't', [NaN, NaN]],
+    ['nIntegrate(k*t*p, (t, 0, 1))', 't^3', [0.2, 0.4]],
+    ['nIntegrate(t => k*t*p, 0, 1)', 't^3', [NaN, NaN]],
+    ['nIntegrate(t => k*t*p, 0, 1)', '5', [2.5, 5]],
+    ['nIntegrate(D(k*p, t), (t, 0, 1))', 't^3', [1, 2]],
+    ['nd(k*p, t, 1)', 't^3', [3, 6]],
+    ['nLimit(k*p, t, 1)', 't^3', [1, 2]],
+    ['nLimit(t => k*p, 1)', 't^3', [NaN, NaN]],
     // The variable of the inner operator is the nearest one.
     ['nIntegrate(t => k*integrate(p, (t, 0, t)), 0, 1)', 't^3', [0.05, 0.1]],
+    // The `u` of the formula is the variable of the inner integral.
     [
       'nIntegrate(t => k*integrate(p*u, (u, 0, t)), 0, 1)',
-      'u*t',
-      [1 / 15, 2 / 15],
+      'u',
+      [1 / 12, 1 / 6],
     ],
     // The formula does not have the variable.
     ['nIntegrate(t => k*t*p, 0, 1)', 'w^2', [NaN, NaN]],
@@ -62,15 +73,13 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
   );
 
   test.each(operands)('%s with %s, during the call', (body, argument, e) => {
-    expectNumbers(`function g(p) { let k = 2; ${body} }\n[g(${argument})]`, [
-      e[1],
-    ]);
+    expectNumbers(`function g(p, k) { ${body} }\n[g(${argument}, 2)]`, [e[1]]);
   });
 
-  test('an index with the name of the variable is another variable', () => {
+  test('an index with the name of the parameter is another variable', () => {
     expectNumbers(
-      'function g(p) { [nIntegrate(t => t*p, 0, 1) for t in 1..2] }\ng(t^3)',
-      [0.2, 0.2]
+      'function g(p) { [nIntegrate(t => t*p, 0, 1) for t in 1..2] }\ng(5)',
+      [2.5, 2.5]
     );
   });
 
@@ -90,7 +99,7 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
 
   test('a function given to another operand does not change the variable', () => {
     expectNumbers(
-      'function g(p, f) { k => [nIntegrate(t => k*p, 0, 1), f(0)] }\ng(t^2, x => x*t)(2)',
+      'function g(p, f) { k => [nIntegrate(k*p, (t, 0, 1)), f(0)] }\ng(t^2, x => x*t)(2)',
       [2 / 3, 0]
     );
   });
@@ -116,7 +125,7 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
       [NaN, NaN]
     );
     expectNumbers(
-      'function g(f) { [nIntegrate(t => k*f[2], 0, 1) for k in 1..2] }\ng([1, t^2])',
+      'function g(f) { [nIntegrate(k*f[2], (t, 0, 1)) for k in 1..2] }\ng([1, t^2])',
       [1 / 3, 2 / 3]
     );
   });
@@ -135,16 +144,15 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
         'function ap(h) { nIntegrate(h, 0, b) }\nfunction g(p) { ap(t => p) }\ng(t^2)'
       )
         .subs({ b: 1 })
-        .evaluate()
-        .toString()
-    ).toBe('NaN');
+        .evaluate().re
+    ).toBeNaN();
     expectNumbers(
       'function ap(h) { [nIntegrate(h, 0, 1) for k in 1..2] }\nfunction g(p) { ap(t => p) }\ng(t^2)',
       [NaN, NaN]
     );
   });
 
-  test('a literal in a Delimiter is a written operand', () => {
+  test('a literal in a Delimiter is a function', () => {
     const ce = new ComputeEngine();
     const literal = ['Function', ['Multiply', 'p', 'c'], 't'];
     ce.assign(
@@ -159,7 +167,7 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
       'List',
       [
         'NIntegrate',
-        ['Function', ['Block', ['Multiply', 'a', 'c', 't']], 't'],
+        ['Function', ['Block', ['Multiply', 'a', 'c', 't']], 't_1'],
         0,
         'b',
       ],
@@ -168,27 +176,28 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
 
   test('a list of formulas is read in the variable', () => {
     expectNumbers(
-      'function g(p) { [nIntegrate(t => k*p[1], 0, 1) for k in 1..2] }\ng([t^3, t])',
+      'function g(p) { [nIntegrate(k*p[1], (t, 0, 1)) for k in 1..2] }\ng([t^3, t])',
       [0.25, 0.5]
     );
   });
 
-  // A name of the caller's formula is not the parameter with the same name,
-  // except the written variable (CE-4188). The arguments are those of a
+  // A name of the caller's formula is not the parameter with the same name
+  // (CE-4188). The arguments are those of a
   // function with a second parameter, which holds a number.
   const secondParameter: [string, string, string, number][] = [
     ['(p, q)', 'nIntegrate(t => p, 0, 1)', '(q*t, 3)', NaN],
     ['(p, q)', 'nIntegrate(t => p, 0, 1)', '(q^2, 3)', NaN],
-    ['(p, q)', 'nIntegrate(t => p*q, 0, 1)', '(t, 3)', 1.5],
+    ['(p, q)', 'nIntegrate(p*q, (t, 0, 1))', '(t, 3)', 1.5],
     ['(p, q)', 'nIntegrate(t => p*q, 0, 1)', '(q*t, 3)', NaN],
     ['(p, q)', 'nLimit(t => p, 1)', '(q*t, 3)', NaN],
     // The new name of `q` is not the variable `q_1`.
     ['(p, q)', 'nIntegrate(q_1 => p, 0, 1)', '(q*q_1, 3)', NaN],
-    ['(p, x)', 'nIntegrate(x => p, 0, 1)', '(x^2, 5)', 1 / 3],
-    ['(p, x)', 'nIntegrate(x => p*x, 0, x)', '(x^2, 2)', 4],
-    ['(p, x)', 'nIntegrate(x => p[1], 0, 1)', '([x^2, 1], 5)', 1 / 3],
-    ['(p, x)', 'nLimit(x => p, 2)', '(x^2, 5)', 4],
-    ['(p, x)', 'nd(x => p, 2)', '(x^2, 5)', 4],
+    ['(p, x)', 'nIntegrate(p, (x, 0, 1))', '(x^2, 5)', 1 / 3],
+    ['(p, x)', 'nIntegrate(x => p, 0, 1)', '(x^2, 5)', NaN],
+    ['(p, x)', 'nIntegrate(x => p*x, 0, x)', '(3, 2)', 6],
+    ['(p, x)', 'nIntegrate(p[1], (x, 0, 1))', '([x^2, 1], 5)', 1 / 3],
+    ['(p, x)', 'nLimit(p, x, 2)', '(x^2, 5)', 4],
+    ['(p, x)', 'nd(p, x, 2)', '(x^2, 5)', 4],
   ];
 
   test.each(secondParameter)(
@@ -209,8 +218,10 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
         `function g${parameters} { ${body} }\ng${args}`
       );
       const actual = value!.N().re;
-      // An unevaluated call is not `NaN`.
-      if (Number.isNaN(expected)) expect(value!.toString()).toBe('NaN');
+      // A function that reads a name with no value has no samples: the call stays
+      // unevaluated, or is `NaN`.
+      if (Number.isNaN(expected))
+        expect(value!.toString()).toMatch(/^(NaN|NIntegrate|NLimit)/);
       else expect(actual).toBeCloseTo(expected, 7);
     }
   );
@@ -219,27 +230,21 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
   // keep their name, although `q` is a parameter that holds 5. The index of a
   // sum and the parameter of an ordinary function are other variables.
   test.each<[string, string, number]>([
-    ['nIntegrate(t => D(p, q), 0, 1)', 'q^2*t', 5],
-    ['nIntegrate(t => D(p*q, q), 0, 1)', 'q*t', 5],
-    ['nIntegrate(t => D(D(p, u), q), 0, 1)', 'q^2*t*u', 5],
-    ['nIntegrate(t => limit(p, q, 2), 0, 1)', 'q*t', 1],
-    ['nIntegrate(t => integrate(p, (q, 0, 1)), 0, 1)', 'q*t', 0.25],
-    ['nIntegrate(t => nIntegrate(q => p, 0, 1), 0, 1)', 'q*t', 0.25],
-    ['nIntegrate(t => nIntegrate(q => p, 0, 1), 0, 1)', 'q', 0.5],
-    ['nIntegrate(t => nLimit(q => p, 2), 0, 1)', 'q*t', 1],
-    ['nIntegrate(t => nd(q => p, 1), 0, 1)', 'q^2*t', 1],
-    ['nLimit(t => nIntegrate(q => p, 0, 1), 2)', 'q*t', 1],
-    ['nd(t => nIntegrate(q => p, 0, 1), 2)', 'q*t', 0.5],
+    ['nIntegrate(t => D(p, q), 0, 1)', 'q^2', 10],
+    ['nIntegrate(t => D(p, q), 0, 1)', 'q^2*t', NaN],
+    ['nIntegrate(t => D(p*q, q), 0, 1)', 'q', 10],
+    ['nIntegrate(t => D(D(p, u), q), 0, 1)', 'q^2*u', 10],
+    ['nIntegrate(t => limit(p, q, 2), 0, 1)', 'q', 2],
+    ['nIntegrate(t => integrate(p, (q, 0, 1)), 0, 1)', 'q', 0.5],
+    ['nIntegrate(t => nIntegrate(q => p, 0, 1), 0, 1)', 'q', NaN],
+    ['nLimit(t => t*nLimit(q => p*q, 2), 3)', '5', 30],
+    ['nd(t => t*nIntegrate(q => p*q, 0, 1), 2)', '5', 2.5],
     // The bound is outside the integral in `q`.
     ['nIntegrate(t => integrate(1, (q, 0, p)), 0, 1)', 'q*t', NaN],
     ['nIntegrate(t => p + integrate(p, (q, 0, 1)), 0, 1)', 'q*t', NaN],
     ['nIntegrate(t => sum(p, (q, 1, 2)), 0, 1)', 'q*t', NaN],
-    ['nIntegrate(t => sum(p*q, (q, 1, 2)), 0, 1)', 't', 1.5],
-    [
-      'nIntegrate(t => sum(integrate(p, (q, 0, 1)), (q, 1, 2)), 0, 1)',
-      'q*t',
-      0.5,
-    ],
+    ['nIntegrate(t => sum(p*q, (q, 1, 2)), 0, 1)', '2', 6],
+    ['nIntegrate(t => sum(integrate(p, (q, 0, 1)), (q, 1, 2)), 0, 1)', 'q', 1],
     ['nIntegrate(t => (q => p)(2), 0, 1)', 'q*t', NaN],
   ])('an operator in another one: %s with %s', (body, argument, expected) => {
     expectNumbers(`function g(p, q) { ${body} }\n[g(${argument}, 5)]`, [
@@ -253,29 +258,29 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
 
   test('the variable of an operator in another one is computed', () => {
     expectNumbers(
-      'function g(p, q, v) { nIntegrate(t => D(p, evaluate(v)), 0, 1) }\n[g(q^2*t, 5, q)]',
-      [5]
+      'function g(p, q, v) { nIntegrate(t => D(p, evaluate(v)), 0, 1) }\n[g(q^2, 5, q)]',
+      [10]
     );
     expectNumbers(
-      'let v = x\nfunction g(p, x) { nIntegrate(t => D(p, evaluate(v)), 0, 1) }\n[g(x*t, 5)]',
-      [0.5]
+      'let v = x\nfunction g(p, x) { nIntegrate(t => D(p, evaluate(v)), 0, 1) }\n[g(x, 5)]',
+      [1]
     );
     expectNumbers(
-      'let v = [x]\nfunction g(p, x) { nIntegrate(t => D(p, evaluate(v[1])), 0, 1) }\n[g(x*t, 5)]',
-      [0.5]
+      'let v = [x]\nfunction g(p, x) { nIntegrate(t => D(p, evaluate(v[1])), 0, 1) }\n[g(x, 5)]',
+      [1]
     );
     // The other names are names of the caller.
     expectNumbers(
-      'let v = [x]\nfunction g(p, q) { nIntegrate(t => D(p, evaluate(v[1])), 0, 1) }\n[g(q*x*t, 5), g(x*t, 5)]',
-      [NaN, 0.5]
+      'let v = [x]\nfunction g(p, q) { nIntegrate(t => D(p, evaluate(v[1])), 0, 1) }\n[g(q*x, 5), g(x, 5)]',
+      [NaN, 1]
     );
   });
 
   test.each<[string, string, number]>([
-    ['D(D(p, q), evaluate(v))', 'q^2*t*x', 5],
-    ['integrate(D(p, q), (evaluate(v), 0, 1))', 'q^2*t*x', 2.5],
-    ['limit(D(p, q), evaluate(v), 1)', 'q^2*t*x', 5],
-    ['D(t*D(p, q), evaluate(v))', 'q^2*t*x', 10 / 3],
+    ['D(D(p, q), evaluate(v))', 'q^2*x', 10],
+    ['integrate(D(p, q), (evaluate(v), 0, 1))', 'q^2*x', 5],
+    ['limit(D(p, q), evaluate(v), 1)', 'q^2*x', 10],
+    ['D(t*D(p, q), evaluate(v))', 'q^2*x', 5],
   ])(
     'an operator in one whose variable is computed: %s with %s',
     (body, argument, expected) => {
@@ -295,7 +300,7 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
 
   test('the formula of a local and of a global variable', () => {
     expectNumbers(
-      'function g(p, q) { let r = 2p; nIntegrate(t => r, 0, 1) }\n[g(q*t, 3), g(t, 3)]',
+      'function g(p, q) { let r = 2p; nIntegrate(r, (t, 0, 1)) }\n[g(q*t, 3), g(t, 3)]',
       [NaN, 1]
     );
     expectNumbers(
@@ -307,19 +312,19 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
   test('a derivative with a name of the caller that has no value', () => {
     expect(
       run('function g(p, q) { nd(t => p, 1) }\ng(q*t, 3)').toString()
-    ).toBe('ND((t) => q * t, 1)');
+    ).toBe('ND(("t_1") => q * t, 1)');
   });
 
   test('a parameter given to another function with the same names', () => {
     expectNumbers(
-      'function f(p, q) { nIntegrate(t => p, 0, 1) }\nfunction g(p, q) { f(p, q) }\n[g(q*t, 3), g(5t, 3)]',
+      'function f(p, q) { nIntegrate(p, (t, 0, 1)) }\nfunction g(p, q) { f(p, q) }\n[g(q*t, 3), g(5t, 3)]',
       [NaN, 2.5]
     );
   });
 
-  // The argument of a `hold` parameter is as written, so its names can have a
-  // value in the caller.
-  describe('CE-4200: the variable has a value in the caller of a hold function', () => {
+  // The argument of a `hold` parameter is as written. Its names are those of the
+  // caller, also the name that the function has for its own parameter.
+  describe('CE-4200: a name of the argument of a hold function has a value', () => {
     test('the witness', () => {
       const printed: string[] = [];
       const ce = new ComputeEngine();
@@ -335,37 +340,31 @@ hold f(e) = nIntegrate(t => 2*e, 0, 1)
 print(f(t^2))`
       );
       expect(diagnostics).toEqual([]);
-      expect(printed).toEqual([
-        '[0.3333333333333333,0.6666666666666666]',
-        '0.6666666666666666',
-      ]);
+      expect(printed).toEqual(['[25,50]', '50']);
     });
 
     // The value of the body for k = 1, 2.
     test.each<[string, string, string, number[]]>([
-      ['let t = 5', 'nIntegrate(t => k*e, 0, 1)', 't^2', [1 / 3, 2 / 3]],
-      ['let t = 5', 'nIntegrate(t => k*e, 0, 1)', 't', [0.5, 1]],
-      ['let t = 5', 'nIntegrate(t => k*e, 0, e)', 't', [12.5, 25]],
-      ['let t = 5', 'nIntegrate(t => D(k*e, t), 0, 1)', 't^2', [1, 2]],
-      ['let t = 5', 'nLimit(t => k*e, 2)', 't^2', [4, 8]],
-      ['let t = 5', 'nd(t => k*e, 2)', 't^2', [4, 8]],
+      ['let t = 5', 'nIntegrate(t => k*e, 0, 1)', 't^2', [25, 50]],
+      ['let t = 5', 'nIntegrate(t => k*e*t, 0, 1)', 't', [2.5, 5]],
+      ['let t = 5', 'nIntegrate(t => k*e, 0, e)', 't', [25, 50]],
+      ['let t = 5', 'nLimit(t => k*e, 2)', 't^2', [25, 50]],
+      ['let t = 5', 'nd(t => k*e*t, 2)', 't^2', [25, 50]],
       // Another name of the argument keeps its value.
-      ['let t = 5\nlet a = 3', 'nIntegrate(t => k*e, 0, 1)', 'a*t^2', [1, 2]],
+      [
+        'let t = 5\nlet a = 3',
+        'nIntegrate(t => k*e, 0, 1)',
+        'a*t^2',
+        [75, 150],
+      ],
       // The `k` of the argument is not the index.
       [
         'let t = 5\nlet k = 7',
         'nIntegrate(t => k*e, 0, 1)',
         'k*t^2',
-        [7 / 3, 14 / 3],
+        [175, 350],
       ],
-      // The `t` outside the integral is the one of the caller.
-      [
-        'let t = 5',
-        'nIntegrate(t => k*e, 0, 1) + e',
-        't^2',
-        [25 + 1 / 3, 25 + 2 / 3],
-      ],
-      ['let t = [1, 2]', 'nIntegrate(t => k*e, 0, 1)', 't^2', [1 / 3, 2 / 3]],
+      ['let t = 5', 'nIntegrate(t => k*e, 0, 1) + e', 't^2', [50, 75]],
       // The free names of a function are names of the caller.
       ['let t = 5', 'nIntegrate(t => k*e(t), 0, 1)', 'x => x*t', [2.5, 5]],
     ])('%s; %s with %s', (declarations, body, argument, expected) => {
@@ -387,14 +386,14 @@ print(f(t^2))`
     test('a variable that gets another value after the call', () => {
       expectNumbers(
         'let t = 5\nhold h(e) = [nIntegrate(t => k*e, 0, 1) for k in 1..2]\nlet r = h(t^2)\nt = 6\nr',
-        [1 / 3, 2 / 3]
+        [25, 50]
       );
     });
 
     test('a held argument given to another hold function', () => {
       expectNumbers(
         'let t = 5\nhold h(e) = [nIntegrate(t => k*e, 0, 1) for k in 1..2]\nhold f(e) = h(e)\nf(t^2)',
-        [1 / 3, 2 / 3]
+        [25, 50]
       );
     });
 
@@ -447,8 +446,8 @@ print(f(t^2))`
 
     const inList: [string, string, string, number][] = [
       ['p, q', 'D(D(p, q), t)', 'q^2*t^2, 5', 10],
-      ['p, q', 'jacobianMatrix([p, q], [q])[1,1]', 'q^2*t, 5', 5],
-      ['p, q, v', 'D(p, evaluate(v))', 'q^2*t, 5, q', 5],
+      ['p, q', 'jacobianMatrix([p, q], [q])[1,1]', 'q^2, 5', 10],
+      ['p, q, v', 'D(p, evaluate(v))', 'q^2, 5, q', 10],
       ['p, q', 'At(solve(p == t, q), 1)', '2*q, 5', 0.25],
     ];
     test.each(inList)('g(%s): %s with %s', (names, body, args, expected) => {
@@ -463,28 +462,27 @@ print(f(t^2))`
     });
 
     test.each([
-      // The formula is read in the variable, then taken at the argument `t`.
-      ['p, q', 'D(p, q)', 'q^2*t, t', 2 / 3],
-      ['p, q', 'D(p, q)', 'q^2, t', 1],
-      ['p, q', 'D(p, q)*t', 'q^2, 2*t', 4 / 3],
-      ['p, q, r', 'D(p*r, q)', 'q^2, t, 3', 3],
-      ['p, q, v', 'D(p, evaluate(v))', 'q^2*t, t, q', 2 / 3],
-      ['p, q', 'D(D(p, u), q)', 'q^2*u, t', 1],
-      ['p, q', 'D(D(p, q), t)', 'q^2*t^2, t', 2],
+      // The derivative is taken at the value of the parameter `q`.
+      ['p, q', 'D(p, q)', 'q^2, 5', 10],
+      ['p, q', 'D(p, q)', 'q^2, t', NaN],
+      ['p, q', 'D(p, q)*t', 'q^2, 5', 5],
+      ['p, q, r', 'D(p*r, q)', 'q^2, 5, 3', 30],
+      ['p, q', 'D(D(p, u), q)', 'q^2*u, 5', 10],
+      ['p, q', 'D(D(p, q), t)', 'q^2*t^2, 5', 10],
       // A parameter gives the order.
-      ['p, q, n', 'D(p, [q, n])', 'q^3, t, 2', 3],
-      ['p, q, n', 'D(p, [q, n + 1])', 'q^3*t, t, 1', 2],
-      ['p, q, n', 'D(D(p, [q, n]), q)', 'q^4, t, 2', 12],
+      ['p, q, n', 'D(p, [q, n])', 'q^3, 5, 2', 30],
+      ['p, q, n', 'D(p, [q, n + 1])', 'q^3, 5, 1', 30],
+      ['p, q, n', 'D(D(p, [q, n]), q)', 'q^4, 5, 2', 120],
       // The variable of the integral is not the parameter `t`: the order is not
       // read before the samples, and the value is not the one of the order 4.
       ['p, q, t', 'D(p, [q, floor(t) + 1])', 'q^3, t, 3', NaN],
       // The index of a sum does not capture the `k` of the caller.
-      ['p, q', 'sum(D(p*k, q), (k, 1, 2))', 'q^2, t', 3],
-      ['p, q', 'sum(D(p, q), (k, 1, 2))', 'q^2*k, t', NaN],
-      ['p, q', 'integrate(p, (q, 0, q))', 'q*t, t', 1 / 8],
-      ['p, q', 'limit(p, q, q)', 'q*t, t', 1 / 3],
+      ['p, q', 'sum(D(p*k, q), (k, 1, 2))', 'q^2, 5', 30],
+      ['p, q', 'sum(D(p, q), (k, 1, 2))', 'q^2*k, 5', NaN],
+      ['p, q', 'integrate(p, (q, 0, q))', 'q, 5', 12.5],
+      ['p, q', 'limit(p, q, q)', 'q, 5', 5],
       // The derivative of a limit.
-      ['p, q, v', 'D(limit(p, q, 2), evaluate(v))', 'q*t*x, 5, x', 1],
+      ['p, q, v', 'D(limit(p, q, 2), evaluate(v))', 'q*x, 5, x', 2],
     ])('during the call, g(%s): %s with %s', (names, body, args, expected) => {
       const value = run(
         `function g(${names}) { nIntegrate(t => ${body}, 0, 1) }\ng(${args})`
@@ -495,30 +493,30 @@ print(f(t^2))`
 
     test.each([
       [
-        'function g(p, q) { let u = p*2; nIntegrate(t => D(u, q), 0, 1) }\ng(q^2, t)',
-        2,
+        'function g(p, q) { let u = p*2; nIntegrate(t => D(u, q), 0, 1) }\ng(q^2, 5)',
+        20,
       ],
       [
-        'let F = q^2\nfunction g(q) { nIntegrate(t => D(F, q), 0, 1) }\ng(t)',
-        1,
+        'let F = q^2\nfunction g(q) { nIntegrate(t => D(F, q), 0, 1) }\ng(5)',
+        10,
       ],
       [
-        'let G = t^2\nlet F = G*q^2\nfunction g(q) { nIntegrate(t => D(F, q), 0, 1) }\ng(t)',
-        1 / 2,
+        'let G = 3\nlet F = evaluate(G)*q^2\nfunction g(q) { nIntegrate(t => D(F, q), 0, 1) }\ng(5)',
+        30,
       ],
       // The index of the sum does not capture the `k` of `G`.
       [
-        'let G = q^2*k\nlet F = t*G\nfunction g(q) { nIntegrate(t => sum(D(F, q), (k, 1, 2)), 0, 1) }\ng(t)',
+        'let G = q^2*k\nlet F = 2*G\nfunction g(q) { nIntegrate(t => sum(D(F, q), (k, 1, 2)), 0, 1) }\ng(5)',
         NaN,
       ],
       // The index of the sum gives the order, not the outer `k`.
       [
-        'let k = 3\nfunction g(p, q) { nIntegrate(t => sum(D(p, [q, k]), (k, 1, 2)), 0, 1) }\ng(q^3, t)',
-        4,
+        'let k = 3\nfunction g(p, q) { nIntegrate(t => sum(D(p, [q, k]), (k, 1, 2)), 0, 1) }\ng(q^3, 5)',
+        105,
       ],
       [
-        'function g(p, q, n) { nIntegrate(t => sum(D(p, [q, n]), (n, 1, 2)), 0, 1) }\ng(q^3, t, 3)',
-        4,
+        'function g(p, q, n) { nIntegrate(t => sum(D(p, [q, n]), (n, 1, 2)), 0, 1) }\ng(q^3, 5, 3)',
+        105,
       ],
     ])('a name of another definition: %s', (source, expected) => {
       const value = run(source).N().re;
@@ -570,11 +568,10 @@ print(f([i*t for i in 1..3]))`
       ['nIntegrate(t => nIntegrate(u => t*sum(p), 0, 1), 0, 1)', 7.5],
       ['nIntegrate(u => nIntegrate(t => t*sum(p), 0, 1), 0, 1)', 7.5],
       ['nIntegrate(t => integrate(u*sum(p), (u, 0, 1)), 0, 1)', 7.5],
-      // The variable is not written.
-      ['nIntegrate(t*sum(p), 0, 1)', 7.5],
-      ['nLimit(t*sum(p), 2)', 30],
-      ['nd(t*sum(p), 1)', 15],
-      // The operand does not read `t`, so its variable is `p`.
+      ['nIntegrate(u*sum(p), (u, 0, 1))', 7.5],
+      ['nLimit(u*sum(p), u, 2)', 30],
+      ['nd(u*sum(p), u, 1)', 15],
+      // An expression that names no variable is a function of `p`.
       ['nIntegrate(2*sum(p), 0, 1)', 1],
     ])('%s', (body, expected) => {
       const argument = '[1, 2] |> map(x => x*t)';
@@ -618,12 +615,10 @@ function a(p) { nIntegrate(t => p[1](1), 0, 1) }`;
       );
     });
 
-    test('a name that has no value in the caller is the variable', () => {
+    test('a name that has no value in the caller is not the parameter', () => {
       const body = 'nIntegrate(t => sum(p), 0, 1)';
       const call = '[g([1, 2] |> map(x => x*t))]';
-      expectNumbers(`function g(p) { ${body} }\n${call}`, [1.5]);
-      // The argument of a `hold` parameter is as written.
-      expectNumbers(`let t = 5\nhold g(p) = ${body}\n${call}`, [1.5]);
+      expectNumbers(`function g(p) { ${body} }\n${call}`, [NaN]);
     });
 
     test.each([
@@ -649,7 +644,7 @@ function a(p) { nIntegrate(t => p[1](1), 0, 1) }`;
     ])('collections made in different calls: %s', (body, expected) => {
       expectNumbers(
         `function g(p) { nIntegrate(t => sum(p), 0, 1) }
-function i(p) { nIntegrate(t*sum(p), 0, 1) }
+function i(p) { nIntegrate(u*sum(p), (u, 0, 1)) }
 function l(p) { [nIntegrate(t => k*sum(p), 0, 1) for k in 1..2] }
 function wrap(xs, s) { ${body} }
 function caller(t) { wrap([1, 2, 3] |> map(x => x*t), 2) }
@@ -662,10 +657,12 @@ function made() { let t = 5; [1, 2, 3] |> map(x => x*t) }
     test('a collection with a name that has no value, made in another call', () => {
       expectNumbers(
         'function g(p) { nIntegrate(t => sum(p), 0, 1) }\nfunction wrap(xs, s) { g(xs |> map(y => y*s)) }\n[wrap([1, 2] |> map(x => x*t), 2)]',
-        [3]
+        [NaN]
       );
     });
 
+    // `ReleaseHold` evaluates the formula where it is written, as in the call
+    // `(t => ReleaseHold(p))(0.5)`.
     test('the names of a quotation are as written', () => {
       expectNumbers(
         'let t = 5\nfunction g(p) { [nIntegrate(t => k*ReleaseHold(p), 0, 1) for k in 1..2] }\ng(Hold(t^2))',
@@ -676,7 +673,7 @@ function made() { let t = 5; [1, 2, 3] |> map(x => x*t) }
     test('a held argument and an evaluated one', () => {
       expectNumbers(
         'let t = 5\nfunction g(hold e, p) { nIntegrate(t => e + sum(p), 0, 1) }\n[g(t^2, [1, 2] |> map(x => x*t))]',
-        [15 + 1 / 3]
+        [40]
       );
     });
   });

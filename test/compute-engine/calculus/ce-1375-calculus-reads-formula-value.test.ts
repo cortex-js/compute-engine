@@ -3,8 +3,9 @@ import { implicitVariableCandidates } from '../../../src/compute-engine/boxed-ex
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
-// A bare name supplies a stored formula. Numerical
-// callbacks retain their own value rules.
+// An operator that names its variable reads that name in the formula and in the
+// stored formulas that it reads (`docs/SCOPING-MODEL.md`, "Operators that expect a
+// function").
 
 function engineWithG(): ComputeEngine {
   const ce = new ComputeEngine();
@@ -16,7 +17,12 @@ describe('A symbol that holds a formula in the variable', () => {
   test('D reads a stored formula at the formula root', () => {
     const ce = engineWithG();
     expect(ce.box(['D', 'G', 'x']).evaluate().json).toEqual(['Cos', 'x']);
-    expect(ce.box(['D', ['Evaluate', 'G'], 'x']).evaluate().toString()).toBe('cos(x)');
+    expect(
+      ce
+        .box(['D', ['Evaluate', 'G'], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('cos(x)');
     expect(
       ce
         .box(['D', ['Multiply', 2, ['Evaluate', 'G']], 'x'])
@@ -34,15 +40,25 @@ describe('A symbol that holds a formula in the variable', () => {
   test('D with respect to another variable of the value', () => {
     const ce = new ComputeEngine();
     ce.assign('H', ce.box(['Multiply', 'y', ['Sin', 'x']]));
-    expect(ce.box(['D', ['Evaluate', 'H'], 'y']).evaluate().toString()).toBe('sin(x)');
+    expect(
+      ce
+        .box(['D', ['Evaluate', 'H'], 'y'])
+        .evaluate()
+        .toString()
+    ).toBe('sin(x)');
   });
 
   test('Integrate reads the value at the formula root', () => {
     const ce = engineWithG();
-    expect(ce.box(['Integrate', 'G', 'x']).evaluate().toString()).toBe('-cos(x)');
-    expect(ce.box(['Integrate', ['Evaluate', 'G'], 'x']).evaluate().toString()).toBe(
+    expect(ce.box(['Integrate', 'G', 'x']).evaluate().toString()).toBe(
       '-cos(x)'
     );
+    expect(
+      ce
+        .box(['Integrate', ['Evaluate', 'G'], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('-cos(x)');
     expect(
       ce
         .box(['Integrate', ['Evaluate', 'G'], ['Limits', 'x', 0, 1]])
@@ -54,17 +70,16 @@ describe('A symbol that holds a formula in the variable', () => {
     ).toBeCloseTo(1 - Math.cos(1), 12);
   });
 
-  test('a stored formula is a constant in a LaTeX limit', () => {
-    // `G` holds `sin(x)`, and the variable of the limit is the parameter of a
-    // function: `G` does not read it.
+  test('LaTeX Limit distinguishes a stored formula from a literal body', () => {
     const ce = engineWithG();
     for (const input of ['\\lim_{x\\to 0} G', '\\lim_{x\\to 0^+} G']) {
       const limit = ce.parse(input);
-      expect(limit.evaluate().json).toEqual(['Sin', 'x']);
+      expect(limit.evaluate().json).toBe(0);
       expect(ce.parse(limit.latex).isSame(limit)).toBe(true);
     }
     const literal = ce.box(['Limit', ['Function', 'G', 'x'], 0]);
     expect(ce.parse(literal.latex).isSame(literal)).toBe(true);
+    // The parameter is not the `x` of `G`.
     expect(literal.evaluate().json).toEqual(['Sin', 'x']);
   });
 
@@ -73,7 +88,12 @@ describe('A symbol that holds a formula in the variable', () => {
   // direction.
   test('Limit with an explicit variable reads the formula on request', () => {
     const ce = engineWithG();
-    expect(ce.box(['Limit', ['Evaluate', 'G'], 'x', 0]).evaluate().toString()).toBe('0');
+    expect(
+      ce
+        .box(['Limit', ['Evaluate', 'G'], 'x', 0])
+        .evaluate()
+        .toString()
+    ).toBe('0');
     expect(
       ce
         .box(['Limit', ['Add', ['Evaluate', 'G'], 0], 'x', 0])
@@ -135,60 +155,57 @@ describe('A symbol that holds a formula in the variable', () => {
 
   test('Series reads a stored formula on request', () => {
     const ce = engineWithG();
-    expect(ce.box(['Series', 'G', 'x', 0, 3]).evaluate().toString()).toBe('x - 1/6 * x^3 + BigO(x^5)');
-    expect(ce.box(['Series', ['Evaluate', 'G'], 'x', 0, 3]).evaluate().toString()).toBe(
+    expect(ce.box(['Series', 'G', 'x', 0, 3]).evaluate().toString()).toBe(
       'x - 1/6 * x^3 + BigO(x^5)'
     );
+    expect(
+      ce
+        .box(['Series', ['Evaluate', 'G'], 'x', 0, 3])
+        .evaluate()
+        .toString()
+    ).toBe('x - 1/6 * x^3 + BigO(x^5)');
   });
 
   // CE-1434: the numerical operators read the value as the symbolic ones do.
   test('ND, NIntegrate and NLimit read the value', () => {
     const ce = engineWithG();
-    expect(ce.box(['ND', ['Function', 'G', 'x'], 1]).N().re).toBeCloseTo(
-      Math.cos(1),
-      8
-    );
-    expect(
-      ce.box(['ND', ['Function', ['Multiply', 2, 'G'], 'x'], 1]).N().re
-    ).toBeCloseTo(2 * Math.cos(1), 8);
-    expect(
-      ce.box(['NIntegrate', ['Function', 'G', 'x'], 0, 1]).N().re
-    ).toBeCloseTo(1 - Math.cos(1), 12);
-    expect(
-      ce.box(['NLimit', ['Function', ['Divide', 'G', 'x'], 'x'], 0]).N().re
-    ).toBeCloseTo(1, 8);
-    // A symbol in the value is read too.
-    ce.assign('K', ce.box(['Add', 'G', 1]));
-    expect(
-      ce.box(['NIntegrate', ['Function', 'K', 'x'], 0, 1]).N().re
-    ).toBeCloseTo(2 - Math.cos(1), 12);
+    const x01: MathJsonExpression = ['Limits', 'x', 0, 1];
+    const n = (json: MathJsonExpression) => ce.box(json).N().re;
+    // The value that the program gives to `x` is not read.
+    for (const x of [undefined, 5]) {
+      if (x !== undefined) ce.assign('x', x);
+      expect(n(['ND', 'G', 'x', 1])).toBeCloseTo(Math.cos(1), 8);
+      expect(n(['ND', ['Multiply', 2, 'G'], 'x', 1])).toBeCloseTo(
+        2 * Math.cos(1),
+        8
+      );
+      expect(n(['NIntegrate', 'G', x01])).toBeCloseTo(1 - Math.cos(1), 12);
+      expect(n(['NLimit', ['Divide', 'G', 'x'], 'x', 0])).toBeCloseTo(1, 8);
+    }
+    // The parameter of a function is another name than the `x` of `G`.
+    const f: MathJsonExpression = ['Function', 'G', 'x'];
+    expect(n(['ND', f, 1])).toBeCloseTo(0, 8);
+    expect(n(['NIntegrate', f, 0, 1])).toBeCloseTo(Math.sin(5), 12);
+    // A stored formula is not a function.
+    for (const json of [
+      ['NIntegrate', 'G', 0, 1],
+      ['ND', 'G', 1],
+      ['NLimit', 'G', 1],
+    ] as MathJsonExpression[])
+      expect(ce.box(json).evaluate().toString()).toContain('incompatible-type');
   });
 
   test('symbolic and numerical derivatives follow reassignment', () => {
     const ce = engineWithG();
     const symbolic = ce.box(['D', 'G', 'x']);
-    const implicit = ce.box(['ND', 'G', 1]);
-    const explicit = ce.box(['ND', ['Function', 'G', 'x'], 1]);
+    const numerical = ce.box(['ND', 'G', 'x', 1]);
     const check = (expected: number, formula: string) => {
       expect(symbolic.evaluate().toString()).toBe(formula);
-      expect(implicit.N().re).toBeCloseTo(expected, 8);
-      expect(explicit.N().re).toBeCloseTo(expected, 8);
+      expect(numerical.N().re).toBeCloseTo(expected, 8);
     };
     check(Math.cos(1), 'cos(x)');
     ce.assign('G', ce.box(['Power', 'x', 2]));
     check(2, '2x');
-  });
-
-  test('ND and NIntegrate do not read an assigned value of the variable', () => {
-    const ce = engineWithG();
-    ce.assign('x', 5);
-    expect(ce.box(['ND', ['Function', 'G', 'x'], 1]).N().re).toBeCloseTo(
-      Math.cos(1),
-      8
-    );
-    expect(
-      ce.box(['NIntegrate', ['Function', 'G', 'x'], 0, 1]).N().re
-    ).toBeCloseTo(1 - Math.cos(1), 12);
   });
 
   test('ND reads no value that does not mention its variable', () => {
@@ -204,15 +221,21 @@ describe('A symbol that holds a formula in the variable', () => {
   test('a symbol in the value is read too', () => {
     const ce = engineWithG();
     ce.assign('K', ce.box(['Add', 'G', 1]));
-    expect(ce.box(['D', ['Evaluate', 'K'], 'x']).evaluate().toString()).toBe('cos(x)');
+    expect(
+      ce
+        .box(['D', ['Evaluate', 'K'], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('cos(x)');
   });
 
-  test('an assigned value of the variable is not read', () => {
+  test('the result is a formula in the variable, taken at its value', () => {
     const ce = engineWithG();
     ce.assign('x', 5);
-    expect(ce.box(['D', ['ReleaseHold', ['Hold', ['Sin', 'x']]], 'x']).evaluate().toString()).toBe('cos(x)');
-    expect(ce.box(['Integrate', ['ReleaseHold', ['Hold', ['Sin', 'x']]], 'x']).evaluate().toString()).toBe(
-      '-cos(x)'
+    const formula: MathJsonExpression = ['ReleaseHold', ['Hold', ['Sin', 'x']]];
+    expect(ce.box(['D', formula, 'x']).evaluate().json).toEqual(['Cos', 5]);
+    expect(ce.box(['Integrate', formula, 'x']).evaluate().toString()).toBe(
+      '-cos(5)'
     );
   });
 
@@ -228,11 +251,16 @@ describe('A symbol that holds a formula in the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('P', ce.box(['Add', 'Q', 'x']));
     ce.assign('Q', ce.box('P'));
-    expect(ce.box(['Integrate', 'P', 'x']).evaluate().toString()).toBe('1/2 * x^2 + Q * x');
+    expect(ce.box(['Integrate', 'P', 'x']).evaluate().toString()).toBe(
+      '1/2 * x^2 + Q * x'
+    );
     expect(ce.box(['D', 'P', 'x']).evaluate().toString()).toBe('1');
-    // The inserted formula keeps its coefficient literal.
     ce.assign('K', ce.box(['Add', ['Sin', 'x'], 'P']));
-    expect(ce.box(['D', 'K', 'x']).evaluate().json).toEqual(['Cos', 'x']);
+    expect(ce.box(['D', 'K', 'x']).evaluate().json).toEqual([
+      'Add',
+      ['Cos', 'x'],
+      1,
+    ]);
   });
 
   test('Limit and Series read a parameter of the running call', () => {
@@ -274,11 +302,12 @@ describe('A symbol that holds a formula in the variable', () => {
     expect(run('let G = sin(x); integrate(evaluate(G), x)')).toBe('-cos(x)');
     const value = (source: string) =>
       executeEpsil(new ComputeEngine(), source).value?.re ?? NaN;
-    expect(value('let G = sin(x); ND(x => G, 1)')).toBeCloseTo(Math.cos(1), 8);
-    expect(value('let G = sin(x); NIntegrate(x => G, 0, 1)')).toBeCloseTo(
+    expect(value('let G = sin(x); ND(G, x, 1)')).toBeCloseTo(Math.cos(1), 8);
+    expect(value('let G = sin(x); NIntegrate(G, (x, 0, 1))')).toBeCloseTo(
       1 - Math.cos(1),
       12
     );
+    expect(value('let G = sin(x); NIntegrate(x => G, 0, 1)')).toBeNaN();
     expect(
       executeEpsil(
         new ComputeEngine(),
@@ -302,11 +331,15 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
   test('Integrate over the name of the index of a Sum', () => {
     const ce = engineWithG();
     expect(ce.box(['Integrate', SUM, 'x']).evaluate().json).toEqual([
-      'Multiply', 3, 'G', 'x',
+      'Multiply',
+      -3,
+      ['Cos', 'x'],
     ]);
-    // An inserted x is bound by the nearest binder. Use k for the sum
-    // when x should denote the integration variable.
-    const sum: MathJsonExpression = ['Sum', ['Evaluate', 'G'], ['Limits', 'k', 1, 3]];
+    const sum: MathJsonExpression = [
+      'Sum',
+      ['Evaluate', 'G'],
+      ['Limits', 'k', 1, 3],
+    ];
     const definite = ce
       .box(['Integrate', sum, ['Limits', 'x', 0, 1]])
       .evaluate();
@@ -322,8 +355,12 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
   test('the same integral from LaTeX', () => {
     const ce = engineWithG();
     expect(
-      ce.parse('\\int_0^1 \\left(\\sum_{k=1}^{3} \\operatorname{Evaluate}(G)\\right) dx').evaluate().N()
-        .re
+      ce
+        .parse(
+          '\\int_0^1 \\left(\\sum_{k=1}^{3} \\operatorname{Evaluate}(G)\\right) dx'
+        )
+        .evaluate()
+        .N().re
     ).toBeCloseTo(3 * (1 - Math.cos(1)), 12);
   });
 
@@ -351,16 +388,14 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
 
   test('ND, NIntegrate and NLimit', () => {
     const ce = engineWithG();
-    expect(ce.box(['ND', ['Function', SUM, 'x'], 1]).evaluate().re).toBeCloseTo(
+    expect(ce.box(['ND', SUM, 'x', 1]).evaluate().re).toBeCloseTo(
       3 * Math.cos(1),
       8
     );
     expect(
-      ce.box(['NIntegrate', ['Function', SUM, 'x'], 0, 1]).evaluate().re
+      ce.box(['NIntegrate', SUM, ['Limits', 'x', 0, 1]]).evaluate().re
     ).toBeCloseTo(3 * (1 - Math.cos(1)), 8);
-    expect(
-      ce.box(['NLimit', ['Function', SUM, 'x'], 0]).evaluate().re
-    ).toBeCloseTo(0, 8);
+    expect(ce.box(['NLimit', SUM, 'x', 0]).evaluate().re).toBeCloseTo(0, 8);
   });
 
   test('a Product, and a Sum in a Sum', () => {
@@ -398,27 +433,35 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
         ])
         .N().re
     ).toBeCloseTo(6 + 3 * (1 - Math.cos(1)), 12);
-    // The value of `G` has the name of the index: the `D` stays unevaluated.
+    // The index is not the variable, also with a symbolic bound.
     expect(
       ce
         .box([
           'D',
-          ['Sum', ['Multiply', ['Evaluate', 'G'], 'x'], ['Limits', 'x', 1, 'n']],
+          [
+            'Sum',
+            ['Multiply', ['Evaluate', 'G'], 'x'],
+            ['Limits', 'x', 1, 'n'],
+          ],
           'x',
         ])
-        .evaluate().operator
-    ).toBe('D');
+        .evaluate()
+        .subs({ n: 3 })
+        .evaluate()
+        .isSame(ce.box(['Multiply', 6, ['Cos', 'x']]))
+    ).toBe(true);
   });
 
   test('a name of the formula that is not the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('H', ce.box(['Multiply', 'y', ['Sin', 'x']]));
-    // The value of `H` has the name of the index: the `D` stays unevaluated.
+    // The `y` of `H` is not the index.
     expect(
       ce
         .box(['D', ['Sum', ['Evaluate', 'H'], ['Limits', 'y', 1, 3]], 'x'])
-        .evaluate().operator
-    ).toBe('D');
+        .evaluate()
+        .isSame(ce.box(['Multiply', 3, 'y', ['Cos', 'x']]))
+    ).toBe(true);
     // Evaluating the whole call first preserves the free y of H.
     expect(
       ce
@@ -458,34 +501,20 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
       ],
       ['Limits', 'x', 0, 1],
     ]);
-    expect(integral.evaluate().json).toEqual([
-      'Integrate',
-      [
-        'Function',
-        [
-          'Block',
-          ['Declare', 'y', "'real'"],
-          ['Assign', 'y', 2],
-          ['Multiply', 5, 'y', ['Sin', 'x']],
-        ],
-        'x',
-      ],
-      ['Limits', 'x', 0, 1],
-    ]);
     expect(integral.evaluate().N().re).toBeCloseTo(10 * (1 - Math.cos(1)), 12);
   });
 
   test('a Sum around a calculus operator that keeps its variable', () => {
     const ce = engineWithG();
-    // Σ_{x=1}^{3} G · (∫₀¹ sin(x) dx): the index is renamed, the parameter
-    // of the literal of `NIntegrate` is not.
+    // Σ_{x=1}^{3} G · (∫₀¹ sin(x) dx): the index is separate, the variable of
+    // `NIntegrate` is not.
     expect(
       ce
         .box([
           'Integrate',
           [
             'Sum',
-            ['Multiply', 'G', ['NIntegrate', ['Function', 'G', 'x'], 0, 1]],
+            ['Multiply', 'G', ['NIntegrate', 'G', ['Limits', 'x', 0, 1]]],
             ['Limits', 'x', 1, 3],
           ],
           ['Limits', 'x', 0, 1],
@@ -500,7 +529,11 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
       ce
         .box([
           'D',
-          ['Sum', ['Multiply', ['Evaluate', 'G'], 'k'], ['Limits', 'k', 1, 'n']],
+          [
+            'Sum',
+            ['Multiply', ['Evaluate', 'G'], 'k'],
+            ['Limits', 'k', 1, 'n'],
+          ],
           'x',
         ])
         .evaluate().json
@@ -529,7 +562,11 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
     ce.box([
       'Assign',
       'g',
-      ['Function', ['D', ['Sum', ['Evaluate', 'f'], ['Limits', 'k', 1, 3]], 'x'], 'f'],
+      [
+        'Function',
+        ['D', ['Sum', ['Evaluate', 'f'], ['Limits', 'k', 1, 3]], 'x'],
+        'f',
+      ],
     ]).evaluate();
     // Σ_{k=1}^{3} f with f = x² of the caller is 3x².
     expect(ce.box(['g', ['Power', 'x', 2]]).evaluate().json).toEqual([
@@ -566,10 +603,12 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
       ['Power', 'x', 2],
     ]);
     define('s', 'Series', 'x', 0, 2);
+    // The series of a polynomial has no remainder.
     expect(ce.box(['s', value]).evaluate().json).toEqual([
-      'Add',
-      ['Multiply', 2, 'x', 'y'],
-      ['BigO', ['Power', 'x', 3]],
+      'Multiply',
+      2,
+      'x',
+      'y',
     ]);
   });
 
@@ -588,21 +627,18 @@ describe('CE-2138: a calculus operator in the operand keeps its variable', () =>
     const outer = (inner: MathJsonExpression) =>
       ce.box(['Integrate', ['Multiply', 'x', inner], ['Limits', 'x', 0, 1]]);
     // ∫₀¹ x · (∫₀¹ sin(x) dx) dx
-    expect(outer(['Integrate', ['Evaluate', 'G'], ['Limits', 'x', 0, 1]]).N().re).toBeCloseTo(
-      (1 - Math.cos(1)) / 2,
-      12
-    );
+    expect(
+      outer(['Integrate', ['Evaluate', 'G'], ['Limits', 'x', 0, 1]]).N().re
+    ).toBeCloseTo((1 - Math.cos(1)) / 2, 12);
     expect(
       outer(['NIntegrate', ['Function', ['Sin', 'x'], 'x'], 0, 1]).N().re
     ).toBeCloseTo((1 - Math.cos(1)) / 2, 8);
-    expect(outer(['ND', ['Function', ['Sin', 'x'], 'x'], 1]).N().re).toBeCloseTo(
-      Math.cos(1) / 2,
-      8
-    );
-    expect(outer(['Limit', ['Function', ['Sin', 'x'], 'x'], 1]).N().re).toBeCloseTo(
-      Math.sin(1) / 2,
-      12
-    );
+    expect(
+      outer(['ND', ['Function', ['Sin', 'x'], 'x'], 1]).N().re
+    ).toBeCloseTo(Math.cos(1) / 2, 8);
+    expect(
+      outer(['Limit', ['Function', ['Sin', 'x'], 'x'], 1]).N().re
+    ).toBeCloseTo(Math.sin(1) / 2, 12);
   });
 
   test('a Sum in an inner Integrate', () => {
@@ -641,10 +677,7 @@ describe('CE-2266: an inner binder of the operand does not capture a name of a v
         'Function',
         [
           'Block',
-          [
-            'Hold',
-            ['Sum', ['Multiply', 'x', 'G'], ['Limits', 'x', 1, 3]],
-          ],
+          ['Hold', ['Sum', ['Multiply', 'x', 'G'], ['Limits', 'x', 1, 3]]],
         ],
         'x',
       ],
@@ -733,10 +766,12 @@ describe('CE-2266: an inner binder of the operand does not capture a name of a v
       0,
       2,
     ]);
+    // The series of a polynomial has no remainder.
     expect(ce.box(['s', value]).evaluate().json).toEqual([
-      'Add',
-      ['Multiply', 2, 'x', 'y'],
-      ['BigO', ['Power', 'x', 3]],
+      'Multiply',
+      2,
+      'x',
+      'y',
     ]);
   });
 });
@@ -761,19 +796,15 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
   };
 
   test.each([
-    ['NIntegrate(x => c*x, 1, 3)', 38 / 3],
-    ['NIntegrate(c, 1, 3)', 6],
-    ['ND(x => c*x, 1)', 3],
-    ['ND(c, 1)', 1],
-    ['NLimit(x => c*x, 2)', 6],
-    ['NLimit(c, 2)', 3],
-    ['NIntegrate(x => Evaluate(c)*x, 1, 3)', 38 / 3],
-    // The variable is chosen from the formula of the constant.
-    ['NIntegrate(2c, 1, 3)', 12],
-    ['ND(2c, 1)', 2],
-    ['NLimit(2c, 2)', 6],
-    ['NIntegrate(x => D(c^2, x), 1, 3)', 12],
-    ['NIntegrate(x => sum(c*i, (i, 1, 3)), 1, 3)', 36],
+    ['NIntegrate(c*x, (x, 1, 3))', 38 / 3],
+    ['NIntegrate(c, (x, 1, 3))', 6],
+    ['ND(c*x, x, 1)', 3],
+    ['ND(2c, x, 1)', 2],
+    ['NLimit(c*x, x, 2)', 6],
+    ['NLimit(c, x, 2)', 3],
+    ['NIntegrate(Evaluate(c)*x, 1, 3)', 38 / 3],
+    ['NIntegrate(D(c^2, x), (x, 1, 3))', 12],
+    ['NIntegrate(sum(c*i, (i, 1, 3)), (x, 1, 3))', 36],
     // The index `c` of the sum is not the constant.
     ['NIntegrate(sum(c*x, (c, 1, 3)), 0, 1)', 3],
   ])('%s', (body, expected) => {
@@ -782,17 +813,28 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
   });
 
   test('a constant of a function, and a constant that reads another one', () => {
-    const g = 'function g(p) { const c = p; NIntegrate(x => c*x, 0, 1) }';
+    const g = 'function g(p) { const c = p; NIntegrate(c*x, (x, 0, 1)) }';
     expectNumbers(run(`${g}\ng(x^2)`), [1 / 4]);
-    const program = 'const k = x^2\nconst c = k + 1\nNIntegrate(x => c*x, 1, 3)';
+    const program =
+      'const k = x^2\nconst c = k + 1\nNIntegrate(c*x, (x, 1, 3))';
     expectNumbers(run(program), [24]);
+  });
+
+  // A function does not have the `x` of `c` as its parameter, and the expression
+  // `c*x` is a function of `x`.
+  test('an expression with a constant is a function', () => {
+    for (const operand of ['c*x', 'x => c*x']) {
+      const program = `const c = x + 1\nNIntegrate(${operand}, 1, 3)`;
+      const { value } = executeEpsil(new ComputeEngine(), program);
+      expect(value!.operator).toBe('NIntegrate');
+    }
   });
 
   // The `x` of the formula is the variable of the inner operator.
   test.each([
-    ['NIntegrate(limit(c, x, 1), 0, 3)', 3],
-    ['NIntegrate(integrate(c, (x, 0, 1)), 0, 3)', 1],
-    ['NIntegrate(2c, 0, x)', 18],
+    ['NIntegrate(limit(c, x, 1), (x, 0, 3))', 3],
+    ['NIntegrate(integrate(c, (x, 0, 1)), (x, 0, 3))', 1],
+    ['NIntegrate(2c, (x, 0, x))', 18],
   ])('a formula with the name of a parameter: %s', (body, expected) => {
     for (const kind of ['const', 'let']) {
       const g = `function g(p, x) { ${kind} c = p; ${body} }`;
@@ -817,19 +859,18 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
   });
 
   test('a constant of a host, with a value assigned to the variable', () => {
-    const integrand: MathJsonExpression = [
-      'Function',
-      ['Multiply', 'c', 'x'],
-      'x',
-    ];
+    const integrand: MathJsonExpression = ['Multiply', 'c', 'x'];
     for (const options of [{}, { holdUntil: 'N' as const }]) {
       const ce = new ComputeEngine();
       ce.declare('c', { isConstant: true, value: ce.parse('x+1'), ...options });
-      const e = ce.box(['NIntegrate', integrand, 1, 3]);
+      const e = ce.box(['NIntegrate', integrand, ['Limits', 'x', 1, 3]]);
       ce.assign('x', 1);
       expect(e.N().re).toBeCloseTo(38 / 3, 10);
-      expect(ce.box(['ND', integrand, 1]).N().re).toBeCloseTo(3, 8);
-      expect(ce.box(['NLimit', integrand, 2]).N().re).toBeCloseTo(6, 10);
+      expect(ce.box(['ND', integrand, 'x', 1]).N().re).toBeCloseTo(3, 8);
+      expect(ce.box(['NLimit', integrand, 'x', 2]).N().re).toBeCloseTo(6, 10);
+      // The parameter of a function is another name than the `x` of `c`.
+      const f: MathJsonExpression = ['Function', integrand, 'x'];
+      expect(ce.box(['NIntegrate', f, 1, 3]).N().re).toBeCloseTo(8, 10);
     }
   });
 
@@ -844,25 +885,27 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
   });
 
   test('a constant that is a number is not a variable', () => {
-    const program = 'const c = 3\n[NIntegrate(c*x, 0, 1), NIntegrate(c, 0, 1)]';
+    const program =
+      'const c = 3\n[NIntegrate(c*x, 0, 1), NIntegrate(c, (x, 0, 1))]';
     expectNumbers(run(program), [1.5, 3]);
     expectNumbers(run('NIntegrate(pi*x, 0, 1)'), [Math.PI / 2]);
   });
 
   test('a function keeps the constant that a later program declares again', () => {
     const functions = [
-      'function F() { NIntegrate(c*x, 0, 1) }',
-      'function G() { ND(c*x, 1) }',
-      'function H() { NLimit(2c + x, 1) }',
-      'function I() { NIntegrate(2c, 0, 1) }',
-      'function J() { NIntegrate(c, 0, 1) }',
+      'function F() { NIntegrate(c*x, (x, 0, 1)) }',
+      'function G() { ND(c*x, x, 1) }',
+      'function H() { NLimit(2c + x, x, 1) }',
+      'function I() { NIntegrate(2c, (x, 0, 1)) }',
+      'function J() { NIntegrate(c, (x, 0, 1)) }',
     ].join('\n');
     const calls = '[F(), G(), H(), I(), J()]';
     for (const later of ['const c = 5', 'let x = 7\nconst c = a + 1']) {
       const replaced = `${later}\n${calls}`;
-      expectNumbers(run(`const c = 3\n${functions}\n${calls}`, replaced), [
-        1.5, 3, 7, 6, 3,
-      ]);
+      expectNumbers(
+        run(`const c = 3\n${functions}\n${calls}`, replaced),
+        [1.5, 3, 7, 6, 3]
+      );
       expectNumbers(run(`const c = x + 1\n${functions}\n${calls}`, replaced), [
         5 / 6,
         3,

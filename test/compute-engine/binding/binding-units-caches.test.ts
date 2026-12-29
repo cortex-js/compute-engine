@@ -131,22 +131,11 @@ describe('BINDING UNITS: CACHES', () => {
     ce.assign('f', ce.parse('p\\mapsto p.x+p.x+p.x'));
     const call = ce.box(['f', ['Tuple', ['D', ['w', 'u'], 'u'], 0, 0]]);
     expect(attempts(() => call.evaluate())).toBe(1);
-    // A value write to a symbol that the function reads: worked out again.
+    // The value of `D` has the value that `a` had: a later one does not change it.
     ce.assign('a', 3);
-    expect(attempts(() => value.evaluate())).toBe(1);
-  });
-
-  test('a type written onto the differentiation variable: the record is not served', () => {
-    const ce = engine();
-    const d = ce.box(['D', ['Abs', 'x'], 'x']);
-    const x = d.ops![1];
-    x.valueDefinition!.type = ce.type('real');
-    expect(d.evaluate().json).toEqual(['Sign', 'x']);
-    expect(attempts(() => d.evaluate())).toBe(0);
-    x.valueDefinition!.type = ce.type('tuple<real, real>');
-    let value: Expression = d;
-    expect(attempts(() => (value = d.evaluate()))).toBe(1);
-    expect(value.toString()).toBe('D(|x|, x)');
+    expect(attempts(() => value.evaluate())).toBe(0);
+    // The formula itself is worked out again.
+    expect(attempts(() => d.evaluate())).toBe(1);
   });
 
   test('a record stamped at the end is valid at the first version of a unit read and at its last', () => {

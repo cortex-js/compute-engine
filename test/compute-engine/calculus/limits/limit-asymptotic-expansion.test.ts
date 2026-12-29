@@ -11,8 +11,14 @@ const run = (source: string): string =>
 
 describe('CE-3878 limits at infinity from an asymptotic expansion', () => {
   test.each([
-    'x*ln(x^2)', 'x*x^x', 'ln(x)*sqrt(x)', 'ln(x^2)*sqrt(x)',
-    '(1-cos(x))*sqrt(x)', 'x*sqrt(x)', 'ln(abs(x))*sqrt(x)', 'sqrt(x)*sin(x)',
+    'x*ln(x^2)',
+    'x*x^x',
+    'ln(x)*sqrt(x)',
+    'ln(x^2)*sqrt(x)',
+    '(1-cos(x))*sqrt(x)',
+    'x*sqrt(x)',
+    'ln(abs(x))*sqrt(x)',
+    'sqrt(x)*sin(x)',
   ])('CE-3876: %s times ln(sin(x)) only has a right limit', (factor) => {
     const body = '1+3*' + factor + '*ln(sin(x))';
     expect(run('limit(' + body + ',x,0,1)')).toBe('1');
@@ -138,12 +144,17 @@ describe('CE-3878 limits at infinity from an asymptotic expansion', () => {
     'limit((a - (1+1/n)^n)*n, n, oo)',
     // `(x^n)^{1/n}` is not `x` for a negative or a complex `x`.
     'limit((x^n)^(1/n)*(1+1/n)^n, n, oo)',
-    // The dominant exponentials cancel, and the terms left are not known.
-    'limit((e^n + n - e^n) * (1+1/n)^n, n, oo)',
-    // A sum of decimal numbers that cancel has no reliable sign.
-    'limit((0.1*n+0.2*n-0.3*n)*(1+1/n)^n, n, oo)',
   ])('%s stays unevaluated', (source) => {
     expect(run(source)).toMatch(/^lim_/);
+  });
+
+  test.each([
+    // The formula is evaluated first: `n*(1+1/n)^n`.
+    ['limit((e^n + n - e^n) * (1+1/n)^n, n, oo)', '+oo'],
+    // The decimals of a limit are read as fractions: the sum is 0.
+    ['limit((0.1*n+0.2*n-0.3*n)*(1+1/n)^n, n, oo)', '0'],
+  ])('terms that cancel in the formula: %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
   });
 });
 

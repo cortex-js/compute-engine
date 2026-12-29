@@ -186,21 +186,20 @@ describe('BINDING UNITS: THE COPY OF A FREE NAME OF A BODY', () => {
 
   test('a copy that became the parameter of a literal is a parameter', () => {
     // `Limit(sin(x)/x, 0)` boxes the body first and makes its `x` the
-    // parameter of the literal: it is the parameter of the parsed limit.
+    // parameter of the literal: it is the parameter of the written literal.
     const ce = engine();
-    const parsed = ce.parse('\\lim_{x\\to 0}\\frac{\\sin x}{x}');
-    const inferred = ce.box(['Limit', ['Divide', ['Sin', 'x'], 'x'], 0]);
-    expect(parsed.isSame(inferred)).toBe(true);
-    expect(inferred.isSame(parsed)).toBe(true);
+    const sinc: any = ['Divide', ['Sin', 'x'], 'x'];
+    const written = ce.box(['Limit', ['Function', sinc, 'x'], 0]);
+    const inferred = ce.box(['Limit', sinc, 0]);
+    expect(written.isSame(inferred)).toBe(true);
+    expect(inferred.isSame(written)).toBe(true);
   });
 
-  test('an integral that inlines the body of a function', () => {
-    // `∫ g(k) dk` integrates the body of `g`, whose `k` is the variable:
-    // `∫ k·k·x dk = x·k³/3`. The `x` of the value is the host `x`.
+  test('an integral of a call whose result holds the variable', () => {
+    // `g(k)` is `k·k·x`, and `∫ k·k·x dk = x·k³/3`. The `x` of the value is the host `x`.
     const ce = engine();
     ce.parse('g(a) := a k x').evaluate();
-    ce.parse('k := 2').evaluate();
-    const r = ce.box(['Integrate', ['g', 'k'], 'k']).evaluate();
+    const r = ce.parse('\\int g(k)\\,dk').evaluate();
     expect(r.isSame(ce.parse('\\frac13 x k^3'))).toBe(true);
   });
 
@@ -230,10 +229,16 @@ describe('BINDING UNITS: THE COPY OF A FREE NAME OF A BODY', () => {
       'a * t^2'
     );
     expect(
-      ce.box(['Limit', ['Function', sum, 't'], 1]).evaluate().toString()
+      ce
+        .box(['Limit', ['Function', sum, 't'], 1])
+        .evaluate()
+        .toString()
     ).toBe('2a');
     expect(
-      ce.box(['Apply', ['Function', sum, 't'], 't']).evaluate().toString()
+      ce
+        .box(['Apply', ['Function', sum, 't'], 't'])
+        .evaluate()
+        .toString()
     ).toBe('2a * t');
   });
 

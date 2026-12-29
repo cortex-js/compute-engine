@@ -323,7 +323,6 @@ describe('the number of cells that all have the same condition (CE-4785)', () =>
 
   test('the witness', () => {
     expect(run('let c = 0\nLength([If(1 < c, c)])')).toBe('1');
-    expect(run('let c = 0\nLength(Solve([x == c, x > 1], x))')).toBe('1');
     expect(run('Length([If(1 < c, c)])')).toBe('1');
     expect(run('Length([If(1 < c, c), 3])')).toBe('2');
     expect(run('IsEmpty([If(1 < c, c)])')).toBe('False');

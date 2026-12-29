@@ -895,6 +895,29 @@ describe('A BINDER NODE IN THE POINT', () => {
     expect(value.isSame(ce.box(['Add', integral, 1]).evaluate())).toBe(true);
   });
 
+  test('a local variable that holds the parameter', () => {
+    const integral: Json = ['Integrate', ['Sin', ['Sin', 'x']], 'x'];
+    const body: Json = [
+      'Block',
+      ['Declare', 'r', "'unknown'", 'x'],
+      ['Add', 'r', 1],
+    ];
+    const at = (name: string) =>
+      ce
+        .box([
+          'Apply',
+          [
+            'Function',
+            JSON.parse(JSON.stringify(body).replace('"x"', `"${name}"`)),
+            name,
+          ],
+          integral,
+        ])
+        .evaluate();
+    expect(at('t').isSame(ce.box(['Add', integral, 1]).evaluate())).toBe(true);
+    expect(at('x').isSame(at('t'))).toBe(true);
+  });
+
   // The case the check exists for: the series of the body has no closed
   // form, and its value would drop the point.
   test('a series of the parameter in the body', () => {
@@ -1193,7 +1216,7 @@ describe('A FUNCTION PARAMETER WITH THE NAME OF A USER FUNCTION', () => {
         ['Function', ['Series', ['w', 'x'], 'x', 0, 2], 'w'],
         fiveW,
       ])
-    ).toBe('500 + 5x + BigO(x^3)'));
+    ).toBe('5x + 500'));
 });
 
 // The value of the application is returned as it is, as `Apply` returns it.

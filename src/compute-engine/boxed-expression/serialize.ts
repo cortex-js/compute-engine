@@ -1,4 +1,6 @@
 import { Complex } from 'complex.js';
+import { closedValue } from './ambient-chain.js';
+import { namedLimitAsWritten } from './named-variable.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 
 import type { MathJsonExpression } from '../../math-json/types.js';
@@ -768,6 +770,8 @@ function serializeJsonFunction(
   metadata?: Metadata
 ): MathJsonExpression {
   const exclusions = options.exclude;
+  if (name === 'Limit' && args.every((x) => x !== undefined))
+    args = namedLimitAsWritten(args) ?? args;
   // The non-pretty route reaches here directly; the pretty route has
   // already stripped the inferred annotations (`withoutInferredAnnotations`).
   if (
@@ -1813,6 +1817,8 @@ function serializeJsonNode(
 
   // Is it a symbol?
   if (isSymbol(expr)) {
+    const closed = closedValue(expr);
+    if (closed) return serializeJson(ce, closed, options);
     const result = serializeJsonSymbol(ce, expr.symbol, options, {
       latex: expr.verbatimLatex,
       wikidata,

@@ -1183,12 +1183,13 @@ describe('Trig rewrite: the operand denotes a value', () => {
         .evaluate()
         .toString()
     ).toBe('[pi * ArbitraryInteger(1)]');
+    // The value of an indefinite integral is a formula in `x`, taken at `x = 5`.
     expect(
       ce
         .box(['Integrate', ['TrigToExp', ['Sin', 'x']], 'x'])
         .evaluate()
         .toString()
-    ).toBe('-1/2 * e^(i * x) - 1/2 * e^(-i * x)');
+    ).toBe('-1/2 * cos(-5) - 1/2 * cos(5) - i/2 * sin(-5) - i/2 * sin(5)');
   });
   test('an inner rewrite is evaluated before the outer one', () => {
     const ce = new ComputeEngine();

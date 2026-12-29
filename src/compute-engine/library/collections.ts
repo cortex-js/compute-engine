@@ -242,6 +242,12 @@ import {
   type CallbackSupply,
 } from '../boxed-expression/callback-arity.js';
 import {
+  holdsNames,
+  implicitFunction,
+  namesOf,
+  type FunctionPlace,
+} from '../boxed-expression/implicit-function.js';
+import {
   extractFiniteDomainWithReason,
   filterValuesWithCondition,
   substituteElement,
@@ -2883,11 +2889,11 @@ function searchIndex(
 const ANONYMOUS_PARAMETER_RE = /^_\d?$/;
 
 /**
- * A boolean-shaped operand carrying at least one anonymous parameter — the
- * bare shorthand for a predicate (`_ > 5`). Used by `Count`, whose second
- * operand is overloaded between a VALUE to match and a PREDICATE to apply:
- * the wildcard is what tells the two apart, so a plain boolean value
- * (`Count(xs, True)`) is still a value.
+ * A boolean-shaped expression carrying at least one parameter — the
+ * bare shorthand for a predicate (`_ > 5`, `x > 5`). Used by `Count`, whose
+ * second operand is overloaded between a VALUE to match and a PREDICATE to
+ * apply: the parameter is what tells the two apart, so a plain boolean value
+ * (`Count(xs, True)`) and a name alone are still values.
  *
  * A comparison over an operand that may be a collection is typed
  * `broadcastable<boolean>`, not `boolean` (`_ > P` with `P` declared
@@ -2897,7 +2903,12 @@ const ANONYMOUS_PARAMETER_RE = /^_\d?$/;
 function isPredicateShorthand(op: Expression): boolean {
   return (
     isBooleanOrBroadcastableBooleanType(op.type.type) &&
-    op.symbols.some((x) => ANONYMOUS_PARAMETER_RE.test(x))
+    (op.symbols.some((x) => ANONYMOUS_PARAMETER_RE.test(x)) ||
+      // `bs[1]` is a value to match, as `bs` is.
+      (!isSymbol(op) &&
+        !isFunction(op, 'At') &&
+        !isFunction(op, 'Field') &&
+        namesOf(op).length > 0))
   );
 }
 
@@ -3259,6 +3270,29 @@ function reportUndecidedVerdict(
 ): void {
   if (verdict.unknowns.length === 0) return;
   element.engine._epsilUndecidedPredicateHook?.(operator, element, verdict);
+}
+
+/** How `operator` calls its callback, for `implicitFunction()`. */
+function functionPlace({
+  operator,
+  supply,
+}: {
+  operator: string;
+  supply: CallbackSupply | ReadonlyArray<CallbackSupply>;
+}): FunctionPlace {
+  const supplies = Array.isArray(supply) ? supply : [supply as CallbackSupply];
+  return { operator, counts: supplies.map((x) => x.count) };
+}
+
+/** `implicitFunction()` for the operand `op` of an eager operator. A value that is not a
+ * function is reported by the signature, which can take it (`Partition(xs, 2)`). */
+function implicitCallback(
+  op: Expression | undefined,
+  place: FunctionPlace
+): Expression | undefined {
+  if (op === undefined || op.type.matches('function')) return undefined;
+  if (!holdsNames(op)) return undefined;
+  return implicitFunction(op, place);
 }
 
 /**
@@ -4444,6 +4478,7 @@ export function canonicalCallbackOperand(
   }
 ): Expression | undefined {
   if (op === undefined) return undefined;
+  const implicit = arity && implicitFunction(op, functionPlace(arity));
   // An accepted callback, with the arity check applied when the caller wired
   // one. The check declines (returns `undefined`) whenever the operand's
   // parameter count is not statically readable.
@@ -4460,6 +4495,8 @@ export function canonicalCallbackOperand(
     if (arityErr !== undefined) return arityErr;
     return callbackCompatibilityError(fn, arity) ?? fn;
   };
+  if (isFunction(implicit, 'Function')) return accept(implicit);
+  if (implicit) return implicit;
   const fn = canonicalFunctionLiteral(op);
   // The operand a canonical handler REJECTS is replaced by the error, which is
   // how such a handler reports one, so the diagnostic matches the eager
@@ -4613,6 +4650,25 @@ const BUILTIN_FOLD_HEADS: ReadonlySet<string> = new Set([
   'Max',
 ]);
 
+/** Whether `op` can be the value that the parameter `index` of `sig` takes in place of
+ * a function: `partition(xs, 2 * k)` has the size `2 * k`, and
+ * `partition(xs, x > 2)` a predicate. */
+function isValueOfSlot(
+  sig: Type | undefined,
+  index: number,
+  op: Expression
+): boolean {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  const slot = sig.args?.[index]?.type;
+  if (typeof slot !== 'object' || slot.kind !== 'union') return false;
+  const values = slot.types.filter((t) => !isSubtype(t, 'function'));
+  return (
+    values.length > 0 &&
+    !isFunction(op, 'Function') &&
+    values.some((t) => !provablyDisjoint(op.type.type, t))
+  );
+}
+
 /**
  * Canonical handler for an EAGER operator with a `function` parameter slot at
  * `index`: desugar a shorthand function operand (see
@@ -4640,17 +4696,21 @@ function canonicalFunctionSlot(
   supply?: CallbackSupply | ReadonlyArray<CallbackSupply>
 ): Expression {
   const xs = flatten(ops);
-  const fn =
-    xs[index] && isOrderingType(xs[index].type.type)
-      ? undefined
-      : shorthandFunctionOperand(xs[index]);
-  const args = fn === undefined ? xs : xs.map((x, i) => (i === index ? fn : x));
-
   // The declared signature, read from the definition rather than restated
   // here, so the two can't drift apart.
   const def = ce.lookupDefinition(operator);
   const opDef = def && 'operator' in def ? def.operator : undefined;
   const sig = opDef ? opDef.signature.type : undefined;
+  const place = supply && functionPlace({ operator, supply });
+  const fn =
+    xs[index] &&
+    (isOrderingType(xs[index].type.type) ||
+      isValueOfSlot(sig, index, xs[index]))
+      ? undefined
+      : ((place && implicitCallback(xs[index], place)) ??
+        shorthandFunctionOperand(xs[index]));
+  const args = fn === undefined ? xs : xs.map((x, i) => (i === index ? fn : x));
+
   // The strip-before-validate policy (§3.B of the missing-value typing
   // design) is read from the SAME definition as the signature, so this seam
   // decides an operand carrying a `missing` arm exactly as the default
@@ -13255,6 +13315,18 @@ function readsEmptyRowsAsPointRows(t: Type): boolean {
   return isNestedPointCollectionType(t) || isBroadcastablePointType(t);
 }
 
+// Whether `e`, which is not evaluated further, can still be a point: its type is not
+// known, or is one that a sum of a point and an unknown operand has.
+const couldBePoint = (e: Expression): boolean =>
+  !isFunction(e, 'List') &&
+  e.isValid &&
+  !isAbsentSymbol(e) &&
+  (e.type.isUnknown || (!e.type.matches('number') && holdsTuple(e.type.type)));
+
+const holdsTuple = (t: Type): boolean =>
+  isTupleShapedType(t) ||
+  (typeof t === 'object' && t.kind === 'union' && t.types.some(holdsTuple));
+
 // The element that decides how a point accessor reads the collection `xs`:
 // the first present element (`firstPresentElement`) that is not an empty row
 // (`isEmptyRow`), or the first present element when every element is an
@@ -13269,7 +13341,8 @@ function readsEmptyRowsAsPointRows(t: Type): boolean {
 // in `compilation/javascript-runtime.ts`).
 function firstDecidingElement(xs: Expression): Expression | undefined {
   const first = firstPresentElement(xs);
-  if (first === undefined || !isEmptyRow(unrestricted(first))) return first;
+  if (first === undefined) return first;
+  if (!isEmptyRow(unrestricted(first))) return first;
   for (const e of xs.each()) {
     if (isAbsentSymbol(e) || !e.isValid) continue;
     if (!isEmptyRow(unrestricted(e))) return e;
@@ -13423,7 +13496,7 @@ function pointComponentOf(
   // a scalar `5` in `[(1, 2), 5]` has no coordinate to stay symbolic about,
   // and wrapping it as `PointY(5)` would plant an invalid application in the
   // coordinate list where the absence marker belongs.
-  if (!isPointLike(e)) return absenceMarker(ce, e);
+  if (!isPointLike(e) && !couldBePoint(e)) return absenceMarker(ce, e);
   // The arity of a point that may be absent is that of its tuple arm (see
   // `isPointLike`).
   const arity = staticPointArity(stripMissingFromType(e.type.type));
@@ -13663,6 +13736,16 @@ function pointComponentAt(
     // not decide it either when a later element is not empty (see
     // `firstDecidingElement`).
     const first = firstDecidingElement(xs);
+    // `[u, (5, 6)]` is a list of points when `u` is one, and is read by index when
+    // `u` is a number: the read waits for `u`.
+    if (
+      first !== undefined &&
+      isFunction(xs, 'List') &&
+      !isPointLike(unrestricted(first)) &&
+      couldBePoint(first) &&
+      xs.ops.some((x) => isTupleShapedType(x.type.type))
+    )
+      return undefined;
     if (first !== undefined) {
       // When every element is an empty row (`[[], []]`), the value does not
       // tell the readings apart. The declared type of `raw` then decides, as
@@ -17569,7 +17652,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // shorthand predicate (`Count(xs, _ > 5)`) is boolean-typed, so without
       // this it dispatched as a VALUE and counted occurrences of the inert
       // `_ > 5`. Desugar it to a function literal here, BEFORE the dispatch.
-      // The wildcard is what distinguishes it: a plain boolean value
+      // The parameter is what distinguishes it: a plain boolean value
       // (`Count([True, False, True], True)`) has none and still counts as a
       // value.
       if (ops.length === 2 && isPredicateShorthand(ops[1])) {
@@ -18327,7 +18410,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           isCallbackShaped(last)
         )
           return engine._fn('Map', [
-            engine.typeError('function', first.type, first),
+            // An error stays the first error when the call is read again.
+            isFunction(first, 'Error')
+              ? first
+              : engine.typeError('function', first.type, first),
             ...ops.slice(1).map((c) => c.canonical),
           ]);
         return null;

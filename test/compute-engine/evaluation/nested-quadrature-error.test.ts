@@ -83,7 +83,8 @@ describe('AN INNER INTEGRAL IN THE BODY OF A CALLED FUNCTION', () => {
 
   /**
    * An integrand that did not compile is measured too: the function `G` has
-   * only an `evaluate` handler. Its inner integral `∫₀^y √x dx` is computed
+   * only an `evaluate` handler, which gives no value for a symbol. Its inner
+   * integral `∫₀^y √x dx` is computed
    * on two panels, with an error of about `1e-2`.
    */
   describe('an integrand that did not compile', () => {
@@ -94,6 +95,7 @@ describe('AN INNER INTEGRAL IN THE BODY OF A CALLED FUNCTION', () => {
       ce.declare('G', {
         signature: '(real) -> real',
         evaluate: ([y]) => {
+          if (Number.isNaN(y.re)) return undefined;
           count.evaluations += 1;
           let computed = false;
           const r = adaptiveQuadrature(
@@ -109,9 +111,8 @@ describe('AN INNER INTEGRAL IN THE BODY OF A CALLED FUNCTION', () => {
           return ce.number(r.estimate);
         },
       });
-      const json = ce
-        .box(['Integrate', ['Function', body, 'y'], ['Limits', 'y', 0, 1]])
-        .N().json as [string, number, number];
+      const json = ce.box(['Integrate', ['Function', body, 'y'], 0, 1]).N()
+        .json as [string, number, number];
       expect(json[0]).toBe('Measurement');
       return { value: json[1], error: json[2], ...count };
     };
@@ -162,6 +163,7 @@ describe('AN INNER INTEGRAL IN THE BODY OF A CALLED FUNCTION', () => {
       ce.declare('G', {
         signature: `(real) -> ${resultType}`,
         evaluate: ([y]) => {
+          if (Number.isNaN(y.re)) return undefined;
           let computed = false;
           const r = adaptiveQuadrature(
             (x) => {

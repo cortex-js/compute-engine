@@ -578,9 +578,20 @@ describe('second review round', () => {
         );
       });
     }
-    it('a non-integer exponent keeps D unevaluated', () => {
+    // `f(x)^0.5` is the power of each entry.
+    it('a non-integer exponent is the derivative of each entry', () => {
+      const at = (x: number) =>
+        fromJson(
+          ce.box(['Power', ['f', x], 0.5]).N().json as any
+        ) as number[][];
       const d = ce.box(['D', ['Power', ['f', 'x'], 0.5], 'x']).evaluate();
-      expect(d.operator).toBe('D');
+      const value = fromJson(d.subs({ x: 0.4 }).N().json) as number[][];
+      const [hi, lo] = [at(0.4 + 1e-6), at(0.4 - 1e-6)];
+      value.forEach((row, i) =>
+        row.forEach((v, j) =>
+          expect(v).toBeCloseTo((hi[i][j] - lo[i][j]) / 2e-6, 4)
+        )
+      );
     });
   });
 
@@ -928,10 +939,9 @@ describe('fourth review round', () => {
       'f',
       ce.box(['Function', ['List', ['List', 'x', 1], ['List', 0, 'x']], 'x'])
     );
-    // f^2.0 is the entry-wise square, whose derivative is [[2x,0],[0,2x]],
-    // not the derivative of the matrix square: D is left unevaluated.
+    // f^2.0 is the entry-wise square, not the matrix square.
     const d = ce.box(['D', ['Power', ['f', 'x'], { num: '2.0' }], 'x']);
-    expect(d.evaluate().operator).toBe('D');
+    expect(d.evaluate().toString()).toBe('[[2x,0],[0,2x]]');
     // The exact exponent is the matrix power: [[2x, 2], [0, 2x]].
     expect(
       ce

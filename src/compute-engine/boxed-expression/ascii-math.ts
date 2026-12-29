@@ -1,6 +1,8 @@
+import { closedValue } from './ambient-chain.js';
+import { denotesFunction, isFunctionForm } from './function-form.js';
 import { writtenName } from '../../common/program-names.js';
 import { isTagConstructor } from './definition-guards.js';
-import { pendingFormula } from './operand-evaluation.js';
+import { isSlot, isWaitingCall } from './named-variable.js';
 import type {
   Expression,
   FunctionInterface,
@@ -803,10 +805,18 @@ const FUNCTIONS: Record<
 
   Sum: (expr: Expression, serialize) => bigOp(expr, 'sum', serialize),
   Product: (expr: Expression, serialize) => bigOp(expr, 'prod', serialize),
-  Integrate: (expr: Expression, serialize) => bigOp(expr, 'int', serialize),
+  Integrate: (expr: Expression, serialize, options) =>
+    expr.isCanonical &&
+    isFunction(expr) &&
+    isFunctionForm('Integrate', expr.ops) &&
+    // `Integrate(z, x, y)` is the double integral of `z`.
+    (denotesFunction(expr.engine, expr.op1) ||
+      !expr.ops.every((x) => isSymbol(x)))
+      ? `${callName('Integrate', 'Integrate', options)}(${expr.ops.map((op) => serialize(op)).join(', ')})`
+      : bigOp(expr, 'int', serialize),
   Limit: (expr_: Expression, serialize, options) => {
     const expr = expr_ as FnExpr;
-    if (!expr.isCanonical || pendingFormula(expr))
+    if (!expr.isCanonical || isSlot(expr.op1) || isWaitingCall(expr_))
       return `${callName('Limit', 'Limit', options)}(${expr.ops.map((op) => serialize(op)).join(', ')})`;
     const [fn, val] = expr.ops;
 
@@ -825,7 +835,7 @@ const FUNCTIONS: Record<
       return `lim_(x -> ${serialize(val)}) ${serialize(fn)}(x)`;
     }
 
-    return `lim`;
+    return `${callName('Limit', 'Limit', options)}(${expr.ops.map((op) => serialize(op)).join(', ')})`;
   },
 
   // Note: use ops[0], not op1 because op1 is "Nothing" when empty, and
@@ -1358,6 +1368,8 @@ export function toAsciiMath(
   // A symbol?
   //
   if (isSymbol(expr)) {
+    const closed = closedValue(expr);
+    if (closed) return toAsciiMath(closed, options, precedence, printItem);
     // A symbol bound to a definition that a program made for a library name
     // (a parameter `Sin`) is written as its name, as a call of it is below,
     // not with the spelling of the library operator (`sin`). A spelling

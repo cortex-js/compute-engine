@@ -3,8 +3,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 //
 // An orthogonal polynomial of a literal degree is its polynomial before
 // `Series`, `D` and `Integrate` read it: `ChebyshevT(3, x)` is `4x³ − 3x`. A
-// symbolic, negative or non-integer degree, and a degree past
-// MAX_EXPANDED_ORTHOGONAL_DEGREE, stay unevaluated.
+// symbolic or non-integer degree has no polynomial, and stays unevaluated.
 //
 
 const ce = new ComputeEngine();
@@ -40,6 +39,21 @@ describe('SERIES OF ORTHOGONAL POLYNOMIALS', () => {
           );
         });
       }
+
+  // T₋ₙ is Tₙ. The degree 65 is past MAX_EXPANDED_ORTHOGONAL_DEGREE.
+  test.each([-3, 65])('ChebyshevT(%s, x) is its polynomial', (n) => {
+    const f = ['ChebyshevT', n, 'x'];
+    const p = poly('ChebyshevT', Math.abs(n)).json;
+    expect(
+      series(f, 0, 4)
+        .evaluate()
+        .isSame(series(p, 0, 4).evaluate())
+    ).toBe(true);
+    expect(D(f).evaluate().isSame(D(p).evaluate())).toBe(true);
+    const integral = (g: unknown) =>
+      ce.expr(['Integrate', g, 'x'] as never).evaluate();
+    expect(integral(f).isSame(integral(p))).toBe(true);
+  });
 
   const exact: [unknown, unknown][] = [
     [
@@ -111,8 +125,6 @@ describe('SERIES OF ORTHOGONAL POLYNOMIALS', () => {
   const declined: [string, unknown][] = [
     ['a symbolic degree', ['ChebyshevT', 'n', 'x']],
     ['a non-integer degree', ['HermiteH', ['Rational', 5, 2], 'x']],
-    ['a negative degree', ['ChebyshevT', -3, 'x']],
-    ['a degree past the cap', ['ChebyshevT', 65, 'x']],
   ];
   for (const [what, f] of declined)
     test(`${what} stays unevaluated: ${JSON.stringify(f)}`, () => {
@@ -184,8 +196,6 @@ describe('DERIVATIVE OF ORTHOGONAL POLYNOMIALS', () => {
   const declined: [string, unknown][] = [
     ['a symbolic degree', ['ChebyshevT', 'n', 'x']],
     ['a non-integer degree', ['LaguerreL', ['Rational', 5, 2], 'x']],
-    ['a negative degree', ['ChebyshevT', -3, 'x']],
-    ['a degree past the cap', ['ChebyshevT', 65, 'x']],
   ];
   for (const [what, f] of declined)
     test(`${what} keeps the inert derivative: ${JSON.stringify(f)}`, () => {
@@ -242,7 +252,6 @@ describe('INTEGRAL OF ORTHOGONAL POLYNOMIALS', () => {
 
   const declined: [string, unknown][] = [
     ['a symbolic degree', ['ChebyshevT', 'n', 'x']],
-    ['a degree past the cap', ['ChebyshevT', 65, 'x']],
   ];
   for (const [what, f] of declined)
     test(`${what} stays unevaluated: ${JSON.stringify(f)}`, () => {

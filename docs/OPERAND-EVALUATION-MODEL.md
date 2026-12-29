@@ -81,9 +81,10 @@ that distinction. Binding determines which definition a name denotes.
 Only evaluation reads an assigned value under the
 [bound and free variable rule](../ARCHITECTURE.md#bound-variables-free-symbols-and-assigned-values).
 
-With `a = 3` and `x = 5`, `D(a*x^2, x)` gives `2a*x`. Both names
-remain literal in the quoted formula. `D(Evaluate(a)*x^2, x)` gives
-`6x` because the caller supplies the value of `a` before `D` binds `x`.
+An operator that names its variable evaluates its formula with no value for that
+variable. With `a = 3` and `x = 5`, the formula of `D(a*x^2, x)` is `3x^2`, and its
+derivative `6x` is 30 at `x`. See
+[Operators that expect a function](SCOPING-MODEL.md#operators-that-expect-a-function).
 Bounds are value positions and can read outer assignments of the same
 name. See the [scoping model](SCOPING-MODEL.md).
 
@@ -218,24 +219,21 @@ quotation constructs the inner one and calls `tick` once.
   release the result later. Use `replaceAll(Evaluate(D(g, t)), Rule(t, 3))` to replace
   in a derivative. Differentiating a replacement is a separate case
   (CE-3337).
-- **Mathematical variables (CE-3188).** Symbolic `D`, `Integrate`, `Limit`,
-  `Series` and `JacobianMatrix` prepare escapes in the literal formula and requested names in the
-  caller, then bind once. A bare formula name supplies its stored
-  value. Ordinary parameters also supply their values in compound formulas.
-  A mathematical variable shadows either source (CE-3850). This is the form with a
-  variable, `D(p, x)`. LaTeX gives a function to these operators, in which a stored
-  formula is a constant (`docs/SCOPING-MODEL.md`, "The variable of a LaTeX derivative,
-  integral or limit"). Orders, bounds, points and
-  directions are values. Order zero returns the prepared formula. Keep the `D` node
+- **Mathematical variables (CE-3188).** The formula of `D`, `Integrate`, `Limit`,
+  `Series` and `JacobianMatrix` is a function, or an expression evaluated with no value for
+  the named variable
+  ([Operators that expect a function](SCOPING-MODEL.md#operators-that-expect-a-function)).
+  Orders, bounds, points and directions are values. Keep the `D` node
   until evaluation so `D(random(), [x, 0])` returns a call without a draw.
   An integral, limit, series or derivative that stays symbolic does not
   outlive the names of its call. When a function, a block or an iteration
   ends, the values of its parameters, locals and index replace these names
   in the formula, as they do in a closed form. With
   `f(a) = integrate(max(a, sin(x*w)), (x, 0, 1))`, `f(2)` is the integral
-  of `max(2, sin(x*w))`. A `D` or a `Series` with no variable written keeps
-  its names, since replacing one would choose the variable.
-  A pipe supplies its topic as a value in the formula slot. Polynomial operations resolve a requested
+  of `max(2, sin(x*w))`. A `D` or a `Series` with no variable written is a
+  function of the names written in it.
+  A pipe supplies its topic as a value in the formula slot, when a required argument is
+  missing: `x^3 |> D(x)` applies `D(x)`, the derivative of a function named `x`, to `x^3`. Polynomial operations resolve a requested
   variable before shielding it. A constant result warrants no warning.
 - **Units (CE-3090).** A literal unit is excluded from variable reads,
   substitution, storage and scope exit. A computed unit is a read until
@@ -282,13 +280,10 @@ names before shielding them during equation reduction.
 
 ### Solver inputs
 
-`Solve` and `NSolve` read a bare first name once in the caller unless
-it names an explicit unknown. The supplied value determines whether the
-input is an equation or a system. Ordinary function parameters supply
-their values even inside written lists and equations. Other coefficients
-stay symbolic. Prepare explicit requests in the equation before requests
-for unknowns. Infer omitted unknowns from the prepared equation.
-`NSolve` approximates solutions while literal coefficients remain symbolic.
+The equation of `Solve` and `NSolve` is a function of the unknowns, or an expression
+evaluated with no value for the named unknowns. With `a = 5`, `solve(x - a, x)` is `[5]`.
+A stored system works as if it were written: `solve(eqs, [x, y])`. Prepare explicit requests in the
+equation before requests for unknowns.
 
 `FindRoot` and `FindFit` read the equation and the model in the same way,
 with one difference: a bare name that a spec binds is the unknown, and its
@@ -301,7 +296,7 @@ request to write.
 
 ### Other operators checked
 
-In contrast, `isUnindexedCollectionValue()` and the restriction checks
+In contrast, the restriction checks
 in `control-structures.ts` inspect a value to decide its shape. The
 operand already has a value role. They do not choose between a name and
 a value. Quotation, branches and loops still own when their contents run.

@@ -174,26 +174,29 @@ describe('saved expressions keep their static types when facts change', () => {
   test.each([
     ['Sqrt', 'Greater'],
     ['Negate', 'Less'],
-  ])('the sign used to prove Gamma(%s(x)) real follows the binding', (op, relation) => {
-    const ce = new ComputeEngine();
-    ce.declare('x', 'real');
-    const gammaIsReal = () =>
-      ce.box(['Element', ['Gamma', [op, 'x']], 'RealNumbers']);
-    const outer = gammaIsReal();
-    expect(ce.assume(ce.box([relation, 'x', 0]))).toBe('ok');
-    expect(ce.verify(outer).value).toBe(true);
-
-    ce.pushScope();
-    try {
+  ])(
+    'the sign used to prove Gamma(%s(x)) real follows the binding',
+    (op, relation) => {
+      const ce = new ComputeEngine();
       ce.declare('x', 'real');
-      const inner = gammaIsReal();
-      expect(ce.verify(inner).value).toBeUndefined();
+      const gammaIsReal = () =>
+        ce.box(['Element', ['Gamma', [op, 'x']], 'RealNumbers']);
+      const outer = gammaIsReal();
+      expect(ce.assume(ce.box([relation, 'x', 0]))).toBe('ok');
       expect(ce.verify(outer).value).toBe(true);
-    } finally {
-      ce.popScope();
+
+      ce.pushScope();
+      try {
+        ce.declare('x', 'real');
+        const inner = gammaIsReal();
+        expect(ce.verify(inner).value).toBeUndefined();
+        expect(ce.verify(outer).value).toBe(true);
+      } finally {
+        ce.popScope();
+      }
+      expect(ce.verify(outer).value).toBe(true);
     }
-    expect(ce.verify(outer).value).toBe(true);
-  });
+  );
 
   test('membership, equality and contradiction remain live until forget', () => {
     const ce = new ComputeEngine();
@@ -533,7 +536,9 @@ describe('BOUNDS REACH eq()/cmp() (SYM P2-8 / CORRECTNESS P2-14)', () => {
 describe('CONJUNCTION ATOMICITY (SYM P2-9)', () => {
   test('a contradictory And leaves no residue', () => {
     const ce = new ComputeEngine();
-    const r = ce.assume(ce.box(['And', ['Greater', 'p', 0], ['Less', 'p', -5]]));
+    const r = ce.assume(
+      ce.box(['And', ['Greater', 'p', 0], ['Less', 'p', -5]])
+    );
     expect(r).toBe('contradiction');
     // The first conjunct must NOT have been applied.
     expect(ce.box('p').isPositive).toBe(undefined);
@@ -542,7 +547,9 @@ describe('CONJUNCTION ATOMICITY (SYM P2-9)', () => {
 
   test('a consistent And still applies every conjunct', () => {
     const ce = new ComputeEngine();
-    const r = ce.assume(ce.box(['And', ['Greater', 'a', 0], ['Less', 'b', 10]]));
+    const r = ce.assume(
+      ce.box(['And', ['Greater', 'a', 0], ['Less', 'b', 10]])
+    );
     expect(r).toBe('ok');
     expect(ce.box('a').isPositive).toBe(true);
     expect(ce.box('b').isLess(10)).toBe(true);
@@ -804,11 +811,7 @@ describe('A UNION OF RANGES OR INTERVALS PROVES A TIER', () => {
         ce.box([
           'Element',
           'm',
-          [
-            'SetMinus',
-            ['Union', ['Range', 1, 3], ['Range', 5, 7]],
-            ['Set', 2],
-          ],
+          ['SetMinus', ['Union', ['Range', 1, 3], ['Range', 5, 7]], ['Set', 2]],
         ])
       )
     ).toBe('ok');
@@ -1013,7 +1016,11 @@ describe('AN ASSUMPTION DOES NOT APPLY TO A BOUND VARIABLE OF THE SAME NAME', ()
   // not decided for the index `k` of a sum.
   test.each([
     ['k > 0', ['Greater', 'k', 0], ['Greater', 'k', 0]],
-    ['k in 1..10', ['Element', 'k', ['Range', 1, 10]], ['GreaterEqual', 'k', 1]],
+    [
+      'k in 1..10',
+      ['Element', 'k', ['Range', 1, 10]],
+      ['GreaterEqual', 'k', 1],
+    ],
     ['|k| < 1', ['Less', ['Abs', 'k'], 1], ['Less', ['Abs', 'k'], 1]],
     ['k > m', ['Greater', 'k', 'm'], ['Greater', 'k', 'm']],
     ['k != 0', ['NotEqual', 'k', 0], ['NotEqual', 'k', 0]],
@@ -1062,19 +1069,19 @@ describe('AN ASSUMPTION DOES NOT APPLY TO A BOUND VARIABLE OF THE SAME NAME', ()
   test('a free symbol in the body of a sum keeps its assumptions', () => {
     const ce = positive('x');
     expect(
-      ce.expr(['Sum', ['Multiply', ['Abs', 'x'], 'k'], ['Limits', 'k', 1, 3]])
+      ce
+        .expr(['Sum', ['Multiply', ['Abs', 'x'], 'k'], ['Limits', 'k', 1, 3]])
         .simplify().json
     ).toEqual(['Multiply', 6, 'x']);
   });
 
   test('the result of a derivative or of an antiderivative is simplified with the assumptions of its variable', () => {
     // The variable of `D` and of an indefinite integral is bound while the
-    // operator works, as it is for a symbol with a declared type
-    // (`x: real<0<..>`). The result is an expression of the symbol `x`.
+    // operator works. The result is an expression of the symbol `x`, which is
+    // evaluated with what is known of it.
     const ce = positive('x');
     const derivative = ce.expr(['D', ['Abs', 'x'], 'x']).evaluate();
-    expect(derivative.json).toEqual(['Sign', 'x']);
-    expect(derivative.simplify().json).toEqual(1);
+    expect(derivative.json).toEqual(1);
     const antiderivative = ce
       .expr(['Integrate', ['Divide', 1, 'x'], 'x'])
       .evaluate();

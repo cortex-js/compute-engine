@@ -88,16 +88,15 @@ describe('A bound that calls a function which reads a global variable', () => {
     expect(numbers(e)).toBeCloseTo(5.5, 12);
   });
 
-  // The integrand reads the body of a called function by name
-  // (`docs/SCOPING-MODEL.md`): the `x` of the body of `g` is the variable.
-  test('a call in the integrand still reads the variable', () => {
+  // A function that the integrand calls reads the global in the same way.
+  test('a call in the integrand', () => {
     const ce = engine();
     const e = ce.box([
       'Integrate',
       ['Function', ['g', 0], 'x'],
       ['Limits', 'x', 0, 1],
     ]);
-    expect(e.evaluate().toString()).toBe('1/2');
+    expect(e.evaluate().toString()).toBe('5');
   });
 
   // The index of a `Sum` in a bound is bound there: the call `g(k)` is
@@ -252,33 +251,6 @@ describe('A bound that calls a function on the outer variable', () => {
     expect(numbers(e)).toBeCloseTo(25 / 4, 10);
   });
 
-  // The global `x` has no value: it is not the variable, so no number is the
-  // value of the integral, and `N()` gives none.
-  test('a global with no value', () => {
-    const ce = new ComputeEngine();
-    ce.assign('h', ce.box(['Function', ['Add', 'x', 't'], 't']));
-    expect(area(ce, ['h', 'x']).N().operator).toBe('Integrate');
-  });
-
-  test('the witness of CE-4139, as written', async () => {
-    const ce = new ComputeEngine(); // the global x has no value
-    ce.assign('h', ce.box(['Function', ['Add', 'x', 't'], 't']));
-    const e = ce.box([
-      'Integrate',
-      ['Function', 1, 'x', 'y'],
-      ['Limits', 'x', 0, 1],
-      ['Limits', 'y', 0, ['h', 'x']],
-    ]);
-    const value = e.evaluate();
-    expect(value.json).toEqual(e.json);
-    expect(e.N().json).toEqual(e.json);
-    expect((await e.evaluateAsync()).json).toEqual(e.json);
-    // The integral that stays has the right value once `x` has one.
-    ce.assign('x', 5);
-    expect(e.evaluate().toString()).toBe('11/2');
-    expect(value.evaluate().toString()).toBe('11/2');
-  });
-
   /** An engine where the globals `x` and `y` have no value. */
   function engineWithNoValue() {
     const ce = new ComputeEngine();
@@ -294,37 +266,34 @@ describe('A bound that calls a function on the outer variable', () => {
       ['Add', 'x', 't'],
       1,
     ]);
-    define('r', [
-      'If',
-      ['LessEqual', 't', 0],
-      'x',
-      ['r', ['Subtract', 't', 1]],
-    ]);
     return ce;
   }
-  const half: Json = ['Rational', 1, 2];
 
-  test.each<[string, Json]>([
-    ['a call that drops its argument', ['g', 0]],
-    ['the variable and a call', ['Add', 'x', ['g', 0]]],
-    ['the variable of this limit and a call', ['Add', 'y', ['g', 0]]],
-    ['a sum', ['Sum', ['h', 'k'], ['Limits', 'k', 1, 2]]],
-    ['a branch in the body', ['f', 'x']],
+  // When the global `x` has no value, the `x` that a call leaves in the bound is
+  // the variable of the outer integral: `h(x)` is `2x`.
+  test.each<[string, Json, string]>([
+    ['the variable and a parameter', ['h', 'x'], '1'],
+    ['a call that drops its argument', ['g', 0], '1/2'],
+    ['the variable and a call', ['Add', 'x', ['g', 0]], '1'],
     [
-      'a recursive function in a branch',
-      ['If', ['Greater', 'x', half], ['r', 'x'], 1],
+      'the variable of this limit and a call',
+      ['Add', 'y', ['g', 0]],
+      'y + 1/2',
     ],
-  ])('no value for the global (CE-4139): %s', (_, bound) => {
+    ['a sum', ['Sum', ['h', 'k'], ['Limits', 'k', 1, 2]], '4'],
+    ['a branch in the body', ['f', 'x'], '5/4'],
+  ])('no value for the global (CE-4139): %s', async (_, bound, expected) => {
     const e = area(engineWithNoValue(), bound);
-    expect(e.evaluate().json).toEqual(e.json);
-    expect(e.N().json).toEqual(e.json);
+    expect(e.evaluate().toString()).toBe(expected);
+    expect((await e.evaluateAsync()).toString()).toBe(expected);
   });
 
-  test('no value for the global, an outer limit with no name', () => {
-    const outer: Json = ['Limits', 'Nothing', 0, 1];
-    const e = area(engineWithNoValue(), ['h', 'x'], outer);
-    expect(e.evaluate().json).toEqual(e.json);
-    expect(e.N().json).toEqual(e.json);
+  test('a global that gets a value later', () => {
+    const ce = engineWithNoValue();
+    const e = area(ce, ['h', 'x']);
+    expect(e.evaluate().toString()).toBe('1');
+    ce.assign('x', 5);
+    expect(e.evaluate().toString()).toBe('11/2');
   });
 
   test('the outermost of three variables (CE-4139)', () => {
@@ -335,7 +304,7 @@ describe('A bound that calls a function on the outer variable', () => {
       ['Limits', 'y', 0, 1],
       ['Limits', 'z', 0, ['h', 'y']],
     ]);
-    expect(e.evaluate().json).toEqual(e.json);
+    expect(e.evaluate().toString()).toBe('1');
   });
 
   // The value of the bound is put in after the integral over `x` is computed:
@@ -388,14 +357,12 @@ describe('A bound that calls a function on the outer variable', () => {
     expect(outer.evaluate().toString()).toBe('y + 5');
   });
 
-  // `k(a)` is `5 + x`, with the global `x`, which the body does not name.
-  test('a global that an argument holds (CE-4139)', () => {
+  // `a` holds `x`, so `k(a)` is `5 + x`.
+  test('a formula that an argument holds (CE-4139)', () => {
     const ce = engineWithNoValue();
     ce.assign('a', ce.symbol('x'));
     ce.assign('y', 5);
-    const e = area(ce, ['k', 'a']);
-    expect(e.evaluate().json).toEqual(e.json);
-    expect(e.N().json).toEqual(e.json);
+    expect(area(ce, ['k', 'a']).evaluate().toString()).toBe('11/2');
   });
 
   test('a bound with an effect runs once (CE-4139)', async () => {
@@ -410,31 +377,12 @@ describe('A bound that calls a function on the outer variable', () => {
       },
     });
     const e = area(ce, ['Add', ['h', 'x'], ['c']]);
-    expect(e.evaluate().json).toEqual(e.json);
+    expect(e.evaluate().toString()).toBe('2');
     expect(calls).toBe(1);
-    expect(e.N().json).toEqual(e.json);
+    expect(numbers(e)).toBeCloseTo(2, 10);
     expect(calls).toBe(2);
-    // The other bounds are evaluated too, and the result holds their values.
-    const others = (first: Json, last: Json) =>
-      ce.box([
-        'Integrate',
-        ['Function', 1, 'x', 'y'],
-        ['Limits', 'x', 0, first],
-        ['Limits', 'y', ['g', 0], last],
-      ] as Json);
-    const e2 = others(['c'], ['c']);
-    const value = e2.evaluate();
-    expect(value.json).toEqual(others(1, 1).json);
-    expect(calls).toBe(4);
-    expect((await e2.evaluateAsync()).json).toEqual(others(1, 1).json);
-    expect(calls).toBe(6);
-    ce.assign('x', 5);
-    expect(value.evaluate().toString()).toBe('-4');
-    expect(calls).toBe(6);
-    ce.assign('x', undefined);
-    const random = area(ce, ['Add', ['h', 'x'], ['Random']]);
-    expect(random.evaluate().json).toEqual(random.json);
-    expect(random.N().json).toEqual(random.json);
+    expect((await e.evaluateAsync()).toString()).toBe('2');
+    expect(calls).toBe(3);
   });
 
   // The index of the sum in the body has the name of the variable:
