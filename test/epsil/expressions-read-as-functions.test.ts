@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { compile } from '../../src/compute-engine/compilation/compile-expression';
+import { isFunction } from '../../src/compute-engine/boxed-expression/type-guards';
 import { executeEpsil } from '../../src/epsil';
 
 // docs/SCOPING-MODEL.md, "Operators that expect a function". An expression with no
@@ -115,6 +116,85 @@ describe('An expression in a system is read as an equation with 0', () => {
     ce.assign('x', 5);
     const roots = ce.expr(['Solve', ['Equal', ['Multiply', 2, 'x'], 1], 'x']);
     expect(roots.evaluate().toString()).toBe('[1/2]');
+  });
+});
+
+describe('A function runs as often as the operator needs', () => {
+  /** An engine with a handler that computes only numbers, and its number of calls. */
+  function numericEngine() {
+    const ce = new ComputeEngine();
+    const counter = { calls: 0 };
+    ce.declare('Halve', {
+      signature: '(real) -> real',
+      evaluate: ([x]) => {
+        counter.calls += 1;
+        return ce.number(x.re / 2);
+      },
+    });
+    return { ce, counter };
+  }
+  const f = ['Function', ['Halve', 'x'], 'x'];
+
+  test.each([
+    ['a function', ['Integrate', f, 0, 1], 0.25],
+    ['a name', ['Integrate', 'Halve', 0, 1], 0.25],
+    ['a limit', ['Limit', f, 4], 2],
+  ])('a handler that computes numbers: %s', (_, e, expected) => {
+    const { ce } = numericEngine();
+    const value = ce.expr(e as never).N();
+    const number = isFunction(value, 'PlusMinus') ? value.op1.re : value.re;
+    expect(number).toBeCloseTo(expected, 10);
+    // It has no exact value, and NaN is not one.
+    expect(ce.expr(e as never).evaluate().operator).toBe(e[0]);
+  });
+
+  test('a function with an effect does not run for a formula', () => {
+    const ce = new ComputeEngine();
+    const e = ce.expr(['Integrate', ['Function', ['Random'], 'x'], 0, 1]);
+    expect(e.evaluate().operator).toBe('Integrate');
+  });
+});
+
+describe('A formula that is evaluated with an asynchronous handler', () => {
+  const tick = (n: number) => ['Tick', n];
+  test.each([
+    ['D', ['D', ['Multiply', tick(3), 'x'], 'x'], '3'],
+    [
+      'Integrate',
+      ['Integrate', ['Multiply', tick(3), 'x'], ['Limits', 'x', 0, 1]],
+      '3/2',
+    ],
+    ['Limit', ['Limit', ['Multiply', tick(3), 'x'], 'x', 2], '6'],
+    ['Solve', ['Solve', ['Equal', ['Multiply', tick(3), 'x'], 6], 'x'], '[2]'],
+    ['a called function', ['D', ['f', 'x'], 'x'], '5'],
+  ])('%s runs the handler once', async (_, e, expected) => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('Tick', {
+      signature: '(number) -> number',
+      evaluateAsync: async ([x]) => {
+        calls += 1;
+        return x;
+      },
+    });
+    ce.assign(
+      'f',
+      ce.expr(['Function', ['Multiply', tick(5), 't'], 't'] as never)
+    );
+    expect((await ce.expr(e as never).evaluateAsync()).toString()).toBe(
+      expected
+    );
+    expect(calls).toBe(1);
+  });
+
+  test('a handler that gives no value ends', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('Pass', {
+      signature: '(number) -> number',
+      evaluateAsync: async () => undefined,
+    });
+    const e = await ce.expr(['D', ['Pass', 'x'], 'x']).evaluateAsync();
+    expect(e.has('Derivative')).toBe(true);
   });
 });
 

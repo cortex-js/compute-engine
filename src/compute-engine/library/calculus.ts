@@ -6992,13 +6992,14 @@ function calculusForms(
     policy?: Parameters<typeof calculusEvaluation>[2],
   ]
 ): ReturnType<typeof calculusEvaluation> {
-  const prepared = withFunctionForms(head, { evaluate }).evaluate;
+  const isHeld = head === 'Integrate' ? hasKnownEffect : undefined;
+  const prepared = withFunctionForms(head, { evaluate }, isHeld).evaluate;
   return namedVariableForms(
     head,
     evaluate,
     withNameOfFunction(
       head,
-      withFunctionForms(head, calculusEvaluation(prepared, ...rest))
+      withFunctionForms(head, calculusEvaluation(prepared, ...rest), isHeld)
     )
   );
 }

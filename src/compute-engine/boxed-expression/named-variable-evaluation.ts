@@ -68,8 +68,14 @@ const GIVES_FORMULA: ReadonlySet<string> = new Set([
 const evaluated = new WeakSet<object>();
 
 /** An ordinary argument, to evaluate in the scope around the operator. When it
- * gives a name (`isName`), `symbol(nm)` in it is a symbol, and not its value. */
-type Argument = { argument: Expression; isName?: boolean };
+ * gives a name (`isName`), `symbol(nm)` in it is a symbol, and not its value. A call in
+ * the evaluated formula that has a value only in an asynchronous evaluation
+ * (`isAwaited`) stays as it is in a synchronous one. */
+type Argument = {
+  argument: Expression;
+  isName?: boolean;
+  isAwaited?: boolean;
+};
 /** The scope around an operator: `outside` runs its argument there, and
  * `symbolOf` gives a symbol of that scope, when it is called there. `variableOf` gives
  * the variable of the operator, until `end` runs. */
@@ -82,6 +88,44 @@ type Around = {
 type Steps = Generator<Argument, Expression | undefined, Expression>;
 
 const isError = (x: Expression): boolean => isFunction(x, 'Error');
+
+/** The calls in `e` of an operator that has only an asynchronous handler. */
+function awaitedCalls(e: Expression): Expression[] {
+  if (!isFunction(e) || e.operator === 'Function') return [];
+  const def = e.operatorDefinition;
+  return def?.evaluateAsync && !def.evaluate
+    ? [e]
+    : e.ops.flatMap(awaitedCalls);
+}
+
+/** The evaluated formula `formula` with the value of each of its `awaitedCalls()`,
+ * evaluated again by `evaluate`. */
+function* withAwaitedCalls(
+  formula: Expression,
+  evaluate: (formula: Expression) => Expression
+): Steps {
+  // A call that a value holds is a result: it is not evaluated again.
+  const results: Expression[] = [];
+  for (;;) {
+    const values = new Map<Expression, Expression>();
+    for (const call of awaitedCalls(formula)) {
+      if (results.some((x) => x.isSame(call))) continue;
+      values.set(call, yield { argument: call, isAwaited: true });
+    }
+    if (values.size === 0) return formula;
+    for (const value of values.values()) results.push(...awaitedCalls(value));
+    const replaced = (e: Expression): Expression => {
+      const value = values.get(e);
+      if (value) return value;
+      if (!isFunction(e) || e.operator === 'Function') return e;
+      const ops = e.ops.map(replaced);
+      return ops.every((x, i) => x === e.ops[i])
+        ? e
+        : e.engine.function(e.operator, ops, { scope: e.localScope });
+    };
+    formula = evaluate(replaced(formula));
+  }
+}
 
 /** The operands `ops` with the value of each request for a variable in place. */
 function* withComputedNames(
@@ -398,6 +442,9 @@ function* namedVariableSteps(
   let formula = isNameOfFunction
     ? written
     : outside(() => evaluateFormula(ce, head, written, variables, hidden));
+  formula = (yield* withAwaitedCalls(formula, (x) =>
+    outside(() => evaluateFormula(ce, head, x, variables, hidden))
+  ))!;
   // The formula stays as it is written, and its value is computed at each point, when
   // a statement in it waits for the variable (`if x < 1 { c = 2 }`), or when the rules
   // of the operator would take shared parts again and again.
@@ -939,8 +986,9 @@ export function withNamedVariable(
       try {
         let step = steps.next();
         while (!step.done) {
-          const { argument, isName } = step.value;
-          const value = () => argument.canonical.evaluate();
+          const { argument, isName, isAwaited } = step.value;
+          const value = () =>
+            isAwaited ? argument : argument.canonical.evaluate();
           step = steps.next(
             around.outside(() =>
               isName ? readingNames(options.engine, value) : value()
