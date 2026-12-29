@@ -4296,9 +4296,7 @@ volumes
           }
           // If every order is zero, retain one pair until evaluation.
           // Returning the body here would run it as ordinary code.
-          if (expanded.length === 1)
-            return ce._fn('D', [ops[0].canonical, ops[1]], { scope });
-          ops = expanded;
+          ops = expanded.length === 1 ? ops.slice(0, 2) : expanded;
         }
 
         // A variable `Subscript(x, 1)` is the symbol `x_1`
@@ -4313,10 +4311,7 @@ volumes
         // `\frac{\mathrm{d}(a+b)}{\mathrm{d}x}`, which parses back as the
         // second, so the first is rewritten to it here, and the round trip
         // keeps the tree (Tycho ledger row 391). A body of one statement is
-        // that statement; a block with locals stays a `Block`. A body that is
-        // a single symbol keeps the function literal: that is the canonical
-        // form of `\frac{\mathrm{d}f}{\mathrm{d}x}` itself (see
-        // `canonicalFunctionLiteralArguments` below).
+        // that statement; a block with locals stays a `Block`.
         if (
           ops.length >= 2 &&
           isFunction(ops[0], 'Function') &&
@@ -4337,8 +4332,7 @@ volumes
           // is a function value: unwrapping the outer literal would let the
           // inner parameter out of its binder when `evaluate` unwraps the
           // inner one.
-          if (!isSymbol(body) && !isFunction(body, 'Function'))
-            ops = [body, ...ops.slice(1)];
+          if (!isFunction(body, 'Function')) ops = [body, ...ops.slice(1)];
         }
 
         // With no variable, the operand is a function (`implicitFunction()`).
@@ -4373,7 +4367,8 @@ volumes
         if (ops.slice(1).some((o) => formulaOrder(o) !== undefined)) {
           const specs = ops.slice(1).map((o) => {
             if (!isFunction(o) || formulaOrder(o) === undefined) return o;
-            // The order is an ordinary argument, read around the derivative.
+            // The canonical pair is a list: a set has no first element. The order
+            // is an ordinary argument, read around the derivative.
             const order = ce._inScope(
               scope?.parent ?? undefined,
               () => o.op2.canonical
@@ -4393,27 +4388,7 @@ volumes
           return ce._fn('D', [fCall.canonical, ...vars], { scope });
         }
 
-        // If the first argument is already a function call (e.g., f'(x)
-        // parsed as ['D', ['f', 'x'], 'x']), use it directly rather than
-        // wrapping in Function(Block(...)).
-        const op0 = ops[0].canonical;
-        if (isFunction(op0) && op0.operator) {
-          return ce._fn('D', [op0, ...ops.slice(1)], { scope });
-        }
-
-        // A function literal holds only symbols as parameters, so a body
-        // with a variable `Subscript(x, k)` whose index is a symbol (`x_k` in
-        // the body of `\sum_{k=1}^{2}`) stays as it is. The sum puts the
-        // value of the index in each term, and the variable of the term is
-        // then the symbol `x_1`. Until then, `evaluate` leaves the
-        // derivative unevaluated, because the variable is not a symbol.
-        if (ops.slice(1).some((v) => isFunction(v, 'Subscript')))
-          return ce._fn('D', [op0, ...ops.slice(1)], { scope });
-
-        const f = canonicalFunctionLiteralArguments(ce, ops);
-        if (!f) return null;
-
-        return ce._fn('D', [f, ...ops!.slice(1)], { scope });
+        return ce._fn('D', [ops[0].canonical, ...ops.slice(1)], { scope });
       },
       ...calculusForms(
         'D',
