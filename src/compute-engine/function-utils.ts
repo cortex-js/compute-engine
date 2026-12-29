@@ -1,4 +1,5 @@
 import {
+  isDetachedVariable,
   isHiddenAfterCall,
   valueIsHidden,
   enterOrdinaryCall,
@@ -12657,7 +12658,9 @@ function containsFreeSymbol(
     // one, and `Nothing` is the absence marker, not an unknown.
     if (expr.valueDefinition?.isConstant || expr.symbol === 'Nothing')
       return false;
-    return expr.value === undefined;
+    // The variable of an operator that is evaluated is not an unknown: the
+    // functions that its formula calls run as usual.
+    return expr.value === undefined && !isDetachedVariable(expr);
   }
   if (!isFunction(expr) && !isDictionary(expr)) return false;
   // Written-out data (a list or tuple of numbers, strings and failed cells,
