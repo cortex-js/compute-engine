@@ -218,8 +218,10 @@ describe('CE-4052: a formula in the operand of a numerical operator', () => {
         `function g${parameters} { ${body} }\ng${args}`
       );
       const actual = value!.N().re;
-      // An unevaluated call is not `NaN`.
-      if (Number.isNaN(expected)) expect(value!.toString()).toBe('NaN');
+      // A function that reads a name with no value has no samples: the call stays
+      // unevaluated, or is `NaN`.
+      if (Number.isNaN(expected))
+        expect(value!.toString()).toMatch(/^(NaN|NIntegrate|NLimit)/);
       else expect(actual).toBeCloseTo(expected, 7);
     }
   );

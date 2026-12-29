@@ -126,8 +126,6 @@ import {
   isOpaqueConstant,
   loneSymbolFormula,
   noteImplicitLiteral,
-  isWrittenOperand,
-  noteWrittenOperand,
   capturedNames,
   formulaNames,
   freeNamesIn,
@@ -2710,7 +2708,6 @@ function functionOperand(
   // of a later program, and a local of a call that has ended would have no value.
   if (isSymbol(fn)) return fn.canonical;
   if (isFunction(fn, 'Function')) recordScalarBinderParameters(fn, f);
-  if (isFunction(f, 'Function') && !f.isCanonical && fn) noteWrittenOperand(fn);
   return fn;
 }
 
@@ -2847,7 +2844,7 @@ function numericalEvaluation(
           engine._fn(operator, [f, ...rest])
         );
     }
-    if (isWrittenOperand(operand) && readsNameOfParameter(engine, operand))
+    if (readsNameOfParameter(engine, operand))
       return withNamedFunction(engine, operand, (f) =>
         evaluate([f, ...rest], options)
       );
