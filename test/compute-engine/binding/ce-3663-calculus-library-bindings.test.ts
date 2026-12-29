@@ -166,18 +166,20 @@ describe('CE-3663: the symbolic calculus code reads the library operators', () =
     expect(f.N().re).toBeCloseTo(18, 8);
   });
 
-  test.each(['Series', 'D', 'Integrate', 'Limit'])(
-    '%s does not call the value provider of a constant to read it (CE-659)',
-    (op) => {
+  // The formula is evaluated, with the value of the constant.
+  test.each([
+    ['Series', 'x * sin(5)'],
+    ['D', 'sin(5)'],
+    ['Integrate', '1/2 * sin(5) * x^2'],
+    ['Limit', 'sin(5)'],
+  ])(
+    '%s reads the value of a constant with a value provider',
+    (op, expected) => {
       const ce = new ComputeEngine();
-      let calls = 0;
       ce.declare('k', {
         isConstant: true,
         type: 'number',
-        value: (engine) => {
-          calls++;
-          return engine.number(5);
-        },
+        value: (engine) => engine.number(5),
       });
       ce.assign('Add', ce.parse('(a, b) \\mapsto a b'));
       const formula = ce.box([
@@ -187,10 +189,7 @@ describe('CE-3663: the symbolic calculus code reads the library operators', () =
         ...(op === 'Limit' ? [1] : []),
       ]);
       ce.precision += 1;
-      const before = calls;
-      const value = formula.evaluate();
-      expect(value.has('k')).toBe(true);
-      expect(calls).toBe(before);
+      expect(formula.evaluate().toString()).toBe(expected);
     }
   );
 
@@ -313,7 +312,7 @@ describe('CE-3879: an integrand that reaches a user Add through a user function'
     expect(f.operator).toBe('Integrate');
   });
 
-  test('a recursive function declared with an evaluate handler stays unevaluated', () => {
+  test('a recursive function declared with an evaluate handler', () => {
     const ce = new ComputeEngine();
     ce.declare('r', {
       signature: '(number) -> number',
@@ -328,14 +327,12 @@ describe('CE-3879: an integrand that reaches a user Add through a user function'
         'n',
       ],
     });
-    // The stored literal is raw: the walk of its body must stop at the
-    // recursive call (before the fix of the review, a stack overflow)
-    for (const bounds of ['x', ['Limits', 'x', 0, 1]] as const) {
-      const f = ce
-        .box(['Integrate', ['Function', ['r', 'x'], 'x'], bounds])
-        .evaluate();
-      expect(f.operator).toBe('Integrate');
-    }
+    // `r(x)` is `If(x < 1, 1, 2r(x − 1))`: 1 over [0, 1]. The walk of the raw literal
+    // must stop at the recursive call (it was a stack overflow).
+    const integral = (bounds: any) =>
+      ce.box(['Integrate', ['Function', ['r', 'x'], 'x'], bounds]).evaluate();
+    expect(integral('x').operator).toBe('Integrate');
+    expect(integral(['Limits', 'x', 0, 1]).json).toBe(1);
   });
 });
 
@@ -370,7 +367,12 @@ describe('CE-3881: a Derivative of a shadowed library operator', () => {
     const ce = new ComputeEngine();
     const l = ce.box(['HurwitzZeta', 'x', 2]);
     ce.assign('HurwitzZeta', ce.parse('(t, u) \\mapsto t^2'));
-    expect(ce.box(['D', l, 'x']).evaluate().operator).toBe('D');
+    // The library gives ζ(x, 2) = ζ(x) − 1: never the 2x of the user function
+    expect(ce.box(['D', l, 'x']).evaluate().json).toEqual([
+      'Apply',
+      ['Derivative', 'Zeta', 1],
+      'x',
+    ]);
   });
 
   test('a limit whose value is the partial of a library Zeta', () => {

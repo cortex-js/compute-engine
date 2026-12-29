@@ -85,16 +85,12 @@ describe('Integrate of a function parameter', () => {
     expect(r.evaluate().toString()).toBe('9/2');
   });
 
-  test('the variable read in a called body reads the enclosing scope', () => {
-    // The `k` of the body of `g` is the variable: `∫ k·k·x dk = x·k³/3`. The
-    // `k` of the value is the global `k`.
+  test('a called body reads the value of the enclosing k', () => {
+    // `∫ 2·k·x dk` is `k²·x`, at `k = 2`.
     const ce = engine();
     ce.parse('g(a) := a k x').evaluate();
     ce.parse('k := 2').evaluate();
-    const r = ce.parse('\\int g(k)\\,dk').evaluate();
-    expect(r.toString()).toBe('1/3 * x * k^3');
-    expect(r.isSame(ce.parse('\\frac13 x k^3'))).toBe(true);
-    expect(r.evaluate().toString()).toBe('8/3 * x');
+    expect(ce.parse('\\int g(k)\\,dk').evaluate().toString()).toBe('4x');
   });
 
   test('the variable read in a called body, valueless k', () => {

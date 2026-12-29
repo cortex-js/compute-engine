@@ -13,16 +13,20 @@ import type { Expression } from '../../../src/compute-engine';
 type Route = 'parse' | 'box';
 
 const PARSED: Record<string, string> = {
-  call: '\\int_0^1 g(x)\\,dx',
-  sum: '\\int_0^1 (g(x)+1)\\,dx',
-  product: '\\int_0^1 x g(x)\\,dx',
+  'call': '\\int_0^1 g(x)\\,dx',
+  'sum': '\\int_0^1 (g(x)+1)\\,dx',
+  'product': '\\int_0^1 x g(x)\\,dx',
   'free coefficient': '\\int_0^1 a g(x)\\,dx',
 };
 
 const BOXED: Record<string, unknown> = {
-  call: ['Integrate', ['g', 'x'], ['Limits', 'x', 0, 1]],
-  sum: ['Integrate', ['Add', ['g', 'x'], 1], ['Limits', 'x', 0, 1]],
-  product: ['Integrate', ['Multiply', 'x', ['g', 'x']], ['Limits', 'x', 0, 1]],
+  'call': ['Integrate', ['g', 'x'], ['Limits', 'x', 0, 1]],
+  'sum': ['Integrate', ['Add', ['g', 'x'], 1], ['Limits', 'x', 0, 1]],
+  'product': [
+    'Integrate',
+    ['Multiply', 'x', ['g', 'x']],
+    ['Limits', 'x', 0, 1],
+  ],
   'free coefficient': [
     'Integrate',
     ['Multiply', 'a', ['g', 'x']],
