@@ -1597,19 +1597,22 @@ function isRecursiveUserFunction(fn: Expression): boolean {
   const literal = userFunctionLiteral(fn) ?? holdFunctionLiteral(fn);
   if (name === undefined || literal === undefined || !isFunction(literal))
     return false;
-  // Another function can have the same name: the parameter `f` of two functions.
+  // Another function can have the same name: the parameter `f` of two functions. A
+  // symbol with no definition (`F` in `G(F, x)`, read before `F` has one) is read by
+  // its name.
   const definition = definitionOfCallee(fn);
   return reaches(
     literal.op1,
     () => false,
     (callee) =>
-      callee.symbol === name && definitionOfCallee(callee) === definition
+      callee.symbol === name &&
+      [definition, name].includes(definitionOfCallee(callee))
   );
 }
 
 /** The definition that the name `callee` of a function is bound to, or the name
  * when it has none. */
-const definitionOfCallee = (callee: Expression): unknown =>
+const definitionOfCallee = (callee: Expression) =>
   callee.operatorDefinition ?? callee.valueDefinition ?? sym(callee);
 
 /** Whether `expr` has a subexpression that is the same as `node`. */
