@@ -607,3 +607,41 @@ describe('A formula reads the names of its place, and its operator the variable'
     ['limit((floor(x)^2 + 3*floor(x))/(2*x^2 + 1), x, oo)', '1/2'],
   ]);
 });
+
+describe('The variable of an operator in a list, a matrix or a local function', () => {
+  check([
+    [
+      'function g(p) { [jacobianMatrix(p*x, [x, y]) for x in 2..3] }\ng(x)',
+      '[[4,0],[6,0]]',
+    ],
+    [
+      'function mk(c) { (x, y) => [c*x*y, x] }\nlet f = mk(x)\nfunction g(x, y) { jacobianMatrix(f, [x, y]) }\ng(2, 3)',
+      '[[12,4],[1,0]]',
+    ],
+    [
+      'function k(q, z) { limit(q*t, t, z) }\nfunction g(p, x) { limit(k(p, x)*u, u, x) }\ng([1, 2], [3, 4])',
+      '[9,32]',
+    ],
+    [
+      'function g(m) { [integrate(k*t*z*s, (t, 0, 1), (s, 0, m)) for k in 1..2] }\ng(t)',
+      '[1/8 * z,1/4 * z]',
+    ],
+    [
+      'function i(p) { integrate(if u > 1/2 { p*u } else { p }, (u, 0, 1)) }\ni([1, 2])',
+      '[7/8,7/4]',
+    ],
+    // The local function runs with the `x` of `g`, which is 7.
+    [
+      'function g(x) { let f = z => x^2*z; let r = x => D(f(1)*x, x); r }\ng(7)(2)',
+      '49',
+    ],
+    [
+      'function g(c) { let f = z => { let w = z; D(w*x^3*c, x) }; D(f(x), x) }\ng(m)',
+      '12m * x^2',
+    ],
+    [
+      'function g(p) { (f => [D(f(k*t*p), t) for k in 1..2])(z => t*z) }\ng(t)',
+      '[3t^2,6t^2]',
+    ],
+  ]);
+});
