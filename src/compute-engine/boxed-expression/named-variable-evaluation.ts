@@ -337,7 +337,7 @@ function withRecursiveCalls(
     if (ops.some(callsRecursiveFunction)) return x;
     const call = x.engine.function(x.operator, ops);
     if (!callsRecursiveFunction(call)) return call;
-    const name = x.engine.temporaryName('call', e);
+    const name = x.engine.temporaryName('call', e, ...calls.map(([n]) => n));
     calls.push([
       name,
       x.operatorDefinition?.lazy
@@ -411,7 +411,7 @@ function withNames(
   const withoutViews = (x: Expression): Expression => {
     if (!isFunction(x)) return x;
     if (lazyViewActivationOf(x) !== undefined) {
-      const name = ce.temporaryName('view', e);
+      const name = ce.temporaryName('view', e, ...views.keys());
       views.set(name, x);
       return ce.symbol(name);
     }

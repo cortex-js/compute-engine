@@ -22,6 +22,10 @@ describe('A function that uses an operator is composed with itself', () => {
     [`${PICARD}P(P(P(t => 1)))(z)`, '1/6 * z^3 + 1/2 * z^2 + z + 1'],
     // A recursion that has no end leaves the operator unevaluated.
     ['r(n) = n*r(n - 1)\nD(r(x), x)', 'Apply(Derivative(r, 1), x)'],
+    [
+      'r(n) = n*r(n - 1)\nD([r(x), r(2x)], x)',
+      '[Apply(Derivative(r, 1), x),2Apply(Derivative(r, 1), 2x)]',
+    ],
     ['r(n) = n*r(n - 1)\nintegrate(r(x), (x, 0, 1))', 'int_(0)^(1)(r(x) dx)'],
     ['r(t, n) = if n < 1 { 1 } else { t*r(t, n - 1) }\nD(r(x, 5), x)', '5x^4'],
   ]);
