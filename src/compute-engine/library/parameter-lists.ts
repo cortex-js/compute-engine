@@ -196,12 +196,3 @@ export function writesList(e: Expression, tuples = true): boolean {
   if (e.operator === 'Tuple') return tuples;
   return e.ops.some((op, i) => mapsOperand(e, i) && writesList(op, tuples));
 }
-
-/** A formula for one element of the lists that it maps over
- * (`splitLongLists()`). */
-export type SplitFormula = {
-  /** The formula with a name in the place of each list. */
-  element: Expression;
-  /** The lists, which have the same number of elements, with their names. */
-  lists: ReadonlyArray<{ name: string; list: Expression }>;
-};
