@@ -1,7 +1,7 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 
-// A factored polynomial is solved factor by factor when the polynomial route
-// cannot give all of its roots.
+// A polynomial with repeated factors, which the polynomial route cannot solve
+// completely, has all of its distinct roots.
 
 jest.setTimeout(60_000);
 
@@ -236,7 +236,8 @@ describe('SOLVE A FACTORED POLYNOMIAL WITH REPEATED FACTORS', () => {
       const factors: string[] = [];
       for (let k = 1 + random(3); k > 0; k--) {
         const [base] = pool.splice(random(pool.length), 1);
-        factors.push(`${base}^{${random(5) === 0 ? 30 : 2 + random(5)}}`);
+        // At least 3: a square times `a` is a quadratic, which has a formula
+        factors.push(`${base}^{${random(5) === 0 ? 30 : 3 + random(4)}}`);
       }
       factors.splice(
         random(factors.length + 1),
@@ -248,4 +249,76 @@ describe('SOLVE A FACTORED POLYNOMIAL WITH REPEATED FACTORS', () => {
     }
     expect(failures).toEqual([]);
   }, 200_000);
+
+  // The unknown can hold a value, for example a root found earlier: it does
+  // not change the roots
+  const solveAssigned = (latex: string, x: number) => {
+    const ce = new ComputeEngine();
+    ce.assign('x', x);
+    return ce.parse(latex).solve('x') as ReadonlyArray<any> | null;
+  };
+
+  test.each<[string, number, number[]]>([
+    ['x-1=0', 1, [1]],
+    ['x^2-1=0', 1, [1, -1]],
+    ['x^2-5x+6=0', 2, [2, 3]],
+    ['(x-1)(x-2)=0', 2, [1, 2]],
+    ['\\sin(x)=0', 0, [0, Math.PI]],
+    ['e^x-1=0', 0, [0]],
+    ['7(x-6)^5=0', 6, [6]],
+    ['(x-1)^{40}(x-2)^{40}=0', 2, [1, 2]],
+  ])('%s with x := %d', (latex, x, expected) => {
+    expectRoots(solveAssigned(latex, x), reals(...expected));
+  });
+
+  test('the Solve operator with x assigned a root', () => {
+    const solveOperator = (x?: number) => {
+      const ce = new ComputeEngine();
+      if (x !== undefined) ce.assign('x', x);
+      return ce
+        .box(['Solve', ce.parse('x^2-5x+6=0').json, 'x'])
+        .evaluate()
+        .toString();
+    };
+    expect(solveOperator(2)).toEqual(solveOperator());
+    expect(solveOperator(3)).toEqual(solveOperator());
+  });
+
+  test('random factored polynomials with x assigned a root (seeded)', () => {
+    let seed = 20261229;
+    const random = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const failures: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      const pool = [-20, -7, -3, -1, 0, 1, 2, 4, 6, 50];
+      const roots: number[] = [];
+      let latex = `${[1, 3, -3, 7][random(4)]}`;
+      for (let k = 1 + random(3); k > 0; k--) {
+        const [r] = pool.splice(random(pool.length), 1);
+        roots.push(r);
+        latex += `(x-(${r}))^{${random(5) === 0 ? 30 : 1 + random(6)}}`;
+      }
+      latex += '=0';
+      const x = roots[random(roots.length)];
+      try {
+        expectRoots(solveAssigned(latex, x), reals(...roots));
+      } catch {
+        failures.push(`${latex} with x := ${x}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  }, 200_000);
+
+  test('a factor that is zero, with x assigned a root of another', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 0);
+    ce.assign('x', 1);
+    expect(ce.parse('a(x-1)^2(x-2)=0').solve('x')).toBeNull();
+  });
+
+  test('a(x-1) = 0 with a := 0 is unchanged', () => {
+    expect(solveWith('a(x-1)=0', 0)).toEqual([]);
+  });
 });
