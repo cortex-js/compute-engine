@@ -214,6 +214,18 @@
 
 ### Resolved Issues
 
+- **A Jacobian matrix in a function takes every variable at its value, also
+  where an argument of the function has the name of a variable** (CE-5293). With
+  `function g(x, p) { jacobianMatrix([p*y, 1+x], [x, y]) }`, `g(3, x^2)` was
+  `[[6y,x^2],[1,0]]` and is now `[[6y,9],[1,0]]`. With
+  `function g(x, y) { jacobianMatrix([x^2*y, x], [x, y]) }`, `g(y, x)` was
+  `[[3y^2,3x^2],[1,1]]` and is now `[[2x * y,y^2],[1,0]]`. A matrix that names a
+  function and no variables, `jacobianMatrix(F)`, in an `if` that is decided after
+  the call, is now taken at the values of the variables too. A coefficient
+  declared with `let` is now read in every entry where an argument is put in: with
+  `let c = 5` and `function g(x, y) { jacobianMatrix(c*x*y, [x, y]) }`, `g(7, 8)`
+  was `[8c,7c]` and is now `[40,35]`.
+
 - **`N()` of `factorInteger` and `isSquareFree` with a fraction** gives the value.
   `N(factorInteger(12/35))` was a type error. The same applies to a function whose
   declared type has a `rational` parameter, such as `f: (rational) -> number`, and

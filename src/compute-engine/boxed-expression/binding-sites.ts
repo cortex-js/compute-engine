@@ -2016,22 +2016,51 @@ export function pointVariableNames(
   return result;
 }
 
+/** The names of the parameters of `system`, a function, the name of a function or
+ * a list of functions with the same parameters. `undefined` for a formula. */
+function systemParameterNames(
+  system: Expression | undefined
+): ReadonlySet<string> | undefined {
+  const functions = isFunction(system, 'List') ? system.ops : [system];
+  let result: string[] | undefined;
+  for (let f of functions) {
+    const seen = new Set<string>();
+    while (isSymbol(f) && !seen.has(f.symbol)) {
+      seen.add(f.symbol);
+      // A name in a held list has no binding yet.
+      const def = f.isCanonical
+        ? undefined
+        : f.engine.lookupDefinition(f.symbol);
+      const operator = isOperatorDef(def) ? def.operator : f.operatorDefinition;
+      const held = isValueDef(def) ? def.value : f.valueDefinition;
+      // A value that a function of the host computes is not read.
+      if (held?._hasValueProvider) return undefined;
+      f = operator?._lambdaLiteral ?? (isValueDef(def) ? held?.value : f.value);
+    }
+    if (!isFunction(f, 'Function') || f.nops < 2) return undefined;
+    const names = f.ops.slice(1).map(functionLiteralParameterName);
+    if (names.includes('')) return undefined;
+    result ??= names;
+    if (names.join() !== result.join()) return undefined;
+  }
+  return result && new Set(result);
+}
+
 /**
  * The variables of the program that the value of `expr` is a function of: those
  * of `pointVariableNames()`, and the variables of a `JacobianMatrix`, which its
  * node does not bind. With no written variable, these are the parameters of the
- * function literal that the `JacobianMatrix` is given. `undefined` when there is
- * none, and when a variable of a `JacobianMatrix` is computed or is not written.
+ * functions that the `JacobianMatrix` is given (`systemParameterNames()`).
+ * `undefined` when there is none, and when a variable of a `JacobianMatrix` is
+ * computed or is not written.
  */
 export function resultVariableNames(
   expr: Expression
 ): ReadonlySet<string> | undefined {
   if (!isFunction(expr, 'JacobianMatrix')) return pointVariableNames(expr);
   const [system, spec] = expr.ops;
-  let variables: readonly Expression[] = [];
-  if (spec !== undefined)
-    variables = isFunction(spec, 'List') ? spec.ops : [spec];
-  else if (isFunction(system, 'Function')) variables = system.ops.slice(1);
+  if (spec === undefined) return systemParameterNames(system);
+  const variables = isFunction(spec, 'List') ? spec.ops : [spec];
   const names = variables.flatMap((v) => (isSymbol(v) ? [v.symbol] : []));
   return names.length === 0 || names.length !== variables.length
     ? undefined

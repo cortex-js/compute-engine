@@ -757,7 +757,9 @@ describe('CE-4797: a Jacobian matrix in an if that is decided after the call', (
     for (const [call, value] of [
       ['g(a, b)', '[[2a * b,a^2],[1,0]]'],
       ['g(x, y)', '[[2x * y,x^2],[1,0]]'],
-      ['g(x^2, x*y)', '[[3y * x^4,x^4],[1,0]]'],
+      // `x` and `y` are both variables, so the matrix `[[2x*y, x^2], [1, 0]]` is
+      // taken at the point `(x^2, x*y)`.
+      ['g(x^2, x*y)', '[[2y * x^3,x^4],[1,0]]'],
     ])
       expect(values(g, call)).toEqual([value, value]);
   });
@@ -769,6 +771,135 @@ describe('CE-4797: a Jacobian matrix in an if that is decided after the call', (
       `function g(x) { let y = 8; let r = ${matrix}; x = 1; r }`,
     ])
       expect(values(g, 'g(7)')).toEqual(['[[8,7],[1,0]]', '[[8,7],[1,0]]']);
+  });
+});
+
+// Each variable of the matrix is the variable of the function around it, in
+// every column, also where an argument of that function supplies its name.
+describe('CE-5293: the names of an argument that are variables of the matrix', () => {
+  const run = (source: string): string =>
+    executeEpsil(new ComputeEngine(), source).value!.toString();
+  // The value when `q` is 1 before the call, and when it gets 1 after.
+  const values = (source: string): string[] => {
+    const ce = new ComputeEngine();
+    const after = executeEpsil(ce, source).value!;
+    ce.assign('q', 1);
+    return [run(`let q = 1\n${source}`), after.evaluate().toString()];
+  };
+
+  test('the witnesses: an argument holds a variable of the matrix', () => {
+    expect(
+      run('function g(x, p) { jacobianMatrix([p*y, 1+x], [x, y]) }\ng(3, x^2)')
+    ).toBe('[[6y,9],[1,0]]');
+    expect(
+      run('function g(p, x) { jacobianMatrix(p, [x, y]) }\ng([x*y, x^2], 7)')
+    ).toBe('[[y,7],[14,0]]');
+  });
+
+  test.each([
+    'function g(x, y) { let f = (x, y) => [x*y, x]; if q > 0 { jacobianMatrix(f) } else { 0 } }',
+    'function F(x, y) { [x*y, x] }\nfunction g(x, y) { if q > 0 { jacobianMatrix(F) } else { 0 } }',
+    'function F(x: real, y: real) { [x*y, x] }\nfunction g(x, y) { if q > 0 { jacobianMatrix(F) } else { 0 } }',
+    'function A(x, y) { x*y }\nfunction B(x, y) { x }\nfunction g(x, y) { if q > 0 { jacobianMatrix([A, B]) } else { 0 } }',
+  ])('the witnesses: a function and no variable: %s', (g) => {
+    expect(values(`${g}\ng(7, 8)`)).toEqual(['[[8,7],[1,0]]', '[[8,7],[1,0]]']);
+  });
+
+  test('a function whose parameters are not those of the call', () => {
+    const g =
+      'function F(u, v) { [u*v, u] }\nfunction g(x, y) { if q > 0 { jacobianMatrix(F) } else { 0 } }';
+    expect(values(`${g}\ng(7, 8)`)).toEqual(['[[v,u],[1,0]]', '[[v,u],[1,0]]']);
+  });
+
+  test.each([
+    ['g(x, x^2)', '[[2x * y,x^2],[1,0]]'],
+    ['g(y, x^2)', '[[2y^2,y^2],[1,0]]'],
+    ['g(3, a*x^2)', '[[6a * y,9a],[1,0]]'],
+    ['g(3, a)', '[[0,a],[1,0]]'],
+  ])('%s', (call, value) => {
+    const matrix = 'jacobianMatrix([p*y, 1+x], [x, y])';
+    expect(run(`function g(x, p) { ${matrix} }\n${call}`)).toBe(value);
+    expect(
+      values(`function g(x, p) { if q > 0 { ${matrix} } else { 0 } }\n${call}`)
+    ).toEqual([value, value]);
+  });
+
+  test('two arguments that exchange the variables', () => {
+    expect(
+      values(
+        'function g(x, y) { if q > 0 { jacobianMatrix([x^2*y, x], [x, y]) } else { 0 } }\ng(y, x)'
+      )
+    ).toEqual(['[[2x * y,y^2],[1,0]]', '[[2x * y,y^2],[1,0]]']);
+  });
+
+  test.each([
+    ['function g(x, p) { jacobianMatrix(p*y, [x, y]) }', 'g(3, x^2)', '[6y,9]'],
+    [
+      'function g(p) { let x = 3; jacobianMatrix([p*y, 1+x], [x, y]) }',
+      'g(x^2)',
+      '[[6y,9],[1,0]]',
+    ],
+    [
+      'function g(x, p) { jacobianMatrix(jacobianMatrix(p*y^2, [x, y]), [x, y]) }',
+      'g(3, x^2)',
+      '[[2y^2,12y],[12y,18]]',
+    ],
+    [
+      'function g(x, y) { jacobianMatrix(if x > 0 { x*y } else { y }, [x, y]) }',
+      'g(-7, 8)',
+      '[0,1]',
+    ],
+    [
+      'function F(x, y) { [x*y, x] }\nfunction g(y) { [jacobianMatrix(F) for x in 1..2] }',
+      'g(8)',
+      '[[[8,1],[1,0]],[[8,2],[1,0]]]',
+    ],
+  ])('%s', (g, call, value) => {
+    expect(run(`${g}\n${call}`)).toBe(value);
+  });
+
+  // The names of a function that an argument holds are those of the caller.
+  test('a function of the caller that reads a name of a variable', () => {
+    expect(
+      run(
+        'function g(k, x) { jacobianMatrix([k(1)*x*y, y], [x, y]) }\ng(t => t + x, 3)'
+      )
+    ).toBe('[[y * (x + 1),3(x + 1)],[0,1]]');
+  });
+
+  test('a function whose body binds the name of its parameter', () => {
+    expect(
+      values(
+        'function F(x) { D(x^3, x) }\nfunction g(x) { if q > 0 { jacobianMatrix(F) } else { 0 } }\ng(3)'
+      )
+    ).toEqual(['[18]', '[18]']);
+  });
+
+  test('a variable that is not a parameter and has a value stays a symbol', () => {
+    const g = 'let y = 5\nfunction g(x) { jacobianMatrix([x*y^2], [x, y]) }';
+    expect(run(`${g}\ng(7)`)).toBe('[[y^2,14y]]');
+    expect(run(`${g}\ng(a)`)).toBe('[[y^2,2a * y]]');
+    expect(
+      run(
+        'let y = 5\nfunction g(x, p) { jacobianMatrix([p*y, 1+x], [x, y]) }\ng(3, x^2)'
+      )
+    ).toBe('[[6y,9],[1,0]]');
+  });
+
+  test('a derivative that has no formula keeps the point of the call', () => {
+    // The engine takes no derivative of a function with a local that is named
+    // and not called. The matrix must still say that it is taken at (3, 2).
+    expect(
+      run(
+        'function F(x, y) { let z = x*y; [z^2, x] }\nfunction g(x, y) { jacobianMatrix(F, [x, y]) }\ng(3, 2)'
+      )
+    ).toBe('[((x) => D((x) => F, x))|_(3),((y) => D((y) => F, y))|_(2)]');
+  });
+
+  test('a variable that the program assigned stays a symbol', () => {
+    expect(run('x = 5\njacobianMatrix([x^2*y, x], [x, y])')).toBe(
+      '[[2x * y,x^2],[1,0]]'
+    );
   });
 });
 

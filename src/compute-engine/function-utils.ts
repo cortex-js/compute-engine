@@ -7416,6 +7416,14 @@ function calculusAtArgument(
     ops = [inner.node, ...ops.slice(1)];
   } else if (params.length > 0)
     ops = withReceivingNodes(points, app, ops, params, values);
+  // The literal and the scopes around the node are found by the names that the
+  // node holds, so a matrix that names a function gets its variables written.
+  if (app.operator === 'JacobianMatrix' && ops.length === 1) {
+    const names = [...renamed].map((name) =>
+      ce.symbol(name, { canonical: false })
+    );
+    ops = [ops[0], ce._fn('List', names, { canonical: false })];
+  }
   let node = ops.every((op, i) => op === app.ops[i])
     ? app
     : ce.function(app.operator, ops, { scope: app.localScope });
@@ -8283,12 +8291,22 @@ function namesWrittenBy({ inFunctions = false } = {}): (
 
 /** Find a referenced name in a value, including the values of a dictionary.
  * `has()` walks the values of a dictionary (its keys are strings, not
- * symbols), with one visited set for the whole value. */
+ * symbols), with one visited set for the whole value.
+ *
+ * `JacobianMatrix(F)` references the parameters of the function `F`, its
+ * variables, although it does not write them (`resultVariableNames()`). */
 function hasReferencedName(
   expr: Expression,
   names: string | string[]
 ): boolean {
-  return expr.has(names);
+  const all = typeof names === 'string' ? [names] : names;
+  if (!expr.has(['JacobianMatrix', ...all])) return false;
+  return (
+    expr.has(all) ||
+    expr
+      .getSubexpressions('JacobianMatrix')
+      .some((e) => all.some((name) => resultVariableNames(e)?.has(name)))
+  );
 }
 
 /**
