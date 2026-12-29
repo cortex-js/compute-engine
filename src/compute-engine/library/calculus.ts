@@ -45,7 +45,6 @@ import type {
   SymbolDefinitions,
 } from '../global-types.js';
 import type { Type } from '../../common/type/types.js';
-import type { MathJsonExpression } from '../../math-json/types.js';
 import {
   functionResult,
   isNominalType,
