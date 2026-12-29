@@ -1994,8 +1994,8 @@ never rewritten: `xs |> f(y)` applies the *value* of `f(y)` to `xs`, exactly
 as if the pipe were not there.
 
 The variable of `solve`, `D`, `factor`, `series` and the polynomial functions
-can be left out, so `solve(x)` is already complete: it solves the expression
-`x`. Write the `_` to pipe an expression into one of these functions with a
+can be left out, so `solve(x)` is already complete, and `x^2 == 4 |> solve(x)` is
+a type error. Write the `_` to pipe an expression into one of these functions with a
 variable. Without it, `epsil check` warns
 ([`pipe-into-variable`](/epsil/errors/#pipe-into-variable)).
 

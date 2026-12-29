@@ -290,7 +290,7 @@ core	ApplyWhole	name:applyWhole	eager	unlisted	untested	(name: any, arguments: a
 core	ArbitraryConstant	name:arbitraryConstant	eager	unlisted	untested	(integer) -> number
 core	ArbitraryInteger	name:arbitraryInteger	eager	unlisted	untested	(integer) -> integer
 core	Arc	name:arc	eager	unlisted	untested	(any+) -> number
-core	AsFunction	name:asFunction	lazy	unlisted	untested	(any, string, list<integer>, boolean) -> function
+core	AsFunction	internal	lazy	unlisted	untested	(any, string, list<integer>, boolean) -> function
 core	AssertPresent	operator:?!	lazy	service	untested	(any) -> unknown
 core	Assign	operator::=	lazy	unlisted	untested	(expression | symbol, any) scope -> any
 core	Assume	name:assume	lazy	unlisted	untested	(any) scope -> string

@@ -330,116 +330,71 @@ function: `D(x^2)` is `D(x => x^2)`. An expression with `evaluate(e)` is held in
 - `map(h(x), L)` and a pipe stage `h(x)`, where `h` has no definition: the call `h(x)` is
   taken for a function that has no value yet. `D` and the other operators whose variable
   is a number read it as `x => h(x)`.
+- A function and a named variable together are an error, `D(t => t^2, x)`, but not when
+  the parameter has the name of the variable: `D(x => x^2, x)` is `2x`.
+- `map(limit(_, 2), [x^2])` is `[4]`: the value that takes the place of the slot is read
+  as a function. `let p = x^2; limit(p, 2)` is a type error.
+- A name of a rule is not counted as a parameter: with `let r = [Rule(x, 3)]`,
+  `x |> [r, t -> 0]` is `[x, Rule(t, 0)]`, and by the rule an error with two names,
+  `r` and `t`.
+- `D(evaluate(y)*t)` in a branch that is taken after the block of `y` has ended: the
+  value of `y` is lost, and the call is an error with two names. `D(evaluate(y)*t, t)`
+  keeps it. In an argument that a `hold` function keeps, a parameter in the `evaluate`
+  is the error `held-argument-reads-caller-local`.
+- The unknown of `solve([i + y == 3], [y, i])`, a free unknown with the name of a constant
+  (`i`, `e`, `Pi`): the system stays unevaluated. `limit(D(i^3, i), i, 2)` reads the inner
+  `i` as the constant and is `-3`.
 
-### What the code does for the earlier rule
+Known limitations (crafted, each with the result by the rule, then the result now):
 
-The rest of this section describes code that reads the caller's formula in the variable
-of an operator. It goes away for `D`, `integrate`, `limit`, `series`, `solve` and the
-numerical operators when they follow the rule above, which evaluates the formula
-before the operator looks for its variable.
+- `N(integrate(if t < 1 { [10,100]*t } else { t }, (t, 0, 2)))`: `[6.5, 51.5]`; `NaN`.
+- `g(x) = sum([x for x in [x, 1] if x > 1]); limit(t => g(t), 5)`: 5; 0. The filter leaves
+  out an element whose condition is not decided.
+- `function h(c) { let L = map(j => sum(D(c^2*s, c, s), (s, 1, 3)), 1..oo); c = 9; L[1] }`,
+  `h(s)`: `6s`; 54.
+- `r(n) = if n < 1 { 1 } else { 2*r(n - 1) }; integrate(r(x), (x, 0, 1))`: 1; unevaluated.
+  `N` of it is 1.
+- `r(n) = 2*r(n-1); D(r(1), x)`, a recursion that does not end: unevaluated; the recursion
+  error.
+- A derivative of a product of more than 24 different factors that hold the variable: the
+  product rule; unevaluated.
+- `g(f, n) = if n == 0 { solve(f(x) == 3, x) } else { g(z => f(z) + 1, n - 1) }`,
+  `g(z => z + x, 2)`: `[1/2]`; `[1 - x]`. The function applied in itself stays a call.
+- (asynchronous) `D(0*evaluate(f()), x)` with a host function `f` that has only an
+  asynchronous handler: `f` runs; it does not. The value 0 is right.
+- (MathJSON) `Return` in an `If` that is not decided, in the function given to `Limit` or
+  `Integrate`: unevaluated; the `return-in-expression-body` error.
+- (MathJSON) A raw replacement given to `replace()`: an `i` in it is the imaginary unit and
+  not the index of a sum around it, and `Add(a, 0)` in `Head(n)` is evaluated first, so
+  the bound is `"Add"`.
+- (MathJSON) The value of a parameter in a `D` that a lazy operator of the host holds: the
+  MathJSON of the result has the name of the parameter.
 
-#### The function forms
+#### Values that leave a call
 
-`D(f)`, `integrate(f)`, `integrate(f, a, b)`, `solve(f)`, `nSolve(f)`,
-`nIntegrate(f, a, b)`, `nLimit(f, a)` and `nd(f, a)` receive a function and name no
-variable. The function is an ordinary argument, and its parameter an ordinary
-local: with `g(p) = integrate(x => p*x, 0, 2)`, `g(x)` is `2x`. The three ways to
-give a function agree: a literal, a name, and a parameter that holds one.
+A formula is evaluated during the call, so its names have the values that they have
+there. A formula that has no closed form, or that waits for a condition, leaves the call
+with names of the call in it. The values of the parameters, the locals and the indexes
+are then put in their place, and the result is the one of the evaluation during the call
+(`bindingKeyedSubs()`, `function-utils.ts`):
 
-- `D(f)` and `integrate(f)` are functions. `D(f)` is `derivative(f)`, except that a
-  function of several variables is an error, because `D` does not say in which one.
-- The operands alone tell a function form from a formula with its variable
-  (`isFunctionForm()`, `boxed-expression/function-form.ts`): the canonical form of
-  a formula always holds the variable. A name followed by two operands,
-  `integrate(p, a, b)`, is decided by the value of `p` when it is evaluated: a
-  function has the bounds `a` and `b`, and a formula is integrated over `a` and `b`.
-- The handler applies the function to a variable with a temporary name, takes the
-  value of the operator on that formula, and makes the result a function again when
-  it is one (`withFunctionForms()`). The numerical operators sample the function
-  itself. When the formula behind a name in a literal written in the call has the name
-  of the parameter, each sample is an ordinary call of the literal
-  (`withNamedFunction()`, `library/calculus.ts`).
+- The variable that an operator names stays the name `x`, so the value of a parameter
+  is read in it, also in a returned list or in a branch that is decided later: with
+  `g(p) = if q > 0 { D(p*x, x) } else { 0 }`, `g(x^2)` is `3x^2` when `q` gets the value 1.
+- Any other name that the formula binds (an index, the parameter of a function literal, a
+  local of a block) gets another name when a value holds its name: with
+  `g(p) = D(sum(t*p, (x, 1, 2)), t)`, `g(t*x)` is `4t*x`, and with
+  `g(p) = limit(j => { let u = 3; u*p*j }, 2)`, `g(u*j)` is `6j*u`.
+- A derivative, a series or an indefinite integral whose variable gets a value is taken
+  at that value: with `g(p) = (u => [limit(D(u^2*k*t*p, u), t, 2) for k in 1..2])(5)`,
+  `g(t)` is `[40, 80]` and `g(t*u)` is `[300, 600]`.
 
-**When the substitution runs.** During the call, a parameter reads its value
-from the frame of the call. When a value leaves the call, `bindingKeyedSubs()`
-(`function-utils.ts`) puts the values in it, because the frame is gone. Both
-must give the same result. The substitution renames a binder that would capture
-a name of a value, except where the name is the variable of an operator of the
-first group (`closeFormula()`), also when a local takes its value
-(`snapshotRunVariables()`). A copy of a calculus node, made to rename an index around it, to bind an
-index that has the name of a variable of the program, or to put a value of an
-index or of a parameter in it (`keepWrittenFormulas()`), must keep
-the formula as written (`carryParameterFormula()`,
-`boxed-expression/quotation.ts`): `closeFormula()` reads it. So must the node that
-`closeFormula()` makes when the formula still waits for a parameter. The formula
-as written tells names apart by their spelling only, so a function literal that
-reads a name of the caller with the spelling of a variable of the formula is put
-in it with a temporary name (`withTemporaryNames()`, `function-utils.ts`), and
-the caller's name comes back when the formula is bound: with
-`g(p) = (f => [limit(f(k*t*p), t, 2) for k in 1..2])(z => t*z)`, `g(t)` is
-`[4t, 8t]`. A derivative, a series or an indefinite integral in the formula as
-written, whose variable is the parameter that gets a value, is taken at that value
-(`atReplacedVariables()`, same file), so it still reads the caller's formula in its
-variable: with `g(p) = (u => [limit(D(u^2*k*t*p, u), t, 2) for k in 1..2])(5)`,
-`g(t)` is `[40, 80]` and `g(t*u)` is `[300, 600]`. A name of a
-caller that is already in the formula keeps its meaning when a parameter or a local
-with its spelling gets its value. An operator inside
-another one reads the formula in the variables of both: the outer operator puts
-the values in the inner one (`spliceNestedFormulas()`,
-`boxed-expression/quotation.ts`), during the call and when a value leaves it. The
-index of a `Sum` or of another operator with indexes in the formula is not a
-variable of the operator: before the values are put in,
-`renameCapturingIndexes()` (`boxed-expression/quotation.ts`) gives another name to
-an index that has a name of a value below it, so with
-`g(p) = D(sum(t*p, (x, 1, 2)), t)`, `g(t*x)` is `4t*x`. The bounds of an index are
-outside its scope: in `D(sum(t, (p, 1, p)), t)`, the last `p` is the parameter. A
-function literal that the formula applies, `(j => j*t*p)(3)` or
-`3 |> (j => j*t*p)`, is a part of the formula (`appliedLiteral()`,
-`boxed-expression/quotation.ts`), and its parameter gets another name in the same
-way: with `g(p) = D((j => j*t*p)(3), t)`, `g(t*j)` is `6j*t`. So are the function
-literal given to an operator that only calls it (`map`, `reduce`, `filter`, …), the
-literal that another literal returns, and the literal of a function that a block
-declares or assigns (`isFormulaLiteral()`, same file). The statements of a
-block are a part of the formula too (`blockParts()`, same file), and a local of
-the block gets another name in the same way: with
-`g(p) = limit(j => { let u = 3; u*p*j }, 2)`, `g(u*j)` is `12u`. The values of a
-written dictionary are parts of the formula, and its keys are not names of it
-(`dictionaryParts()`, same file). A
-written `evaluate(...)` runs before the formula. The names that the value of a
-parameter or of a local gives to it are names of the caller, so an index, a parameter
-of a function literal or a local that has such a name gets another name first
-(`renameCapturingIndexes()`, `boxed-expression/quotation.ts`): with
-`g(p) = D(sum(t*evaluate(p), (x, 1, 2)), t)`, `g(t*x)` is `4t*x`. The operand itself
-cannot read a name that the formula binds: an index, the variable of a `for` loop, the
-parameter of a function literal, a local of a block, or a name that a `match` binds. The operator then stays
-unevaluated, and the `evaluate` does not run (`readsBoundName()`, same file, called by
-`formulaParts()`, `boxed-expression/prepare-quotation.ts`):
-`D(sum(t*evaluate(x), (x, 1, 2)), t)` has no value, and `D(sum(t*x, (x, 1, 2)), t)` is
-3. The names in the value of a variable of the program that the operand reads are names
-of the formula: with `a = x`, `evaluate(a)` in that sum has no value either. The form
-without a value holds the values that these variables have now
-(`withValuesInRequests()`, `boxed-expression/quotation.ts`), so a later assignment does
-not change it. The same applies to a name that the operand computes or releases from a
-quotation, which can be any name. That form gets no value later either: its operand is
-put in a `ReleaseHold`. So is an operand with a binder that would capture one of the
-values. `ND`, `NIntegrate` and `NLimit` do not follow this
-rule: an `evaluate` in their operand can read an index. The
-variable of the operator, and that of an operator inside the formula, are not names
-that the formula binds in this sense: with
-`h(p) = limit(limit(u*t*evaluate(p), u, 3), t, 2)`, `h(t)` is 12 and `h(u*t)` is 36.
-The call also stays unevaluated where a name must change and cannot: a name that a
-`match` binds, and an index next to a computed name or to a quotation that
-`ReleaseHold` releases, which would not follow it. A
-parameter that the formula assigns is not read as a formula. A parameter or a
-local of the body can have a name of the formula too: with
-`g(p) = { let r = k => D(D(k*u*t*p, u), t); r(3) }`, `g(k*t)` is `6k*t`. The
-symbolic rules tell variables apart by their names, so
-`withValuesOfSharedNames()` (`boxed-expression/quotation.ts`) puts the value 3 in
-place of the `k` of the body. A name stays when its value has a variable of the
-operator or is a list, when the formula assigns the name, and in a value that
-leaves the call. To
-test a change, compare the element of a returned list, of a `map` and of a
-returned function with the same body evaluated during the call.
+A function that the formula calls runs before the operator looks for its variable, and an
+`x` that is left in its value is the variable, as for a formula: with
+`g(f) = solve(f(x) == 3, x)`, `g(z => z + x)` is `[3/2]`.
+
+To test a change, compare the element of a returned list, of a `map` and of a returned
+function with the same body evaluated during the call.
 
 **The variable of a `bind` parameter.** With `hold dd(e, bind v) = D(e, v)`, the
 call `dd(x^3, x)` binds `x` in its own scope, and its body runs with that `x` in
@@ -493,38 +448,12 @@ stays as written when a held argument has an effect, when the value names the
 variable of a calculus operator around the call, and when the parameter is in an
 operand that `expand` or `Latex` keeps as written.
 
-Where the engine does not follow the rule, that is a defect, not an exception:
-CE-5131 (a derivative in a list with a function that reads a name of the caller
-with the spelling of its variable), CE-5133 (the same name in a function that
-`map` or a pipe applies), CE-5225 (the same name in a function that a local function
-calls), CE-5227 (the same name in a function that a written `evaluate` calls), CE-5229
-(the same name in a `findRoot` that runs after the call), CE-5231 (a `solve` that
-runs after the call, with a function that reads its unknown), CE-5145 (a double integral
-in a list, with the outer variable in an argument that is an inner bound), CE-4925 (`factor` and
-`partialFraction` of two names with one spelling), CE-4769 (a written
-`evaluate` in an applied literal in a numerical operand),
-CE-5117 (a `match` in the operand), CE-4198 (a numerical operand whose
-variable has a type, or with several statements), CE-4202 (a formula and a
-function in one operand), CE-5099 (a `{dict: …}` of MathJSON in the operand),
-CE-5101 (a list or a record of functions as the whole operand), CE-5103 (a function
-literal in a written list or tuple), CE-5105 (a member call), CE-5107 (a function of
-the caller in a returned list, or called by its name), CE-5115 (a list argument
-in a series of a list, a condition times a number, an integral of a condition, or a
-block with a local), CE-5347
-(a pipe into a `table` that has only its iterators), CE-4909 (a limit of a literal that calls a function of
-its block), CE-4917 (a list argument times a written list), CE-4919 (a limit or
-an integral at a list, in a written list or a called function inside another
-operator), CE-4415 (a `limit` of a literal in a numerical operand), CE-5111
-(an argument that has the name of a parameter of the literal, and that takes the
-place of the variable), CE-5137 (a derivative in an applied literal in a list, of a
-function that reads the caller's names), CE-5139 (the same function in an applied
-literal in a derivative), CE-5143 (an argument of a literal around a list that has the
-name of an outer variable), CE-5175 (a call of a function with a `bind` parameter in
-the argument of another one that adds over the same variable), CE-5177 (a local
-variable in the argument of a function with a `bind` parameter), CE-5179 (a list
-argument in a limit of a call of such a function), CE-5181 (an argument of such a
-function with a name that has a value), CE-5183 (a parameter in the operand of
-`expand` in the argument of such a function).
+Known defects of this part: CE-4925 (`factor` of two names with one spelling), CE-5347 (a
+pipe into a `table` that has only its iterators), and, for a function with a `bind`
+parameter, CE-5175 (its call in the argument of another one that adds over the same
+variable), CE-5177 (a local variable in its argument, in a list), CE-5181 (an argument with
+a name that has a value) and CE-5183 (a parameter in the operand of `expand` in its
+argument).
 
 ### A delayed result can contain names from two calls
 
@@ -760,13 +689,8 @@ curried function). The unknowns of such a callee are not read as the
 parameters of a shorthand function literal, which would make the answer change
 when `g` gets a value (`isHeldCallee()` in `function-utils.ts`; user decision
 2026-10-09). A callee with a known type that is not a function still uses the
-shorthand: `Apply(x + 1, 2)` is `3`. One exception: a `D`, a `Series`
-or an `Integrate` of a function with no variable written is held too, alone or
-in an expression with no other free name. It stays unevaluated and its free
-names are coefficients, so `D(j ↦ a·j)(3)` and `(2·D(j ↦ a·j))(3)` keep the `a`
-and the 3. An expression with a free name outside of the `D` is a shorthand
-function of its names: `(x² + D(j ↦ 2j))(3)` is `9 + D(j ↦ 2j)`
-(`isFormulaWithoutVariable()` in `quotation.ts`).
+shorthand: `Apply(x + 1, 2)` is `3`. `D(j ↦ a·j)` is a function, so `D(j ↦ a·j)(3)` is `a`,
+and `2·D(j ↦ a·j)` is a type error.
 
 `subs()` replaces only the free occurrences of a name: a name that a binder
 binds (the index of a `Sum`, a parameter of a `Function`, a local of a `Block`)
@@ -898,9 +822,14 @@ the evaluation in progress: two big operators that use the same index name
 can be evaluated at once (the asynchronous lane suspends one mid-loop), and
 each reads its own iteration.
 
-The operators that expect a function evaluate their formula first, as
-"Operators that expect a function" says: with `G := sin(x)`, `D(2G, x)` is
-`2cos(x)`, and with `k := 5`, `Integrate(k*x, Limits(x, 1, 3))` is 20.
+`D`, `Integrate`, `Limit`, `Series`, `JacobianMatrix`, `Solve` and `NSolve` evaluate
+their formula with no value for the variable that they name, as
+["Operators that expect a function"](#operators-that-expect-a-function) says. With
+`G := sin(x)`, `D(G, x)` is `cos(x)`, `D(2G, x)` is `2cos(x)` and `Integrate(G, x)` is
+`-cos(x)`. A chain of names is followed: with `H := x²` and `G := H`, `D(G, x)` is `2x`.
+With `c := x + 1`, `Integrate(c*x, Limits(x, 1, 3))` is `38/3`, and with `k := 5`,
+`Integrate(k*x, Limits(x, 1, 3))` is 20. With `const c = [x, 1]`,
+`Integrate(c*x, Limits(x, 0, 2))` is `[8/3, 2]`: the `x` of the list is the variable.
 
 A call in the integrand of a definite integral hides the points where the body
 of the function is infinite. The integral is computed with the body in place of
@@ -911,15 +840,11 @@ reads each name through its own binding (`withAssignedValues()`,
 `f(a) = Integrate(g(x), Limits(x, 0, 5))`, `f(7)` is `+oo`: the `a` of `g` is not
 the parameter of `f`.
 
-The caller supplies the values of explicit requests, in source order,
-before the operator binds the prepared formula. `ReleaseHold` splices
-syntax. With `h := Hold(x²)` and `x := 5`, `D(ReleaseHold(h), x)` is
-`2x`. An inserted name belongs to its nearest binder, so a sum over `x`
-inside the derivative binds an inserted `x`. Evaluate the whole sum
-first to use the sum's value instead. A nested quotation owns its own
-requests. Orders, bounds, point applications and numerical callbacks
-are value computations. Applying the result at a point or evaluating
-it later can therefore read assignments.
+With `f(p) = D(2p, x)`, `f(x²)` is `4x` when `x` has no value. With `x = 5` the argument
+is 25 before the call, and the result is 0. The variable slot holds a name: use
+`Evaluate` there to compute it. `ReleaseHold` inserts a quoted formula. The result is a
+formula in the variable, taken at its value: with `h := Hold(x²)` and `x := 5`,
+`D(ReleaseHold(h), x)` is 10.
 
 A formula that stays symbolic takes the values of the parameters, the locals and
 the index of the scope it leaves (`bindsWrittenVariable()`,
@@ -960,7 +885,7 @@ product (`withZeroProductsKept()`), because it shows that the limit is 0 for a
 generic value only: with `k := 0`, `t·ln(k)·sin(1/t)` has no limit at 0. In the
 closed form of a `Limit`, the product is then replaced with 0 when its value is
 a finite number (`foldFiniteZeroProducts()`, `library/calculus.ts`): the limit
-of `w*t` at 0 is `0` with `w = 3`, and the limit of `t*ln(k)` stays `0ln(k)`
+of `w*t` at 0 is `0` with `w = 3`, and the limit of `t*ln(k)` stays unevaluated
 with `k = 0`. A
 branch of an `If` or a `Which` with a condition that is not decided is evaluated
 again too (`foldBranches()`), so the derivative of `if r > 0 {k*sin(r)} else
@@ -979,16 +904,9 @@ branch that is not decided is kept, and so is an operator over the call of a
 function literal that was not made (`holdsLiteralCall()`), because its variable
 cannot be told from a name of the function.
 
-The replacement alone gives no value where the closed form for a general index
-divides by zero: `sin(k*r)/k` is not the integral of `cos(k*r)` for `k = 0`. When
-the closed form of an `Integrate` has no finite value for the values of the
-indices, the locals and the program constants that it reads
-(`lacksValueAtConstants()`, `library/integrate.ts`), the integral is computed again
-with these values in the integrand, so `[integrate(cos(k*r), r) for k in 0..1]` is
-`[r, sin(r)]`. In every other case a coefficient is a symbol during the
-integration. A variable of the program stays a symbol in the result, and so does a
-name that is the variable of an operator around the integral: with a local
-`k = 0`, `D(integrate(exp(k*r), r), k)` is not the derivative of `r`.
+The formula is evaluated during the call, so a coefficient has its value before the
+integration: `[integrate(cos(k*r), r) for k in 0..1]` is `[r, sin(r)]`. A coefficient with no
+value is a symbol, and so is a name that is the variable of an operator around the integral.
 
 The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
 variable of a formula that still has a request to run have no scope that binds
@@ -1014,60 +932,32 @@ they have the same name as the variable. A symbolic result can be
 evaluated again outside the operation. While assignments are hidden,
 the per-node evaluation cache must neither read nor store a result.
 
-`ND`, `NIntegrate` and `NLimit` retain their numerical callback lookup.
-A variable in a stored formula denotes the callback variable. With the
-same `G`, `ND(x ↦ G, 1)` gives `cos(1)`. A constant of a program or of a host
-(`const c = x + 1`) supplies its formula as a variable does. A constant of a
-library, and one whose value a function of the host computes, does not
-(`isOpaqueConstant()`). In [calculus.ts](../src/compute-engine/library/calculus.ts),
-the function is
-sampled with the names of the caller kept apart (`withNamedFunction()`).
+`ND`, `NIntegrate` and `NLimit` follow the same rule. With the same `G`, `ND(G, x, 1)` is
+`cos(1)`, `ND(G, 1)` is a type error, and in `ND(x ↦ G, 1)` the parameter is not the `x` of
+`G`. While a sample has a name with no value, the operator stays unevaluated.
 Iteration keeps the lexical reading, so `Σ_{x=1}^{3} G` gives
 `3sin(x)`.
 
-For `Solve` and `NSolve`, a bare first name supplies its value once in
-the caller unless the name is an explicit unknown. Parameters also
-supply their values inside equations and systems. With `x := 5`,
-`Solve(Evaluate(x), x)` solves the constant equation and gives `[]`.
-Each of `Solve(x, x)`, `Solve(x + 0, x)` and
-`Solve(ReleaseHold(Hold(x)), x)` gives `[0]`. The written root determines
-the rule before simplification. A name inserted by a splice stays literal.
+For `Solve` and `NSolve`, `x` is the unknown wherever it is: with `x := 5`, each of
+`Solve(x, x)`, `Solve(x + 0, x)` and `Solve(Evaluate(x), x)` gives `[0]`.
 
 When the unknown is omitted, the equation is a function of the one name written in
 it: `Solve(x^2 - 1)`. With `p := x^2 - 4`, `Solve(p)` is a type error and
 `Solve(p, x)` is `[2, −2]`. A bundled system can also supply its unknowns through
 `Element` constraints.
 
-The body of a called user function is read in the same way by `D`,
-`Integrate`, `Limit`, `Solve`, `NSolve` and the `solve()` method of an
-expression: a free symbol of the body with the name of the variable or of an
-unknown denotes it, whether or not the symbol has a value. With
-`g := a ↦ a·x²`, `D(g(2), x)` is `4x`, `∫_0^1 g(2) dx` is `2/3`,
-`lim_{x→3} g(2)` is `18` and `Solve(g(2) = 8, x)` is `[2, −2]`. With
-`h := a ↦ a − k`, `Solve(h(k) = 1, k)` is `[]`: the equation is `k − k = 1`.
-A name that the body binds (a parameter, a `Block` local, the index of a
-`Sum` of the body) is not read: with `f := t ↦ {x := t + 1; x²}`,
-`∫ f(2)·x dx` is `9x²/2`. A call of a function with no parameter is read the
-same way: with `f := () ↦ 3x²`, `∫ f() dx` is `x³`. The variable of a `D`, an
-`Integrate` or a `Limit` in the operand reads the body by name too:
-`∫_0^1 ∫_0^1 g(2)·y dx dy` with `g(2)·y` written as a call of
-`a ↦ a·x·y` is `1/2`. The body of a local function also gives the value of a
-parameter of the function around it: with
-`g(c) = { let f = z => z + c; integrate(f(x), (x, 0, 1)) }`, `g(x)` is the
-integral of `x + x`. The scope of the body of `f`, and of each block in it, can
-hold the binding of `c`, but does not bind it (`namesReadIn()`,
-`function-utils.ts`, and `ownBoundNames()`, `boxed-expression/utils.ts`). `D`
-uses the value of the called function when its body has several statements
-(`withEvaluatedCalls()`, `symbolic/derivative.ts`), and when the function calls
-itself (`recursiveCallValue()`): with
-`p(n) = if n <= 0 { 1 } else { x * p(n - 1) }`, `D(p(3), x)` is `3x²`. The
-derivative stays unevaluated when the recursion does not end, as in `D(p(k), x)`.
+A function that the formula calls runs as usual, with the names of the place where it was
+written, and an `x` with no value that is left in its result is the variable. With
+`g := a ↦ a·x²` and no value for `x`, `D(g(2), x)` is `4x`, `∫_0^1 g(2) dx` is `2/3` and
+`Solve(g(2) = 8, x)` is `[2, −2]`; with `x := 5`, `g(2)` is 50 and `D(g(2), x)` is 0. With
+`h := a ↦ a − k`, `Solve(h(k) = 1, k)` is `[]`: the equation is `k − k = 1`. With `c := x` and
+`f := z ↦ z + c`, `D(f(x) + c, x)` is 3. A body of several statements and a recursive
+function are run in the same way: with `p(n) = if n <= 0 { 1 } else { x * p(n - 1) }`,
+`D(p(3), x)` is `3x²`. `D(p(k), x)` stays unevaluated, because `k` has no value.
 
-The bare name of a function in `D(f, x)`, `Integrate(f, (x, 0, 1))` and
-`Series(f, x)` is the formula `f(x)`, with one argument for each variable, also
-when `f` is a parameter or a local (`callOfFormulaName()`, `quotation.ts`). The
-function is not put in place of the name: a function literal written there is the
-formula itself, so `D(z ↦ 5z, x)` is 0. `Limit(f, 2)` takes the function.
+The bare name of a function in `D(f, x)`, `Integrate(f, (x, 0, 1))` and `Series(f, x)` is
+the formula `f(x)`, with one argument for each variable. A function literal with a named
+variable is an error, `D(z ↦ 5z, x)`, also when a parameter holds it.
 
 A constant that a program or a host declared is read in the same way as a
 variable (`isFormulaConstant()`, `boxed-expression/utils.ts`). A constant of the
@@ -1094,9 +984,7 @@ an alias (`let f = g`) is read as a call of `g` by these operators and by
 `D`, `Expand` and the polynomial operators: `D(f(2), x)` is `4x`. The value
 of the alias is read through the binding of `g` where the alias was
 assigned: in a function with a parameter `g`, `f(2)` is still a call of the
-global `g`. With `G := g(2)`, use `Evaluate(G)` to insert the stored
-value into a symbolic derivative, integral, limit, series or compound
-equation. `Solve(Evaluate(G) + x = 3, x)` is `[1, -3/2]`.
+global `g`. With `G := g(2)`, `Solve(G + x = 3, x)` is `[1, -3/2]`.
 The `solve()` method reads the value of
 a symbol only when the value reads an unknown, as a symbol or through a
 called body. A symbol operand is
@@ -1257,24 +1145,16 @@ After the handler, the roles are read again on the operands of its result, and
 each site, and each occurrence of the same name in the scope of the site, is
 bound to the binding of the operator (`bindBindingSites()`).
 
-The governing value rule is:
-
-> A bound variable is a pure symbol. Its type and in-scope assumptions apply,
-> but an assigned value of the same name does not. Free symbols resolve their
-> values in value positions. A formula reads ordinary parameters and a
-> single name supplying the formula. Its other free names remain literal.
-
-Some forms do not write their variable: `Limit(expr, point)`,
-`NLimit(expr, point)`, `NIntegrate(expr, a, b)`, `ND(expr, point)`,
-`Integrate(expr, Limits(Nothing, a, b))` (from `\int_a^b expr` with no `dx`),
-`D(expr)` and `Series(expr)`. For symbolic formulas, first insert the
-arguments and read a name that supplies the whole formula. Find the variable
-among the remaining symbols, assigned or unassigned. A constant (`Pi`), a library symbol, a function name,
-a symbol bound inside `expr`, and a symbol whose declared type, or the type of
-whose value, cannot hold a number (a list, a string, a boolean, a function) are
-not candidates. The variable is a bound variable that hides the assigned
-value: after `x := 4`, `\int_0^1 \sqrt{x}` is 2/3, and `D(x^3)` is `3x^2`.
-When nothing is assigned, the candidates are the unknowns of `expr`.
+The value rule is in
+["Operators that expect a function"](#operators-that-expect-a-function): a bound variable
+is a name with its type and its assumptions and no value, and the other names have their
+value. A form that names no variable, `Limit(expr, point)`, `NLimit(expr, point)`,
+`NIntegrate(expr, a, b)`, `ND(expr, point)`, `Integrate(expr, a, b)` (from `\int_a^b expr`
+with no `dx`), `D(expr)` and `Series(expr)`, reads `expr` as a function of the names
+written in it, assigned or not: after `x := 4`, `\int_0^1 \sqrt{x}` is 2/3 and `D(x^3)` is
+`x ↦ 3x^2`. A name whose value is a list counts too: with `L := [1, 2, 3]`,
+`Integrate(Sum(L)·t, 0, 1)` has the two names `L` and `t`, and is an error. So boxing before
+or after an assignment gives the same function.
 
 **EvaluateAt (CE-4090).** An explicit function keeps its parameters.
 For a compound expression, first use the unknowns. Only if that would
@@ -1292,57 +1172,14 @@ These [checks](../test/compute-engine/binding/apply-binder-variable-argument.tes
 concern numeric assignments. Whether to expand a stored formula inside
 a larger expression such as `e + 1` is a separate question (CE-4092).
 
-In `D(expr)` and `Series(expr)`, a function literal with a parameter writes its
-own variable, so its free names are never candidates: `D(j ↦ a·j)` stays
-unevaluated, and `D(j ↦ a·j, j)` is `a`. The same applies to a list or a tuple
-with such a literal, and to `D(D(j ↦ a·j))`. When such a formula leaves a
-function, it takes the values of the locals, as with a written variable: with
-`g(p) = { let q = p; D(j ↦ q·j) }`, `g(3)` is `D(j ↦ 3j)`.
-
-Boxing before or after an assignment gives the same result only when one of
-these is true for each assigned symbol of `expr`:
-
-- the assigned value is a number;
-- the symbol was declared, before boxing, with a type that cannot hold a
-  number (`list<integer>`, `string`, `function`).
-
-In other cases the two orders can differ. A symbol with no declared type has
-an unknown type at boxing, so it is a candidate: boxed before
-`L := [1, 2, 3]`, `Integrate(Sum(L)·t, Limits(0, 1))` takes `L` as its
-variable; boxed after, it takes `t`.
-
-An integral with no limits, `Integrate(expr)`, is not one of these forms. Its
-integrand is a function literal whose parameters are the unknowns of `expr`
-(`canonicalFunctionLiteral()`), and a symbol with an assigned value is not an
-unknown, so it is not a variable of the integral: after `x := 5`,
-`Integrate(x^2)` has no parameter and stays unevaluated, where
-`Integrate(x^2, Limits(Nothing, 0, 1))` is 1/3 and `D(x^3)` is `3x^2`. Write
-the variable (`Integrate(x^2, x)`) to integrate in a symbol with a value. A
-hold function that receives the integral reads it in the scope of the caller
-(`heldIntegrandLiteral()` in `function-utils.ts`), so a local of a function
-with a value is not a variable either: `hold id(e) = e; function f(x) {
-id(Integrate(x^2)) }; f(5)` gives `Integrate(Function(Block(25)))`.
-
-The variable of a definite limit of `Integrate` that names no variable is
-bound in the integrand, as a written variable is: it is not an unknown of the
-integral. So in `\int_0^1\int_0^1 xy`, the inner integral binds `x` and the
-outer one takes `y`.
-
-The canonical form of `Integrate` writes the variable in each limit, definite or
-not (`nameIntegralLimits()` in `binding-sites.ts`): `\int_0^1 \sqrt{x}` is
-`Integrate(Function(√x, x), Limits(x, 0, 1))`. The names of the parameters of a
-function literal are written before the operands are bound, so the scope of the
-integral binds them in the bounds too. A later step reads the variable in the
-limit and does not look for it again. `Nothing` stays in a canonical limit in
-these cases:
-
-- the integrand does not depend on the variable (`\int_0^1 \pi`), or has fewer
-  parameters than the integral has limits: the integrand is a constant over that
-  limit;
-- the integrand is a single name, or a call whose function is not known, which
-  can supply the formula at evaluation (`\int_0^1 x`, `\int_0^1 f(x)`);
-- a parameter of the literal is a destructuring pattern: the integral stays
-  unevaluated.
+The canonical form of an integral that names no variable keeps the function and the
+bounds: `\int_0^1 \sqrt{x}` is `Integrate(Function(√x, x), 0, 1)`. Without a differential,
+`\int_0^1 xy` is an error with two names, `\int_0^1 \pi` is a type error, and `\int_0^1 x`
+is the integral of the function `x`, so it stays unevaluated. Write `dx`:
+`\int_0^1\int_0^1 xy \,dx\,dy` is `1/4`. An integral that names its variable writes it in each
+limit: `Integrate(x^2, x, 0, 1)` is `Integrate(Function(x^2, x), Limits(x, 0, 1))`. The
+names of the parameters of a function literal are written before the operands are bound,
+so the scope of the integral binds them in the bounds of the later limits too.
 
 The forms that are not canonical keep their limits as written, and
 `implicitIntegralVariables()` in `binding-sites.ts` reads their variables.
@@ -1358,30 +1195,23 @@ product, an integral or a bound with an effect is evaluated as the integral is,
 so `N()` gives it its decimal value: the exact value of a long sum takes much
 more time.
 
-The names in the value of a name are names of the caller too, never the variable
-of an enclosing limit. With `a := 1 - x`, the integral of `1` for `x` from 0 to 1
-and `y` from 0 to `a` has no value, and is `-4` after `x := 5`. A function takes
-the variable as an argument: with `top := x ↦ 1 - x`, the bound `top(x)` gives
-`1/2`. When the body of the function also reads a global with the name of the
-variable (`h := t ↦ x + t` in the bound `h(x)`), the global must have a value:
-without one, the value `x + x` does not tell the two apart, and the integral
-stays unevaluated with that bound as written, also when the bound has an effect.
+With several named variables, the bound of a later limit is a formula in the earlier
+ones, as the integrand is: with `a := 1 - x`, the integral of `1` for `x` from 0 to 1 and `y`
+from 0 to `a` is `1/2`, also after `x := 5`. A function in the bound runs as usual: with
+`top := x ↦ 1 - x`, the bound `top(x)` gives `1/2`; with `h := t ↦ x + t`, the bound `h(x)` gives 1
+when `x` has no value, and `11/2` with `x := 5`.
 
 A parameter can have the name of a constant
 (`Integrate(Function(2i, i), Limits(Nothing, 0, 2))`). In the scope of the
 integral, `i` is the variable (`canonicalIntegralLimits()` in
 `library/integrate.ts`). Outside that scope, `i` is the imaginary unit.
 
-The value of `D`, of `Series` and of an indefinite `Integrate` is an expression
-in the variable, in the scope of the caller. When that scope reads the name as a
-constant that boxing replaces by its value (`holdUntil: 'never'`: `i`, `e`), no
-expression of the caller can hold the variable: `i^2` is `-1` there. The
-operator then stays unevaluated: `Integrate(2i, i)` and `D(i^3, i)` are their own values.
-A value that does not hold the variable is computed (`D(2i, i)` is `2`), and so
-is a value in a scope that binds the name: `(i ↦ D(i^3, i))(2)` is `12`. A call
-of a function with a `bind` parameter follows the same rule
-(`leavingBindScope()` in `multi-clause.ts`): with `hold h(e, bind v) = D(e, v)`,
-`h(i^3, i)` stays unevaluated.
+The value of `D`, of `Series` and of an indefinite `Integrate` is an expression in the
+variable, taken at the value that the name has around the operator. This is also so for a
+name that is a constant there: `D(i^3, i)` is `3i^2` at the imaginary unit, so `-3`, and
+`Integrate(2i, i)` is `-1`. In a scope that binds the name, the value is the one of the
+parameter: `(i ↦ D(i^3, i))(2)` is `12`. With `hold h(e, bind v) = D(e, v)`, `h(i^3, i)`
+stays unevaluated.
 
 A root of `Solve` or `NSolve` does not hold the unknown, so it has a value also
 when the name of the unknown is read as a constant (`i`, `e`, `Pi`):
@@ -1449,6 +1279,11 @@ of the evaluation (`withValueShield()`, `boxed-expression/utils.ts`;
 and the assumptions are kept, and nothing is written on the definition, so a
 shield can run inside a type derivation.
 
+The coefficients of a `Limit` have their values, each read through the binding of its
+occurrence and not by its name: with `a := 2`, the limit of `sin(a·t)/t` at 1 is `sin(2)`,
+and with `g(p) = { let k = 3; limit((p^2 - 9)/(t - 1), t, 1) }`, the `k` of `g(k*t)` has no
+value, and the limit stays unevaluated.
+
 ## Rebuilding a scoped node
 
 Any pass that rebuilds a node owning a local scope — `.subs()`, the
@@ -1468,12 +1303,10 @@ The scope of a pending formula (`Integrate(y, Limits(x, 0, i))`, whose
 integrand is a symbol) declares no variable: the variable is declared when the
 formula is known. A rebuild passes that scope too, and when the new operands
 make the formula known, the node is bound in the scope where it was written,
-in a new scope with the same parent (`isUnboundPendingScope()`,
-`operand-evaluation.ts`). The pending node keeps its empty scope, because each
+in a new scope with the same parent. The pending node keeps its empty scope, because each
 later call binds its own formula. The names of a replacement are names of the
 caller: `subs()`, `map()` and `replace()` bind a name of a replacement in the current
-scope first when it has another definition where the formula was written
-(`boundInCaller()`, `function-utils.ts`).
+scope first when it has another definition where the formula was written.
 
 A pass that runs BEFORE any scope exists — the partial `CanonicalForm[]`
 pipeline — cannot preserve a scope, so it owes the bound variables the

@@ -1,6 +1,12 @@
-import { loadIdentities, simplifyAntiderivative } from '../../../../../src/identities.js';
+import {
+  loadIdentities,
+  simplifyAntiderivative,
+} from '../../../../../src/identities.js';
 import { ComputeEngine } from '../../../../../src/compute-engine.js';
-import type { Expression, RuleSteps } from '../../../../../src/compute-engine/global-types.js';
+import type {
+  Expression,
+  RuleSteps,
+} from '../../../../../src/compute-engine/global-types.js';
 import { loadIntegrationRules } from '../../../../../src/integration-rules.js';
 import { compileRuleDocs } from '../../../../../src/compute-engine/rubi/compile.js';
 import { RubiDriver } from '../../../../../src/compute-engine/rubi/driver.js';
@@ -247,7 +253,11 @@ describe('loadIntegrationRules (Rubi integration rule driver)', () => {
         .spyOn(ce, 'function')
         .mockImplementation((op: any, ...rest: any[]) => {
           if (op === 'Integrate')
-            return { evaluate: () => { throw err; } } as any;
+            return {
+              evaluate: () => {
+                throw err;
+              },
+            } as any;
           return original(op, ...rest);
         });
       try {
@@ -403,8 +413,7 @@ describe('loadIntegrationRules (Rubi integration rule driver)', () => {
       }
       expect(sampled).toBeGreaterThan(0);
     };
-    test('∫1/(a+b·x⁴) dx', () =>
-      verify('\\frac{1}{a+b x^4}', { a: 2, b: 3 }));
+    test('∫1/(a+b·x⁴) dx', () => verify('\\frac{1}{a+b x^4}', { a: 2, b: 3 }));
     test('∫x²/(a+b·x⁴) dx', () =>
       verify('\\frac{x^2}{a+b x^4}', { a: 2, b: 3 }));
     test('∫(c+d·x²)/(a+b·x⁴) dx', () =>
@@ -441,11 +450,12 @@ describe('loadIntegrationRules (Rubi integration rule driver)', () => {
   // test if the loop comes back.
   test('∫(d+g·x²)/(√(f·x)·√(a+b·x²+c·x⁴)) dx closes in a small step budget', () => {
     const ce = new ComputeEngine();
-    loadIntegrationRules(ce, { timeLimitMs: HANG_GUARD_MS, stepBudget: 20_000 });
+    loadIntegrationRules(ce, {
+      timeLimitMs: HANG_GUARD_MS,
+      stepBudget: 20_000,
+    });
     const F = ce
-      .parse(
-        '\\int \\frac{d+g x^2}{\\sqrt{f x}\\sqrt{a+b x^2+c x^4}} \\, dx'
-      )
+      .parse('\\int \\frac{d+g x^2}{\\sqrt{f x}\\sqrt{a+b x^2+c x^4}} \\, dx')
       .evaluate();
     expect(F.has('Integrate')).toBe(false);
     expect(F.has('AppellF1')).toBe(true);
@@ -546,8 +556,7 @@ describe('loadIntegrationRules (Rubi integration rule driver)', () => {
     };
     test('∫1/(2+3sec x) dx (binomial denominator)', () =>
       verify('\\frac{1}{2+3\\sec x}'));
-    test('∫(2+3sec x)² dx (binomial power)', () =>
-      verify('(2+3\\sec x)^2'));
+    test('∫(2+3sec x)² dx (binomial power)', () => verify('(2+3\\sec x)^2'));
     test('∫1/(a+b·sec x) dx (symbolic params)', () =>
       verify('\\frac{1}{a+b\\sec x}', { a: 1.7, b: 0.6 }));
   });
@@ -573,8 +582,7 @@ describe('loadIntegrationRules (Rubi integration rule driver)', () => {
       verify('\\frac{x^2}{e^{4x}}'));
     test('∫e^(2x)(1+e^(2x))³ dx (binomial in eˣ)', () =>
       verify('e^{2x}(1+e^{2x})^3'));
-    test('∫1/(1+eˣ) dx (rational in eˣ)', () =>
-      verify('\\frac{1}{1+e^{x}}'));
+    test('∫1/(1+eˣ) dx (rational in eˣ)', () => verify('\\frac{1}{1+e^{x}}'));
   });
 
   describe('integrates hyperbolic integrands (Chapter 6)', () => {
@@ -963,9 +971,10 @@ describe('loadIntegrationRules (Rubi integration rule driver)', () => {
         .evaluate();
       expect(F.has('Integrate')).toBe(false);
       expect(F.toString()).toMatch(/CoshIntegral|SinhIntegral/);
-      verify('\\frac{1}{\\operatorname{arccosh}(1+2x^2)}', [
-        0.4, 0.7, 1.1, 1.6, 2.2,
-      ]);
+      verify(
+        '\\frac{1}{\\operatorname{arccosh}(1+2x^2)}',
+        [0.4, 0.7, 1.1, 1.6, 2.2]
+      );
     });
   });
 });
@@ -994,24 +1003,38 @@ describe('∫ 1/(2+3x⁴)² dx with the Rubi rules (1.1.3.2 #703)', () => {
 });
 
 describe('Rubi error functions and Fungrim special values', () => {
-  test.each(['Erf', 'Erfi', 'Erfc'])('affine %s and its quotient by x', (head) => {
-    const ce = rubiEngine();
-    const affine = ce.expr([head, ['Add', 1, ['Multiply', 2, 'x']]]);
-    const quotient = ce.expr(['Divide', [head, ['Multiply', 2, 'x']], 'x']);
-    for (const f of [affine, quotient]) {
-      const result = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
-      expect(result.has('Integrate')).toBe(false);
-      if (f === quotient) expect(result.has('HypergeometricPFQ')).toBe(true);
-      const at = (x: number) => result.subs({ x }).N().re;
-      for (const x of [-0.4, 0.3])
-        expect((at(x + 1e-5) - at(x - 1e-5)) / 2e-5)
-          .toBeCloseTo(f.subs({ x }).N().re, 7);
+  test.each(['Erf', 'Erfi', 'Erfc'])(
+    'affine %s and its quotient by x',
+    (head) => {
+      const ce = rubiEngine();
+      const affine = ce.expr([head, ['Add', 1, ['Multiply', 2, 'x']]]);
+      const quotient = ce.expr(['Divide', [head, ['Multiply', 2, 'x']], 'x']);
+      for (const f of [affine, quotient]) {
+        const result = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
+        expect(result.has('Integrate')).toBe(false);
+        if (f === quotient) expect(result.has('HypergeometricPFQ')).toBe(true);
+        const at = (x: number) => result.subs({ x }).N().re;
+        for (const x of [-0.4, 0.3])
+          expect((at(x + 1e-5) - at(x - 1e-5)) / 2e-5).toBeCloseTo(
+            f.subs({ x }).N().re,
+            7
+          );
+      }
     }
-  });
+  );
 
   test.each([
-    'Erf', 'Erfc', 'Erfi', 'FresnelS', 'FresnelC', 'ExpIntegralEi',
-    'LogIntegral', 'SinIntegral', 'CosIntegral', 'SinhIntegral', 'CoshIntegral',
+    'Erf',
+    'Erfc',
+    'Erfi',
+    'FresnelS',
+    'FresnelC',
+    'ExpIntegralEi',
+    'LogIntegral',
+    'SinIntegral',
+    'CosIntegral',
+    'SinhIntegral',
+    'CoshIntegral',
   ])('Chapter 8 moments, affine arguments and quotients of %s', (head) => {
     const ce = rubiEngine();
     const x = ce.symbol('x');
@@ -1038,26 +1061,35 @@ describe('Rubi error functions and Fungrim special values', () => {
     }
   });
 
-  test.each(['Erf', 'Erfc', 'Erfi'])('%s squares and Gaussian products', (head) => {
-    const ce = rubiEngine();
-    const x = ce.symbol('x');
-    const f = ce.function(head, [x.mul(2)]);
-    const g = ce.function('Exp', [x.pow(2).mul(head === 'Erfi' ? 4 : -4)]);
-    for (const integrand of [
-      ce.function(head, [x.mul(2).add(1)]).pow(2),
-      x.mul(f.pow(2)), x.pow(2).mul(f.pow(2)),
-      g.div(f.pow(2)), f.div(g), f.div(x.mul(g)),
-    ]) {
-      const p = ce.function('Integrate', [integrand, x]).evaluate();
-      expect(p.has('Integrate')).toBe(false);
-      for (const t of [-0.45, 0.23]) {
-        const at = (y: number) => p.subs({ x: y }).N().re;
-        const expected = integrand.subs({ x: t }).N().re;
-        const error = (at(t + 1e-5) - at(t - 1e-5)) / 2e-5 - expected;
-        expect(Math.abs(error)).toBeLessThan(1e-6 * Math.max(1, Math.abs(expected)));
+  test.each(['Erf', 'Erfc', 'Erfi'])(
+    '%s squares and Gaussian products',
+    (head) => {
+      const ce = rubiEngine();
+      const x = ce.symbol('x');
+      const f = ce.function(head, [x.mul(2)]);
+      const g = ce.function('Exp', [x.pow(2).mul(head === 'Erfi' ? 4 : -4)]);
+      for (const integrand of [
+        ce.function(head, [x.mul(2).add(1)]).pow(2),
+        x.mul(f.pow(2)),
+        x.pow(2).mul(f.pow(2)),
+        g.div(f.pow(2)),
+        f.div(g),
+        f.div(x.mul(g)),
+      ]) {
+        const p = ce.function('Integrate', [integrand, x]).evaluate();
+        expect(p.has('Integrate')).toBe(false);
+        for (const t of [-0.45, 0.23]) {
+          const at = (y: number) => p.subs({ x: y }).N().re;
+          const expected = integrand.subs({ x: t }).N().re;
+          const error = (at(t + 1e-5) - at(t - 1e-5)) / 2e-5 - expected;
+          expect(Math.abs(error)).toBeLessThan(
+            1e-6 * Math.max(1, Math.abs(expected))
+          );
+        }
       }
-    }
-  }, 30_000);
+    },
+    30_000
+  );
 
   test('Lambert W powers, polynomial weights and Jacobian factors', () => {
     const ce = rubiEngine();
@@ -1111,9 +1143,15 @@ describe('Rubi error functions and Fungrim special values', () => {
     const derivative = ce.function('D', [p, x]).evaluate();
     for (const t of [0.43, 0.89]) {
       const point = { x: t, n: 1.2 };
-      expect(derivative.subs(point).N().re).toBeCloseTo(f.subs(point).N().re, 9);
+      expect(derivative.subs(point).N().re).toBeCloseTo(
+        f.subs(point).N().re,
+        9
+      );
     }
-    checkPrimitive(ce, ce.function('LambertW', [x.pow(ce.number([1, 4])).mul(2)]).pow(-3));
+    checkPrimitive(
+      ce,
+      ce.function('LambertW', [x.pow(ce.number([1, 4])).mul(2)]).pow(-3)
+    );
   });
 
   test('Lambert W moments keep independent powers and scales symbolic', () => {
@@ -1135,7 +1173,10 @@ describe('Rubi error functions and Fungrim special values', () => {
     ]) {
       const primitive = ce.function('Integrate', [f, x]).evaluate();
       expect(primitive.has('Integrate')).toBe(false);
-      for (const params of [{ m: 0.25, p: 0.6, d: 2 }, { m: -2.5, p: 0.3, d: -3 }]) {
+      for (const params of [
+        { m: 0.25, p: 0.6, d: 2 },
+        { m: -2.5, p: 0.3, d: -3 },
+      ]) {
         const at = (t: number) => primitive.subs({ ...params, x: t }).N().re;
         for (const t of [0.43, 0.89]) {
           const y = f.subs({ ...params, x: t }).N().re;
@@ -1145,7 +1186,9 @@ describe('Rubi error functions and Fungrim special values', () => {
       }
     }
     for (const f of [w.pow(x), w.pow(p.add(x)), ce.One.div(d.add(w.mul(2)))])
-      expect(ce._integrationProvider!(f, 'x')?.has('Integrate') ?? true).toBe(true);
+      expect(ce._integrationProvider!(f, 'x')?.has('Integrate') ?? true).toBe(
+        true
+      );
   }, 30_000);
 
   test('the regular Lambert W primitive differentiates through Kummer M', () => {
@@ -1158,7 +1201,10 @@ describe('Rubi error functions and Fungrim special values', () => {
     const derivative = ce.function('D', [p, x]).evaluate();
     expect(derivative.has('Derivative')).toBe(false);
     for (const t of [0.43, 0.89])
-      expect(derivative.subs({ x: t }).N().re).toBeCloseTo(f.subs({ x: t }).N().re, 9);
+      expect(derivative.subs({ x: t }).N().re).toBeCloseTo(
+        f.subs({ x: t }).N().re,
+        9
+      );
   });
 
   test('half-integer powers over x keep rational coefficients', () => {
@@ -1166,10 +1212,15 @@ describe('Rubi error functions and Fungrim special values', () => {
     const x = ce.symbol('x');
     const w = ce.function('LambertW', [x]);
     const p = ce.function('Integrate', [w.sqrt().div(x), x]).evaluate();
-    const expected = w.sqrt().mul(2).add(w.pow(ce.number([3, 2])).mul(ce.number([2, 3])));
+    const expected = w
+      .sqrt()
+      .mul(2)
+      .add(w.pow(ce.number([3, 2])).mul(ce.number([2, 3])));
     expect(p.isSame(expected)).toBe(true);
     const f = w.sqrt().div(x.mul(w.add(1)));
-    expect(ce.function('Integrate', [f, x]).evaluate().isSame(w.sqrt().mul(2))).toBe(true);
+    expect(
+      ce.function('Integrate', [f, x]).evaluate().isSame(w.sqrt().mul(2))
+    ).toBe(true);
   });
 
   test('generalized exponential integral moments, including m + n = 0', () => {
@@ -1188,7 +1239,8 @@ describe('Rubi error functions and Fungrim special values', () => {
       e(0, x.mul(2).add(1)).div(x.mul(4).add(2).pow(2)),
       e(3, x.mul(2).add(1)).div(x.mul(4).add(3).pow(4)),
       e(-3, x.mul(2).add(1)).div(x.mul(4).add(3).pow(2)),
-      ce.function('ExpIntegralE', [ce.number([5, 2]), x.mul(2)])
+      ce
+        .function('ExpIntegralE', [ce.number([5, 2]), x.mul(2)])
         .div(x.mul(3).pow(ce.number([5, 2]))),
       ce.function('ExpIntegralE', [ce.number([1, 2]), x.mul(2)]).div(x.sqrt()),
     ])
@@ -1207,7 +1259,10 @@ describe('Rubi error functions and Fungrim special values', () => {
       x.pow(2).mul(shifted.pow(2)),
       shifted.div(x.pow(2)),
       shifted.div(x.pow(3)),
-      x.pow(2).mul(ce.E.pow(x.add(1))).mul(shifted),
+      x
+        .pow(2)
+        .mul(ce.E.pow(x.add(1)))
+        .mul(shifted),
       ce.E.pow(z).mul(ei).div(x.pow(3)),
       ce.E.pow(z.add(1)).mul(ei).div(x),
     ])
@@ -1226,9 +1281,10 @@ describe('Rubi error functions and Fungrim special values', () => {
     const ei = ce.function('ExpIntegralEi', [z]);
     for (const f of [ei, x.mul(ei), ei.div(x), ei.div(x.pow(3))])
       checkPrimitive(ce, f);
-    const f = x.mul(2).pow(ce.symbol('m')).mul(
-      ce.function('ExpIntegralEi', [z.mul(2)])
-    );
+    const f = x
+      .mul(2)
+      .pow(ce.symbol('m'))
+      .mul(ce.function('ExpIntegralEi', [z.mul(2)]));
     checkPrimitive(ce, f, { m: 0.5 });
 
     // A tiny exact q = m+1 still needs the second Ei term.
@@ -1246,10 +1302,18 @@ describe('Rubi error functions and Fungrim special values', () => {
     const x = ce.symbol('x');
     for (const f of [
       ce.function('ExpIntegralEi', [x.pow(2).add(x).ln().add(1)]).div(x),
-      ce.function('ExpIntegralEi', [x.mul(3)]).mul(ce.E.pow(x.mul(2))).div(x.pow(2)),
-      ce.function('ExpIntegralEi', [x.mul(2).add(1)]).mul(ce.E.pow(x.mul(2))).div(x),
+      ce
+        .function('ExpIntegralEi', [x.mul(3)])
+        .mul(ce.E.pow(x.mul(2)))
+        .div(x.pow(2)),
+      ce
+        .function('ExpIntegralEi', [x.mul(2).add(1)])
+        .mul(ce.E.pow(x.mul(2)))
+        .div(x),
     ])
-      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(true);
+      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(
+        true
+      );
   });
 
   function checkPrimitive(
@@ -1285,8 +1349,10 @@ describe('Rubi error functions and Fungrim special values', () => {
       const p = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
       expect(p.has('Integrate')).toBe(false);
       const at = (x: number) => p.subs({ x }).N().re;
-      expect((at(0.70001) - at(0.69999)) / 2e-5)
-        .toBeCloseTo(f.subs({ x: 0.7 }).N().re, 7);
+      expect((at(0.70001) - at(0.69999)) / 2e-5).toBeCloseTo(
+        f.subs({ x: 0.7 }).N().re,
+        7
+      );
     }
   });
 
@@ -1301,13 +1367,14 @@ describe('Rubi error functions and Fungrim special values', () => {
       checkPrimitive(ce, g(n).mul(y.pow(3)));
       checkPrimitive(ce, g(n).div(z.mul(2)));
     }
-    for (const n of [-3, 0, 2, 3])
-      checkPrimitive(ce, g(n).div(y.pow(4)));
+    for (const n of [-3, 0, 2, 3]) checkPrimitive(ce, g(n).div(y.pow(4)));
     checkPrimitive(ce, g(2).mul(x.pow(ce.number([1, 3]))));
     checkPrimitive(ce, g(2).mul(y.pow(ce.symbol('m'))), { m: -0.5 });
     checkPrimitive(ce, g(0.5).mul(z.mul(2).pow(2)));
     for (const f of [g(0).div(y), g(-2).mul(y.pow(0.5))])
-      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(true);
+      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(
+        true
+      );
   });
 
   test('logarithmic upper gamma, including q=0 and q=h', () => {
@@ -1336,18 +1403,27 @@ describe('Rubi error functions and Fungrim special values', () => {
       ce.function('PolyGamma', [ce.One, z]).mul(x.pow(2)),
     ])
       checkPrimitive(ce, f);
-    checkPrimitive(ce, ce.function('PolyGamma', [ce.symbol('n'), z]).mul(y.pow(3)), { n: 4 });
+    checkPrimitive(
+      ce,
+      ce.function('PolyGamma', [ce.symbol('n'), z]).mul(y.pow(3)),
+      { n: 4 }
+    );
 
     // Check the lowered orders both numerically and by cancellation
     // through the symbolic derivative ladder.
     for (const f of [
-      log.mul(y), log.mul(y.pow(2)), log.mul(y.pow(3)),
-      principal.mul(y), principal.mul(y.pow(2)),
+      log.mul(y),
+      log.mul(y.pow(2)),
+      log.mul(y.pow(3)),
+      principal.mul(y),
+      principal.mul(y.pow(2)),
     ]) {
       checkPrimitive(ce, f);
       const p = ce.function('Integrate', [f, x]).evaluate();
       expect(p.has('Integrate')).toBe(false);
-      expect(ce.expr(['D', p, 'x']).evaluate().sub(f).simplify().isSame(0)).toBe(true);
+      expect(
+        ce.expr(['D', p, 'x']).evaluate().sub(f).simplify().isSame(0)
+      ).toBe(true);
     }
   });
 
@@ -1368,7 +1444,9 @@ describe('Rubi error functions and Fungrim special values', () => {
       ce.function('PolyGamma', [x, z]),
       ce.function('LogGamma', [z]).div(x),
     ])
-      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(true);
+      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(
+        true
+      );
   });
 
   test('Fungrim expands the Rubi primitive at i on request', () => {
@@ -1379,12 +1457,23 @@ describe('Rubi error functions and Fungrim special values', () => {
     const value = primitive.subs({ x: ce.I });
     expect(value.has('PolyLog')).toBe(true);
     loadIdentities(ce, { topics: ['imaginary_unit'] });
-    const rules = ce.simplificationRules.filter((r) =>
-      typeof r === 'object' && r !== null && 'id' in r && r.id === 'fungrim:208da7'
+    const rules = ce.simplificationRules.filter(
+      (r) =>
+        typeof r === 'object' &&
+        r !== null &&
+        'id' in r &&
+        r.id === 'fungrim:208da7'
     );
     const expanded = value.replace(rules, { recursive: true })?.simplify();
-    expect(expanded?.isSame(ce.expr(['Subtract', ['Divide', ['Power', 'Pi', 2], 48],
-      ['Multiply', 'ImaginaryUnit', 'CatalanConstant']]))).toBe(true);
+    expect(
+      expanded?.isSame(
+        ce.expr([
+          'Subtract',
+          ['Divide', ['Power', 'Pi', 2], 48],
+          ['Multiply', 'ImaginaryUnit', 'CatalanConstant'],
+        ])
+      )
+    ).toBe(true);
   });
 });
 
@@ -1402,14 +1491,24 @@ describe('guarded Fungrim postprocessing', () => {
     expect(p.has('Pi')).toBe(false);
     for (const t of [0.3, 1.2]) {
       const at = (y: number) => p.subs({ a: 2, x: y }).N().re;
-      expect((at(t + 1e-5) - at(t - 1e-5)) / 2e-5)
-        .toBeCloseTo((2 + 2 * Math.cos(t)) ** 1.5 / t, 6);
+      expect((at(t + 1e-5) - at(t - 1e-5)) / 2e-5).toBeCloseTo(
+        (2 + 2 * Math.cos(t)) ** 1.5 / t,
+        6
+      );
     }
-    const shifted = ce.expr(['CosIntegral', ['Add', 'x',
-      ['Multiply', ['Rational', 1, 2], 'Pi'],
-      ['Multiply', ['Rational', 3, 2], 'Pi'],
-    ]]);
-    const expected = ce.expr(['CosIntegral', ['Add', 'x', ['Multiply', 2, 'Pi']]]);
+    const shifted = ce.expr([
+      'CosIntegral',
+      [
+        'Add',
+        'x',
+        ['Multiply', ['Rational', 1, 2], 'Pi'],
+        ['Multiply', ['Rational', 3, 2], 'Pi'],
+      ],
+    ]);
+    const expected = ce.expr([
+      'CosIntegral',
+      ['Add', 'x', ['Multiply', 2, 'Pi']],
+    ]);
     expect(simplifyAntiderivative(shifted).isSame(expected)).toBe(true);
   });
 
@@ -1419,12 +1518,19 @@ describe('guarded Fungrim postprocessing', () => {
     ce.declare('a', 'real');
     const x = ce.symbol('x');
     const kummer = ce.function('Hypergeometric1F1', [ce.One, ce.number(2), x]);
-    expect(simplifyAntiderivative(x.mul(kummer)).isSame(ce.E.pow(x).sub(ce.One))).toBe(true);
-    const transformed = ce.expr(['Multiply', ['Exp', 'x'],
-      ['Hypergeometric1F1', ['Subtract', 3, 'a'], 3, ['Negate', 'x']]]);
-    expect(simplifyAntiderivative(transformed).isSame(
-      ce.expr(['Hypergeometric1F1', 'a', 3, 'x'])
-    )).toBe(true);
+    expect(
+      simplifyAntiderivative(x.mul(kummer)).isSame(ce.E.pow(x).sub(ce.One))
+    ).toBe(true);
+    const transformed = ce.expr([
+      'Multiply',
+      ['Exp', 'x'],
+      ['Hypergeometric1F1', ['Subtract', 3, 'a'], 3, ['Negate', 'x']],
+    ]);
+    expect(
+      simplifyAntiderivative(transformed).isSame(
+        ce.expr(['Hypergeometric1F1', 'a', 3, 'x'])
+      )
+    ).toBe(true);
     const erf = ce.function('Erf', [x]);
     for (const [a, z, scale] of [
       [ce.Half, x.pow(2).neg(), ce.One],
@@ -1437,11 +1543,21 @@ describe('guarded Fungrim postprocessing', () => {
       expect(simplifyAntiderivative(product).isSame(erf)).toBe(true);
     }
     for (const f of [
-      kummer, kummer.mul(ce.symbol('a')), kummer.mul(x.sqrt()),
-      ce.expr(['Multiply', 'x', ['Hypergeometric1F1', 1, 2.000000000000001, 'x']]),
-      ce.expr(['Multiply', ['Exp', 'x'],
-        ['Hypergeometric1F1', ['Subtract', -1, 'a'], -1, ['Negate', 'x']]]),
-    ]) expect(simplifyAntiderivative(f)).toBe(f);
+      kummer,
+      kummer.mul(ce.symbol('a')),
+      kummer.mul(x.sqrt()),
+      ce.expr([
+        'Multiply',
+        'x',
+        ['Hypergeometric1F1', 1, 2.000000000000001, 'x'],
+      ]),
+      ce.expr([
+        'Multiply',
+        ['Exp', 'x'],
+        ['Hypergeometric1F1', ['Subtract', -1, 'a'], -1, ['Negate', 'x']],
+      ]),
+    ])
+      expect(simplifyAntiderivative(f)).toBe(f);
   });
 
   test('the optional Kummer reduction preserves the value at W(0)', () => {
@@ -1449,7 +1565,11 @@ describe('guarded Fungrim postprocessing', () => {
     loadIntegrationRules(ce, { postprocess: simplifyAntiderivative });
     const x = ce.symbol('x');
     const w = ce.function('LambertW', [x]);
-    const m = ce.function('Hypergeometric1F1', [ce.One, ce.number(2), w.mul(2)]);
+    const m = ce.function('Hypergeometric1F1', [
+      ce.One,
+      ce.number(2),
+      w.mul(2),
+    ]);
     const reduced = simplifyAntiderivative(w.pow(3).mul(m));
     expect(reduced.has('Hypergeometric1F1')).toBe(false);
     expect(reduced.subs({ x: 0 }).N().isSame(0)).toBe(true);
@@ -1457,13 +1577,19 @@ describe('guarded Fungrim postprocessing', () => {
     const compact = simplifyAntiderivative(factored);
     expect(compact.has('Hypergeometric1F1')).toBe(false);
     for (const t of [0, -0.2, 0.5])
-      expect(compact.subs({ x: t }).N().re).toBeCloseTo(factored.subs({ x: t }).N().re, 12);
+      expect(compact.subs({ x: t }).N().re).toBeCloseTo(
+        factored.subs({ x: t }).N().re,
+        12
+      );
     const f = w.pow(2).div(x.pow(2));
     const p = ce.function('Integrate', [f, x]).evaluate();
     expect(p.has('Hypergeometric1F1')).toBe(false);
     expect(p.has('Integrate')).toBe(false);
     const at = (t: number) => p.subs({ x: t }).N().re;
-    expect((at(0.50001) - at(0.49999)) / 2e-5).toBeCloseTo(f.subs({ x: 0.5 }).N().re, 7);
+    expect((at(0.50001) - at(0.49999)) / 2e-5).toBeCloseTo(
+      f.subs({ x: 0.5 }).N().re,
+      7
+    );
   });
 
   test('automatically reduces a closed primitive without installing identities', () => {
@@ -1475,7 +1601,9 @@ describe('guarded Fungrim postprocessing', () => {
     expect(integral.evaluate().isSame(expected)).toBe(true);
     const trace: RuleSteps = [];
     const f = ce.expr(['Gamma', ['Rational', 1, 2]]);
-    expect(ce._integrationProvider!(f, 'x', trace)?.isSame(expected)).toBe(true);
+    expect(ce._integrationProvider!(f, 'x', trace)?.isSame(expected)).toBe(
+      true
+    );
     expect(trace.at(-1)?.because).toBe('integrate.simplify');
     expect(ce.simplificationRules).toEqual(before);
     loadIntegrationRules(ce);
@@ -1483,11 +1611,17 @@ describe('guarded Fungrim postprocessing', () => {
     loadIntegrationRules(ce, { postprocess: () => ce.NaN });
     expect(ce._integrationProvider!(f, 'x')?.has('Gamma')).toBe(true);
     loadIntegrationRules(ce, {
-      postprocess: () => { throw new Error('rewrite failed'); },
+      postprocess: () => {
+        throw new Error('rewrite failed');
+      },
     });
     expect(ce._integrationProvider!(f, 'x')?.has('Gamma')).toBe(true);
     const cancel = new CancellationError({ cause: 'timeout' });
-    loadIntegrationRules(ce, { postprocess: () => { throw cancel; } });
+    loadIntegrationRules(ce, {
+      postprocess: () => {
+        throw cancel;
+      },
+    });
     expect(() => ce._integrationProvider!(f, 'x')).toThrow(cancel);
   });
 
@@ -1510,9 +1644,13 @@ describe('guarded Fungrim postprocessing', () => {
     const log = (x: string) => ce.expr(['Ln', ['Exp', x]]);
     const root = (x: string) => ce.expr(['Sqrt', ['Power', x, 2]]);
     expect(simplifyAntiderivative(log('t')).isSame(ce.symbol('t'))).toBe(true);
-    expect(simplifyAntiderivative(root('t')).isSame(ce.expr(['Abs', 't']))).toBe(true);
+    expect(
+      simplifyAntiderivative(root('t')).isSame(ce.expr(['Abs', 't']))
+    ).toBe(true);
     for (const e of [
-      log('z'), root('z'), ce.expr(['Arctan', ['Tan', 2]]),
+      log('z'),
+      root('z'),
+      ce.expr(['Arctan', ['Tan', 2]]),
       ce.expr(['Arctan', ['Tan', 't']]),
       ce.expr(['Arctan', ['Tan', ['Divide', 'Pi', 2]]]),
       ce.expr(['Gamma', 1.000000000000001]),
@@ -1521,7 +1659,9 @@ describe('guarded Fungrim postprocessing', () => {
     const a = ce.expr(['Arctan', ['Tan', 1]]);
     expect(simplifyAntiderivative(a).isSame(1)).toBe(true);
     const shifted = ce.expr(['Sin', ['Add', 't', 'Pi']]);
-    expect(simplifyAntiderivative(shifted).isSame(ce.expr(['Negate', ['Sin', 't']]))).toBe(true);
+    expect(
+      simplifyAntiderivative(shifted).isSame(ce.expr(['Negate', ['Sin', 't']]))
+    ).toBe(true);
     ce.angularUnit = 'deg';
     expect(simplifyAntiderivative(a)).toBe(a);
     expect(simplifyAntiderivative(shifted)).toBe(shifted);
@@ -1530,9 +1670,38 @@ describe('guarded Fungrim postprocessing', () => {
   test('leaves binders, unrelated expressions and oversized inputs alone', () => {
     const ce = new ComputeEngine();
     const g = ce.expr(['Gamma', 1]);
-    const large = ce.function('Add', Array.from({ length: 65 }, (_, i) =>
-      ce.function('Multiply', [g, ce.symbol('v' + i)])));
-    for (const e of [large, ce.expr(['Function', ['Gamma', 1], 'x']), ce.expr(['Cos', 'x'])])
+    const large = ce.function(
+      'Add',
+      Array.from({ length: 65 }, (_, i) =>
+        ce.function('Multiply', [g, ce.symbol('v' + i)])
+      )
+    );
+    for (const e of [
+      large,
+      ce.expr(['Function', ['Gamma', 1], 'x']),
+      ce.expr(['Cos', 'x']),
+    ])
       expect(simplifyAntiderivative(e)).toBe(e);
+  });
+});
+
+describe('An integrand whose value holds another function', () => {
+  // The value of `Gamma(1/2, z)` is `sqrt(pi)*Erfc(sqrt(z))`: the rules are tried on
+  // the value, then on the integrand as it is written.
+  test('integrates as it is written when its value has no integral', () => {
+    const ce = rubiEngine();
+    const f = ce.expr([
+      'Multiply',
+      ['Gamma', ['Rational', 1, 2], 'x'],
+      ['Power', 'x', 2],
+    ]);
+    const F = ce.expr(['Integrate', f, 'x']).evaluate();
+    expect(F.has('Integrate')).toBe(false);
+    const at = (e: Expression, x: number) => e.subs({ x }).N().re;
+    for (const x of [0.7, 2])
+      expect((at(F, x + 1e-4) - at(F, x - 1e-4)) / 2e-4).toBeCloseTo(
+        at(f, x),
+        6
+      );
   });
 });

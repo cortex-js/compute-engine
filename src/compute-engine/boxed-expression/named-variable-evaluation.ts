@@ -646,7 +646,9 @@ function* namedVariableSteps(
     head === 'Limit' &&
     !isNameOfFunction &&
     isSymbol(formula) &&
-    ![...variables.values()].some((x) => x.isSame(formula))
+    ![...variables.values()].some(
+      (x) => isSymbol(x) && isSymbol(formula, x.symbol)
+    )
   )
     return formula;
 
@@ -826,8 +828,9 @@ function* namedVariableSteps(
   const isPaired =
     ![...codeNames.values()].some((n) => formula.has(n)) ||
     !outside(() => writtenListOf(written));
-  // The integral of the formula as it is written, when its value has none: the terms of
-  // `sum(n*x^n, (n, 0, oo))` have integrals, and `If(|x| < 1, x/(1 - x)^2)` has not.
+  // The integral of the formula as it is written, when its value holds another function
+  // or a condition, and has no integral: the terms of `sum(n*x^n, (n, 0, oo))` have
+  // integrals, and `If(|x| < 1, x/(1 - x)^2)` has not.
   const integralOf = (formula: Expression): Expression | undefined => {
     if (head !== 'Integrate' || isWritten || !isFunction(written))
       return undefined;
@@ -835,8 +838,8 @@ function* namedVariableSteps(
     const value = valueAt(formula);
     if (!value.has('Integrate')) return value;
     if (
-      !written.has(['Sum', 'Product']) &&
-      !formula.has(['If', 'Which', 'When'])
+      !formula.has(['If', 'Which', 'When']) &&
+      !losesFunction(written, formula, names)
     )
       return value;
     // The `p` of `integrate(p, t)` can hold a formula in `t`.
@@ -1006,6 +1009,33 @@ function withoutOwnPoints(e: Expression): Expression {
     return withoutOwnPoints(bodyOf(e.op1));
   return withOperands(e, withoutOwnPoints);
 }
+
+const ARITHMETIC: ReadonlySet<string> = new Set([
+  'Add',
+  'Block',
+  'Divide',
+  'Multiply',
+  'Negate',
+  'Power',
+  'Root',
+  'Sqrt',
+  'Square',
+  'Subtract',
+]);
+
+/** Whether `value`, the value of `e`, has no call of a library function that `e` applies
+ * to a formula in `names`: `Gamma(1/2, x)` is `sqrt(pi)*Erfc(sqrt(x))`. */
+const losesFunction = (
+  e: Expression,
+  value: Expression,
+  names: string[]
+): boolean =>
+  isFunction(e) &&
+  e.has(names) &&
+  ((e.operatorDefinition !== undefined &&
+    !ARITHMETIC.has(e.operator) &&
+    !value.has(e.operator)) ||
+    e.ops.some((x) => losesFunction(x, value, names)));
 
 /** Whether `e` holds a call of a function of the program. */
 const callsFunction = (e: Expression): boolean =>

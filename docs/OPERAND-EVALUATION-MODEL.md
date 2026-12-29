@@ -239,9 +239,10 @@ quotation constructs the inner one and calls `tick` once.
   ends, the values of its parameters, locals and index replace these names
   in the formula, as they do in a closed form. With
   `f(a) = integrate(max(a, sin(x*w)), (x, 0, 1))`, `f(2)` is the integral
-  of `max(2, sin(x*w))`. A `D` or a `Series` with no variable written keeps
-  its names, since replacing one would choose the variable.
-  A pipe supplies its topic as a value in the formula slot. Polynomial operations resolve a requested
+  of `max(2, sin(x*w))`. A `D` or a `Series` with no variable written is a
+  function of the names written in it.
+  A pipe supplies its topic as a value in the formula slot, when a required argument is
+  missing: `x^3 |> D(x)` is a complete call, and a type error. Polynomial operations resolve a requested
   variable before shielding it. A constant result warrants no warning.
 - **Units (CE-3090).** A literal unit is excluded from variable reads,
   substitution, storage and scope exit. A computed unit is a read until
@@ -304,7 +305,7 @@ request to write.
 
 ### Other operators checked
 
-In contrast, `isUnindexedCollectionValue()` and the restriction checks
+In contrast, the restriction checks
 in `control-structures.ts` inspect a value to decide its shape. The
 operand already has a value role. They do not choose between a name and
 a value. Quotation, branches and loops still own when their contents run.
