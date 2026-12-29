@@ -4725,8 +4725,8 @@ function nIntegrateMultiple(
     let innerAbsSum = 0;
     let innerPositive = false;
     let innerNegative = false;
-    // Whether the integrand had an infinite value at the innermost level.
-    let infiniteHere = false;
+    // The last point where the integrand was infinite, at the innermost level.
+    let infiniteAt: number | undefined;
     const g = (t: number): number => {
       argv[slots[dim]] = t;
       outerVals[dim] = t;
@@ -4735,7 +4735,7 @@ function nIntegrateMultiple(
           sampling > 0 ? integrand.uncached(jsf)(...argv) : jsf(...argv);
         if (v === Infinity || v === -Infinity) {
           infiniteSample = true;
-          infiniteHere = true;
+          infiniteAt = t;
         }
         if (v > 0) innerPositive = true;
         if (v < 0) innerNegative = true;
@@ -4777,6 +4777,7 @@ function nIntegrateMultiple(
     // one it is vacuous (∞ · any inner bound), and would report ±∞ on an
     // otherwise good answer, so such a level propagates nothing extra.
     const span = Math.abs(upper - lower);
+    const bounded = Number.isFinite(span);
     directions[dim] =
       dim === 0 ? 1 : directions[dim - 1] * Math.sign(upper - lower);
     const innerDiverges = () => {
@@ -4846,20 +4847,33 @@ function nIntegrateMultiple(
       }
       return { estimate: NaN, error: NaN };
     }
-    // The integrand overflows on an infinite range, as `y·eˣ` does on `x > 0`.
+    // The integrand overflows on an infinite range, as `y·eˣ` does on `x > 0`,
+    // or on an interval of a finite one, as `eˣ` does on `0 < x < 800`. An
+    // integrand that is infinite at one point only (`|x − ½|^(−½)`) can have a
+    // finite integral.
     // When the innermost integrand is infinite on the tail, a finite
     // Monte-Carlo mean would be random (see `integrateRealPart`), and it would
     // be computed again at each outer node. The outermost level asks the exact
     // route before it samples the inner integrals, for the same reason.
-    if (
-      (dim === last ? infiniteHere : infiniteSample) &&
-      !Number.isFinite(gk.estimate) &&
-      !Number.isFinite(span)
-    ) {
+    const overflows = (): boolean => {
+      if (dim === last && bounded) {
+        // The quadrature leaves out the panels where the integrand is
+        // infinite, so its estimate can be finite.
+        const at = infiniteAt;
+        return (
+          at !== undefined &&
+          [-1e-6, 1e-6].every((x) => Math.abs(g(at + x * span)) === Infinity)
+        );
+      }
+      if (Number.isFinite(gk.estimate)) return false;
+      if (dim === last) return infiniteAt !== undefined;
+      return bounded ? overflow : infiniteSample;
+    };
+    if (overflows()) {
       overflow = true;
       innerDiverges();
       if (
-        (dim === last && tailReachesInfinity(g, lower, upper)) ||
+        (dim === last && (bounded || tailReachesInfinity(g, lower, upper))) ||
         (dim === 0 && firstPass && exactDivergence() !== undefined)
       ) {
         levelFailed();

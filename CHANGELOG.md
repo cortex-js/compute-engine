@@ -276,6 +276,12 @@
 
 ### Resolved Issues
 
+- **CE-5447: the numeric value of a double integral that overflows no longer runs
+  for minutes.** `N()` of the integral of `e^(x - y)` over `0 < y < x` gives `+oo`
+  in about a second. Where the integrand is too large for a float on a part of a
+  finite inner range and the integral is finite, the value is `NaN`; `evaluate()`
+  gives the exact value.
+
 - **An integral in a function called with a symbol that has the name of another
   parameter reads the right variable.** With
   `f(n, b) = Integrate(x^n, Limits(x, 1, b))`, the condition in the value of
