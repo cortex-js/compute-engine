@@ -283,6 +283,22 @@ export function activationOnLinks(
   return scope;
 }
 
+// The definitions that only a symbol holds, and no scope.
+const closedDefinitions = new WeakSet<object>();
+
+/** Record that no scope holds the definition `def` (`closedSymbol()`,
+ * `function-utils.ts`). */
+export function markClosedDefinition(def: object): void {
+  closedDefinitions.add(def);
+}
+
+/** Whether no scope holds the definition of the symbol `x`. Its name does not denote
+ * it, so a copy or a call by that name is another expression. */
+export function isClosedSymbol(x: Expression): boolean {
+  const def = x.valueDefinition;
+  return def !== undefined && closedDefinitions.has(def);
+}
+
 /** The scope around a node that was written in the scope `written` and is evaluated
  * on the links from `from`: the activation of `written`, or `from` when it has none on
  * these links. A value that a call receives or that a variable holds was written

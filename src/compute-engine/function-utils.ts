@@ -254,6 +254,7 @@ import {
   scopeActivation,
   scopeActivationTemplate,
   writtenScopeOf,
+  markClosedDefinition,
 } from './boxed-expression/ambient-chain.js';
 import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
 import { assignedNamesOf } from './boxed-expression/type-test-narrowing.js';
@@ -8443,6 +8444,45 @@ type ParameterSub = readonly [
   freeBinding?: BoxedDefinition,
 ];
 
+/** `subs` with each function value that reads a name which an operator in `expr` names
+ * as its variable replaced by a symbol that has the function as its value. A call of
+ * the function then reads the `t` of the program, as it does during the call: put in
+ * `D(f(t), t)`, the literal `z => t*z` would read the variable. */
+function withClosedFunctions(
+  expr: Expression,
+  subs: ReadonlyArray<ParameterSub>
+): ReadonlyArray<ParameterSub> {
+  if (!subs.some(([, , value]) => isFunction(value, 'Function'))) return subs;
+  const variables = new Set<string>();
+  eachNodeOnce(expr, (e) => {
+    if (!isFunction(e) || !namesItsVariable(e)) return;
+    for (const name of variableNamesOf(e.operator, e.ops) ?? [])
+      variables.add(name);
+  });
+  if (variables.size === 0) return subs;
+  return subs.map((sub): ParameterSub => {
+    const [binding, name, value, ambiguous, free] = sub;
+    if (
+      !isFunction(value, 'Function') ||
+      !hasReferencedName(value, [...variables])
+    )
+      return sub;
+    return [binding, name, closedSymbol(name, value), ambiguous, free];
+  });
+}
+
+/** A symbol `name` with the value `value`, in a scope of its own. */
+function closedSymbol(name: string, value: Expression): Expression {
+  const ce = value.engine;
+  const def = new _BoxedValueDefinition(ce, name, { type: value.type, value });
+  markClosedDefinition(def);
+  return ce._moduleSymbol(name, {
+    parent: null,
+    bindings: new Map([[name, { value: def }]]),
+    noAutoDeclare: true,
+  });
+}
+
 /**
  * `expr` prepared for the substitution of `subs` when it holds a numerical
  * operator whose variable was chosen at boxing, and the walk that chooses the
@@ -8630,6 +8670,7 @@ function bindingKeyedSubs(
   areCallVariables = false
 ): Expression {
   if (isConstructedQuotation(expr)) return expr;
+  subs = withClosedFunctions(expr, subs);
   const substituted = subs.filter((sub) => {
     const writes = parameterWrites(expr, sub, kept);
     // A closure reads the collection from its call frame. A second copy in
@@ -10059,7 +10100,7 @@ function captureAvoidingBinderVisitor(
         named.add(node.op1);
       named.add(node);
     }
-    const isNamed = named.has(node);
+    const isNamed = named.has(node) || callBoundNames(node).length > 0;
     if (calculus && isFunction(node) && isFunction(node.op1, 'Function'))
       formulas.add(node.op1);
     const mathematical = calculus || formulas.has(node);
@@ -10117,7 +10158,7 @@ function captureAvoidingBinderVisitor(
           free![i].has(name) &&
           shadowed?.has(sub[1]) !== true &&
           !isIdentity(sub, name) &&
-          (!isNamed || isFunction(sub[2], 'Function'))
+          !isNamed
       );
       if (capturing.length === 0) return false;
       return (
