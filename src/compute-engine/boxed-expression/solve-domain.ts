@@ -6,7 +6,7 @@ import {
   stripMissingFromType,
 } from '../../common/type/utils.js';
 import { checkDeadline } from '../../common/interruptible.js';
-import { isSubtype } from '../../common/type/subtype.js';
+import { isSubtype, provablyDisjoint } from '../../common/type/subtype.js';
 import {
   implicitCompile,
   implicitCompileNumeric,
@@ -147,12 +147,21 @@ function holdsNonEquation(
 
 /**
  * Whether `item` of a `Solve` equation list is a plain expression that is
- * read as `item = 0`: an expression of type `number` that is not an `Equal`.
- * The single-equation case uses the same test on its equation. A relation or
- * a predicate has type `boolean`, so it is not a plain expression.
+ * read as `item = 0`: an expression that is not an `Equal` and that can be a
+ * number. The type of `x - y - 1` is not only `number` when `x` and `y` have no
+ * type. A relation or a predicate has type `boolean`, so it is not a plain
+ * expression.
  */
 function isPlainEquationExpression(item: Expression): boolean {
-  return item.operator !== 'Equal' && item.type.matches('number');
+  return (
+    item.operator !== 'Equal' && !provablyDisjoint(item.type.type, 'number')
+  );
+}
+
+/** Whether the solver can find the roots of `eq`: an equation, or an expression read as
+ * `eq = 0`. */
+function isEquationOrExpression(eq: Expression): boolean {
+  return isFunction(eq, 'Equal') || isPlainEquationExpression(eq);
 }
 
 /**
@@ -1266,7 +1275,7 @@ function solveForSpecs(
         roots = common;
       } else if (
         complexUnknown &&
-        (isFunction(ceq, 'Equal') || ceq.type.matches('number')) &&
+        isEquationOrExpression(ceq) &&
         hasExponentialOf(ceq, names[0])
       ) {
         // The unknown is in an exponent: the root templates give only the
@@ -1283,7 +1292,7 @@ function solveForSpecs(
         if (result === undefined) return undefined;
         if (result.periodic && conditioned) return undefined;
         roots = result.roots;
-      } else if (isFunction(ceq, 'Equal') || ceq.type.matches('number')) {
+      } else if (isEquationOrExpression(ceq)) {
         // An equation (or a bare expression read as `= 0`): the same two
         // steps as `ceq.solve()`, with the candidate statistics kept. An
         // empty root list is a decision only in some cases, see
@@ -2764,7 +2773,7 @@ export function partialRootListReason(
   if (stats.undecided && roots.length > 0) return 'undecided';
   if (holdsShadowingCall(eq)) return 'non-invertible';
   if (stats.userRule && roots.length > 0) return undefined;
-  if (!isFunction(eq, 'Equal') && !eq.type.matches('number')) return undefined;
+  if (!isEquationOrExpression(eq)) return undefined;
   if (equationHasNonInvertibleHead(eq, unknown)) return 'non-invertible';
   // A trig function of a periodic argument (`sin(sin(x))`): the root finder
   // can give only a part of the roots (`hasNestedPeriodicHead()`). The list
@@ -4494,8 +4503,7 @@ function alternativeRootFamilies(
   const others: Expression[] = [];
   if (!isFunction(alternatives)) return undefined;
   for (const alt of alternatives.ops) {
-    if (!isFunction(alt, 'Equal') && !alt.type.matches('number'))
-      return undefined;
+    if (!isEquationOrExpression(alt)) return undefined;
     const stats = {
       candidates: false,
       undecided: false,

@@ -2709,17 +2709,14 @@ function functionOperand(
   return fn;
 }
 
-/**
- * The canonical form of `NIntegrate`, `NLimit` or `ND` (`operator`) with a named
- * variable: `NIntegrate(e, (x, a, b))`, `NLimit(e, x, a)` and `ND(e, x, a)` are
- * `operator(Function(e, x), Limits(x, …))`. `undefined` when the operands `ops`
- * name none.
- */
-function withVariableNamed(
-  ce: ComputeEngine,
-  operator: 'ND' | 'NIntegrate' | 'NLimit',
+type NumericalOperator = 'ND' | 'NIntegrate' | 'NLimit';
+
+/** The variable and the points that the operands `ops` of `operator`, as written or
+ * canonical, name: `x, a, b` in `NIntegrate(e, (x, a, b))` and `x, a` in `ND(e, x, a)`. */
+function numericalClause(
+  operator: NumericalOperator,
   ops: ReadonlyArray<Expression>
-): Expression | undefined {
+): Expression[] | undefined {
   const [e, spec] = ops;
   if (e === undefined || spec === undefined) return undefined;
   let clause: ReadonlyArray<Expression>;
@@ -2728,15 +2725,45 @@ function withVariableNamed(
     clause = spec.ops.filter((x) => !isSymbol(x, 'Nothing'));
   } else if (operator === 'NIntegrate' || ops.length < 3) return undefined;
   else clause = ops.slice(1);
-  const points = clause.slice(1);
+  if (clause.length < (operator === 'NIntegrate' ? 3 : 2)) return undefined;
   const x = writtenVariable(clause[0]);
-  if (points.length < (operator === 'NIntegrate' ? 2 : 1)) return undefined;
   if (!isRequest(x)) {
-    // `NLimit(f, a, 1)` is the limit of the function `f` at `a`, from above.
     if (!isSymbol(x) || x.canonical.isConstant) return undefined;
-    if (operator === 'NLimit' && !isFunction(spec) && denotesFunction(ce, e))
+    // `NLimit(f, a, 1)` is the limit of the function `f` at `a`, from above.
+    if (
+      operator === 'NLimit' &&
+      !isFunction(spec) &&
+      denotesFunction(e.engine, e)
+    )
       return undefined;
   }
+  return [x, ...clause.slice(1)];
+}
+
+/** The operand roles of `operator`: a named variable is a binder, as in `Integrate`. The
+ * operands are `undefined` when the operator is declared. */
+const numericalRoles =
+  (operator: NumericalOperator) => (ops: ReadonlyArray<Expression>) =>
+    (numericalClause(operator, ops) || ops[0] === undefined
+      ? operandRolesFrom([RAW_ROLE], CLAUSE_ROLE)
+      : operandRolesFrom([], RAW_ROLE))(ops);
+
+/**
+ * The canonical form of `NIntegrate`, `NLimit` or `ND` (`operator`) with a named
+ * variable: `NIntegrate(e, (x, a, b))`, `NLimit(e, x, a)` and `ND(e, x, a)` are
+ * `operator(Function(e, x), Limits(x, …))`. `undefined` when the operands `ops`
+ * name none.
+ */
+function withVariableNamed(
+  ce: ComputeEngine,
+  operator: NumericalOperator,
+  ops: ReadonlyArray<Expression>,
+  scope: Scope | undefined
+): Expression | undefined {
+  const [e] = ops;
+  const clause = numericalClause(operator, ops);
+  if (clause === undefined) return undefined;
+  const [x, ...points] = clause;
   const f =
     isSymbol(x) && !isFunction(e, 'Function')
       ? canonicalFunctionLiteralArguments(ce, [e, x], { liftedBody: true })
@@ -2747,7 +2774,10 @@ function withVariableNamed(
     f,
     ce._fn('Limits', [
       x,
-      ...points.map((p) => checkOperandType(ce, p, 'number')),
+      // The points are ordinary arguments, read around the operator.
+      ...ce._inScope(scope?.parent ?? undefined, () =>
+        points.map((p) => checkOperandType(ce, p, 'number'))
+      ),
       ...(points.length === 1 ? [ce.Nothing] : []),
     ]),
   ]);
@@ -2778,7 +2808,7 @@ function descriptorHoldsRequest(d: OperandDescriptor): boolean {
  * again.
  */
 function numericalEvaluation(
-  operator: 'ND' | 'NIntegrate' | 'NLimit',
+  operator: NumericalOperator,
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
 ): NonNullable<EvaluateHandlerOptions['inherited']> {
   const compute = evaluate;
@@ -4263,9 +4293,7 @@ volumes
           }
           // If every order is zero, retain one pair until evaluation.
           // Returning the body here would run it as ordinary code.
-          if (expanded.length === 1)
-            return ce._fn('D', [ops[0].canonical, ops[1]], { scope });
-          ops = expanded;
+          ops = expanded.length === 1 ? ops.slice(0, 2) : expanded;
         }
 
         // A variable `Subscript(x, 1)` is the symbol `x_1`
@@ -4280,10 +4308,7 @@ volumes
         // `\frac{\mathrm{d}(a+b)}{\mathrm{d}x}`, which parses back as the
         // second, so the first is rewritten to it here, and the round trip
         // keeps the tree (Tycho ledger row 391). A body of one statement is
-        // that statement; a block with locals stays a `Block`. A body that is
-        // a single symbol keeps the function literal: that is the canonical
-        // form of `\frac{\mathrm{d}f}{\mathrm{d}x}` itself (see
-        // `canonicalFunctionLiteralArguments` below).
+        // that statement; a block with locals stays a `Block`.
         if (
           ops.length >= 2 &&
           isFunction(ops[0], 'Function') &&
@@ -4304,8 +4329,7 @@ volumes
           // is a function value: unwrapping the outer literal would let the
           // inner parameter out of its binder when `evaluate` unwraps the
           // inner one.
-          if (!isSymbol(body) && !isFunction(body, 'Function'))
-            ops = [body, ...ops.slice(1)];
+          if (!isFunction(body, 'Function')) ops = [body, ...ops.slice(1)];
         }
 
         // With no variable, the operand is a function (`implicitFunction()`).
@@ -4340,7 +4364,8 @@ volumes
         if (ops.slice(1).some((o) => formulaOrder(o) !== undefined)) {
           const specs = ops.slice(1).map((o) => {
             if (!isFunction(o) || formulaOrder(o) === undefined) return o;
-            // The order is an ordinary argument, read around the derivative.
+            // The canonical pair is a list: a set has no first element. The order
+            // is an ordinary argument, read around the derivative.
             const order = ce._inScope(
               scope?.parent ?? undefined,
               () => o.op2.canonical
@@ -4360,27 +4385,7 @@ volumes
           return ce._fn('D', [fCall.canonical, ...vars], { scope });
         }
 
-        // If the first argument is already a function call (e.g., f'(x)
-        // parsed as ['D', ['f', 'x'], 'x']), use it directly rather than
-        // wrapping in Function(Block(...)).
-        const op0 = ops[0].canonical;
-        if (isFunction(op0) && op0.operator) {
-          return ce._fn('D', [op0, ...ops.slice(1)], { scope });
-        }
-
-        // A function literal holds only symbols as parameters, so a body
-        // with a variable `Subscript(x, k)` whose index is a symbol (`x_k` in
-        // the body of `\sum_{k=1}^{2}`) stays as it is. The sum puts the
-        // value of the index in each term, and the variable of the term is
-        // then the symbol `x_1`. Until then, `evaluate` leaves the
-        // derivative unevaluated, because the variable is not a symbol.
-        if (ops.slice(1).some((v) => isFunction(v, 'Subscript')))
-          return ce._fn('D', [op0, ...ops.slice(1)], { scope });
-
-        const f = canonicalFunctionLiteralArguments(ce, ops);
-        if (!f) return null;
-
-        return ce._fn('D', [f, ...ops!.slice(1)], { scope });
+        return ce._fn('D', [ops[0].canonical, ...ops.slice(1)], { scope });
       },
       ...calculusForms(
         'D',
@@ -4559,6 +4564,7 @@ volumes
       ],
       examples: ['ND(Sin(x), 1)', 'ND(x => x^3, 2)'],
       lazy: true,
+      operands: numericalRoles('ND'),
       signature: '(function, at:number) -> number | tuple | list<number>',
       parameters: [
         {
@@ -4602,11 +4608,11 @@ volumes
             : (declaredPointDerivativeType(result) ?? 'number');
         return BoxedType.forResult(engine.type(type), engine._typeResolver);
       },
-      canonical: (ops, { engine }) => {
+      canonical: (ops, { engine, scope }) => {
         // A `Return` in an operand has no function to end (ROADMAP CE-96).
         const returnError = canonicalWithEscapingReturn(engine, 'ND', ops);
         if (returnError) return returnError;
-        const named = withVariableNamed(engine, 'ND', ops);
+        const named = withVariableNamed(engine, 'ND', ops, scope);
         if (named) return named;
         const fn = functionOperand(engine, 'ND', ops[0]);
         if (!fn) return null;
@@ -5508,6 +5514,7 @@ volumes
       // to a live one. See `docs/RANDOMNESS-MODEL.md` §6.
       readsRandomFrame: true,
       lazy: true,
+      operands: numericalRoles('NIntegrate'),
       signature: '(function, lower:number, upper:number) -> number',
       examples: ['NIntegrate(Exp(-x^2), 0, 1)'],
       parameters: [
@@ -5526,7 +5533,7 @@ volumes
           sample: '1',
         },
       ],
-      canonical: (ops, { engine }) => {
+      canonical: (ops, { engine, scope }) => {
         // A `Return` in an operand has no function to end (ROADMAP CE-96).
         const returnError = canonicalWithEscapingReturn(
           engine,
@@ -5534,7 +5541,7 @@ volumes
           ops
         );
         if (returnError) return returnError;
-        const named = withVariableNamed(engine, 'NIntegrate', ops);
+        const named = withVariableNamed(engine, 'NIntegrate', ops, scope);
         if (named) return named;
         const [body, lower, upper] = ops;
         const fn = functionOperand(engine, 'NIntegrate', body);
@@ -6417,6 +6424,7 @@ volumes
       complexity: 5000,
 
       lazy: true,
+      operands: numericalRoles('NLimit'),
       signature: '(function, point:number, direction:number?) -> number',
       parameters: [
         {
@@ -6435,11 +6443,11 @@ volumes
           sample: '1',
         },
       ],
-      canonical: (ops, { engine }) => {
+      canonical: (ops, { engine, scope }) => {
         // A `Return` in an operand has no function to end (ROADMAP CE-96).
         const returnError = canonicalWithEscapingReturn(engine, 'NLimit', ops);
         if (returnError) return returnError;
-        const named = withVariableNamed(engine, 'NLimit', ops);
+        const named = withVariableNamed(engine, 'NLimit', ops, scope);
         if (named) return named;
         const [f, x, dir] = ops;
         const fn = functionOperand(engine, 'NLimit', f);

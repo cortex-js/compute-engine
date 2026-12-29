@@ -93,9 +93,9 @@ export function holdsNames(e: Expression): boolean {
 /** The names written in the canonical expression `e`, with or without a value: not a
  * constant, the name of a function, or a name that `e` binds. `parameters` are the
  * ones that have no value. */
-function namesOf(
+export function namesOf(
   e: Expression,
-  parameters: ReadonlyArray<Expression>
+  parameters: ReadonlyArray<Expression> = []
 ): string[] {
   const names = new Set(
     parameters.flatMap((x) => (isSymbol(x) ? x.symbol : []))

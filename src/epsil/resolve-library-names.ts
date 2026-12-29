@@ -3,7 +3,6 @@ import { selectorBody, endsInnerBracket } from './selector-syntax.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import {
   isNumberExpression,
-  isStringObject,
   operands,
   operator,
   stringValue,
@@ -16,10 +15,12 @@ import type { BoxedDefinition } from '../compute-engine/global-types.js';
 import type { Type } from '../common/type/types.js';
 import { typeToString } from '../common/type/serialize.js';
 
+import { namesOf } from '../compute-engine/boxed-expression/implicit-function.js';
+import { implicitVariableCandidatesAsWritten } from '../compute-engine/boxed-expression/implicit-variable-rule.js';
 import {
-  implicitVariableCandidates,
-  implicitVariableCandidatesAsWritten,
-} from '../compute-engine/boxed-expression/implicit-variable-rule.js';
+  namesKnownVariable,
+  namesNoVariable,
+} from '../compute-engine/boxed-expression/named-variable.js';
 import {
   ANONYMOUS_SLOT_NAMES,
   freeAnonymousSlots,
@@ -230,57 +231,42 @@ const VARIABLE_GROUP_HEADS = new Set([
   'Triple',
 ]);
 
-/**
- * The operators that choose an implicit variable for their first operand
- * when the call does not write one, with the rule of
- * `canonicalImplicitLimitFunction()` (`library/calculus.ts`): `Limit(f, a)`
- * and `Limit(f, a, direction)`, `NLimit(f, a)`, `ND(f, x)` and
- * `NIntegrate(f, lower, upper)`. The variable is visible in the first
- * operand only: the other operands (the point, the bounds) read their names
- * from outside the call. A `Limit` whose second operand is its variable
- * (`Limit(f, x, a)`) gets its site from `VARIABLE_OPERAND_POSITIONS`, and
- * the implicit rule is then not used.
- */
-const IMPLICIT_VARIABLE_OPERATORS: ReadonlySet<string> = new Set([
+/** The operators that read their first operand as a function of one variable when the
+ * call names no variable (`docs/SCOPING-MODEL.md`, "Operators that expect a
+ * function"). */
+const ONE_VARIABLE_OPERATORS: ReadonlySet<string> = new Set([
+  'D',
+  'Integrate',
   'Limit',
-  'NLimit',
   'ND',
   'NIntegrate',
+  'NLimit',
+  'NSolve',
+  'Series',
+  'Solve',
 ]);
 
+/** `node` without its requests: `evaluate(k)` reads `k` outside the function. */
+function withoutRequests(node: MathJsonExpression): MathJsonExpression {
+  const head = operator(node);
+  if (head === '') return node;
+  if ((canonicalLibraryName(head) ?? head) === 'Evaluate') return 0;
+  // A node with no request stays the same node: the sites of a nested call are kept for
+  // its node.
+  const ops = operands(node);
+  const kept = ops.map(withoutRequests);
+  if (kept.every((x, i) => x === ops[i])) return node;
+  return { ...(node as object), fn: [head, ...kept] } as MathJsonExpression;
+}
+
 /**
- * The implicit variable that the engine chooses for `f`, the first operand
- * of a call to an operator of `IMPLICIT_VARIABLE_OPERATORS`, written as in
- * the program, or `undefined` when the engine binds no name there.
+ * The parameter of the function that `f` stands for, as written in the program, or
+ * `undefined` when `f` is a function, or an expression that has not exactly one name.
  *
- * The rule is the one of `canonicalImplicitLimitFunction()`, applied to the
- * raw tree: the first, in sorted order, of the names that `f` reads from
- * outside and that `implicitVariableCandidates()` accepts. The names that
- * `f` reads from outside are the `free` groups of `documentBindings()` on
- * `f`, so a name that a nested call (`sum(k*h, k, 1, 3)`) or a construct of
- * the program (a function literal) binds inside `f` is not a candidate. A
- * name that is a call head anywhere in `f` names a function and is not a
- * candidate. A spelling of the library (`pi`) is tested under the library
- * name it stands for (`Pi`, a constant, is not a candidate), unless the
- * engine defines the written name or the occurrence is verbatim
- * (`` `pi` ``, the raw symbol `pi`).
- *
- * As in the engine, a bare symbol (`limit(sin, 0)`, which names a
- * function), a function literal (`limit((x) => sin(x)/x, 0)`, which names
- * its own parameter) and an operand with an anonymous slot (`_`) bind no
- * name.
- *
- * `isBound(name)` says whether the program binds `name` at the call. The
- * engine reads the value of such a name, and does not choose it when it is
- * a constant or when its value cannot be a number. `declarationOf(name)`
- * gives the declaration of the name when the program fixes it, and
- * `canBeImplicitVariable()` reads from it whether the engine can choose the
- * name. A name that the engine cannot choose is not a candidate. When the
- * first candidate is a name that the program binds, the declaration does
- * not tell whether the engine can choose it, and other candidates follow,
- * the result is `undefined`, because the choice of the engine depends on
- * the value of that name. A host that leaves out `isBound` gets the first
- * candidate in every case.
+ * The rule is the one of `implicitFunction()`: the names written in `f`, with or without
+ * a value, that `f` does not bind and that are not a constant or a function.
+ * `isBound(name)` says whether the program binds `name` at the call, and
+ * `declarationOf(name)` gives its declaration when the program fixes it.
  */
 function implicitVariableOf(
   ce: ComputeEngine,
@@ -295,10 +281,9 @@ function implicitVariableOf(
   if (operator(f) === 'Function') return undefined;
   if (hasFreeAnonymousSlot(ce, f)) return undefined;
 
-  // A nested call sees the bindings of `f` and those of the program around
-  // the call. The walk of `f` alone does not see the whole program, so a
+  // A nested call sees the bindings of `f` and those of the program around the call. A
   // name that `f` binds has no fixed declaration.
-  const groups = documentBindings(f, source, {
+  const groups = documentBindings(withoutRequests(f), source, {
     binderSites: (node, isBoundInF) =>
       memoizedBinderSites(
         ce,
@@ -310,168 +295,51 @@ function implicitVariableOf(
         memo
       ),
   });
-  // The written name of each candidate, by the name the engine reads. Each
-  // occurrence is read on its own: in `pi + `pi`*x`, the plain `pi` is the
-  // constant `Pi` and the verbatim `pi` is the raw symbol `pi`. A name that
-  // the program binds (`let pi = 5`) is not a spelling of the library.
-  const writtenName = new Map<string, string>();
-  // The written names whose occurrences the engine reads as two names.
-  const mixed = new Set<string>();
-  for (const group of groups) {
-    if (group.kind !== 'free' || occursAsHead(f, group.name)) continue;
-    const engineNames = new Set<string>();
-    for (const occurrence of group.occurrences) {
-      const engineName =
-        source[occurrence.start] !== '`' &&
-        !isBound(group.name) &&
-        ce.lookupDefinition(group.name) === undefined
-          ? (canonicalLibraryName(group.name) ?? group.name)
-          : group.name;
-      engineNames.add(engineName);
-      if (!writtenName.has(engineName)) writtenName.set(engineName, group.name);
-    }
-    if (engineNames.size > 1) mixed.add(group.name);
-  }
-  if (writtenName.size === 0) return undefined;
 
-  // The candidates are those of the canonical names, as in the canonical
-  // body of the limit: a raw symbol has no definition yet, so the operator
-  // names that the engine reads as unknowns (`N` in `limit(N + h, 1)`) were
-  // not candidates. Boxing an unknown name declares it in the current scope,
-  // so the names are boxed in a scope of their own, which is then removed.
-  //
-  // A name that the program binds is not read as a formula that a symbol
-  // of the same name holds in the engine: after `G := sin(x)` in the engine,
-  // the `G` of `function f(G) { limit(G*h, 0) }` is the parameter, and it
-  // is a candidate itself, not `x`.
-  let candidates: string[];
+  const names = new Set<string>();
+  // The names that the engine reads, with the written name of each. Each occurrence is
+  // read on its own: in `pi + `pi`*x`, the plain `pi` is the constant `Pi` and the
+  // verbatim `pi` is the raw symbol `pi`.
+  const engineNames = new Map<string, string>();
+  for (const group of groups) {
+    const { name } = group;
+    if (group.kind !== 'free' || occursAsHead(f, name)) continue;
+    if (isBound(name)) {
+      const declaration = declarationOf(name);
+      const value = declaration?.value;
+      if (declaration?.constant) continue;
+      if (value !== undefined && operator(value) === 'Function') continue;
+      names.add(name);
+      continue;
+    }
+    for (const { start } of group.occurrences) {
+      const isLibraryName =
+        source[start] !== '`' && ce.lookupDefinition(name) === undefined;
+      const library = isLibraryName ? canonicalLibraryName(name) : undefined;
+      engineNames.set(library ?? name, name);
+    }
+  }
+
+  // Boxing a name declares it in the current scope, so the names are boxed in a scope of
+  // their own.
   ce.pushScope();
   try {
-    const engineNames = [...writtenName.keys()];
-    const isBoundName = (n: string): boolean =>
-      isBound(writtenName.get(n) ?? n);
-    const bound = engineNames.filter(isBoundName);
-    const free = engineNames.filter((n) => !isBoundName(n));
-    candidates = [
-      ...new Set([
-        ...implicitVariableCandidatesAsWritten(ce.box(['List', ...bound])),
-        ...implicitVariableCandidates(ce.box(['List', ...free])),
-      ]),
-    ];
-  } catch {
-    candidates = [];
+    // The second function gives a name that is also the name of an operator (`N`).
+    const list = ce.box(['List', ...engineNames.keys()]);
+    for (const x of [
+      ...namesOf(list),
+      ...implicitVariableCandidatesAsWritten(list),
+    ])
+      names.add(engineNames.get(x) ?? x);
   } finally {
     ce.popScope();
   }
-  // Whether the engine can choose a name that the program binds, when the
-  // declaration of the name tells: after `let L = [1, 2]`, the variable of
-  // `limit(total(L)*t, 0)` is `t`, and `limit(total(L), 0)` binds no name.
-  const canChoose = (name: string): boolean | undefined =>
-    isBound(name) ? canBeImplicitVariable(declarationOf(name)) : undefined;
-  candidates = candidates.filter((candidate) => {
-    const written = writtenName.get(candidate);
-    return written === undefined || canChoose(written) !== false;
-  });
-  // In the scope of their own, a name that the program binds can box as a
-  // library constant (`e` is `ExponentialE`), which is not a candidate. After
-  // `let e = 5` the engine reads the variable, and chooses it in
-  // `limit(e + t, 1)`.
-  for (const [engineName, written] of writtenName)
-    if (!candidates.includes(engineName) && canChoose(written) === true)
-      candidates.push(engineName);
-  candidates.sort();
-  const [first] = candidates;
-  if (first === undefined) return undefined;
-  const variable = writtenName.get(first);
-  if (variable === undefined) return undefined;
-  // A site binds every occurrence of its written name. In `pi + `pi`*x`, the
-  // engine binds the verbatim `pi` only, and the plain `pi` must stay free
-  // to become `Pi`: no site.
-  if (mixed.has(variable)) return undefined;
-  // The engine reads the value of a name that the program binds. When the
-  // declaration does not tell whether the engine can choose such a name,
-  // the name comes first, and other candidates follow, the choice depends
-  // on that value: after `function f(a) { limit(a*h, 0) }`, the variable is
-  // `a` when `a` is a number and `h` when it is a list. The choice is left
-  // open: no site.
-  if (
-    candidates.length > 1 &&
-    isBound(variable) &&
-    canChoose(variable) !== true
-  )
-    return undefined;
-  return variable;
-}
-
-/**
- * Whether the engine can choose a name that the program binds as an
- * implicit variable, from the declaration of the name that
- * `documentBindings()` gives (`ProgramDeclaration`): `true` or `false` when
- * the declaration tells, `undefined` when the choice depends on a value that
- * the analysis does not know (no declaration that the program fixes, or no
- * initializer that is a literal).
- *
- * The engine does not choose a constant, nor a name whose value cannot be a
- * number (`isImplicitVariableCandidate()`, `implicit-variable-rule.ts`). The
- * kind of a literal initializer gives the type of the value:
- *
- * - a number, or arithmetic on numbers only (`5`, `-5`, `1/2`): the engine
- *   can choose a `let` name;
- * - a string, a list (`[1, 2]`) or a function literal: the engine never
- *   chooses the name.
- *
- * A block or a function body is canonicalized before its statements run, and
- * in a Program, a function body is canonicalized before the executable
- * statements (`boxedEarly`). A constant is already marked constant on its
- * hoisted binding and is never a candidate. A mutable annotated binding may
- * have a type the source analysis does not read, so that case is unknown:
- * after `let L: any = [1, 2]` in a function body, the engine chooses `L`.
- * After a mutable declaration has run, its literal value is evidence too.
- */
-function canBeImplicitVariable(
-  declaration: ProgramDeclaration | undefined
-): boolean | undefined {
-  if (declaration === undefined) return undefined;
-  if (declaration.constant) return false;
-  if (declaration.boxedEarly && declaration.annotated) return undefined;
-  const kind = literalKind(declaration.value);
-  if (kind === 'not-number') return false;
-  return kind === 'number' ? true : undefined;
-}
-
-/** The arithmetic operators whose result is a number when every operand is
- * a number. */
-const NUMERIC_OPERATORS: ReadonlySet<string> = new Set([
-  'Negate',
-  'Add',
-  'Subtract',
-  'Multiply',
-  'Divide',
-  'Power',
-  'Rational',
-]);
-
-/**
- * The kind of the value of the literal `value`, as the raw tree of the
- * parser writes it: `'number'` for a number or arithmetic on numbers only,
- * `'not-number'` for a string, a list or a function literal, and
- * `undefined` for any other expression, whose value depends on names.
- */
-function literalKind(
-  value: MathJsonExpression | undefined
-): 'number' | 'not-number' | undefined {
-  if (value === undefined) return undefined;
-  if (isNumberExpression(value)) return 'number';
-  if (isStringObject(value)) return 'not-number';
-  const head = operator(value);
-  if (head === 'List' || head === 'Function') return 'not-number';
-  if (
-    NUMERIC_OPERATORS.has(head) &&
-    operands(value).length > 0 &&
-    operands(value).every((op) => literalKind(op) === 'number')
-  )
-    return 'number';
-  return undefined;
+  const [name] = names;
+  if (names.size !== 1) return undefined;
+  // A site binds every occurrence of its written name, and the plain `pi` of
+  // `pi + `pi`*x` must stay free to become `Pi`.
+  const readings = [...engineNames.values()].filter((x) => x === name);
+  return readings.length > 1 ? undefined : name;
 }
 
 /**
@@ -578,12 +446,11 @@ function memoizedBinderSites(
  *    variable is visible in the whole call. An operator that takes no
  *    variable (`Max`, `List`) binds nothing this way: `max(pi, pi)` is two
  *    constants.
- * 3. When the first two sources give no site, the implicit variable of
- *    `Limit`, `NLimit`, `ND` and `NIntegrate`, which the engine chooses
- *    when the call does not write one (`implicitVariableOf`): the first, in
- *    sorted order, of the names that the first operand reads from outside.
- *    In `limit(sin(h)/h, 0)`, the result is `[{ name: 'h', operands: [0]
- *    }]`. Such a variable is visible in the first operand only.
+ * 3. The parameter of an expression that is read as a function, when the call names no
+ *    variable (`implicitVariableOf`): the one name written in it. In
+ *    `limit(sin(h)/h, 0)`, the result is `[{ name: 'h', operands: [0] }]`. Such a
+ *    variable is visible in the first operand only. An expression with another number
+ *    of names gives an error, and no site.
  *
  * The callee is looked up under its written name first (an engine binding
  * wins), then under the library name its spelling stands for — unless it
@@ -605,21 +472,10 @@ function memoizedBinderSites(
  * `pi` is read as bound.
  *
  * `isBound(name)`, when given, says whether the program binds `name` at the
- * call; `documentBindings()` gives it as the second argument of its
- * `binderSites` callback. Only the third source reads it. The engine reads
- * the value of such a name, and does not choose it when it is a constant or
- * when its value cannot be a number. `declarationOf(name)`, when given, is
- * the declaration of such a name when the program fixes it
- * (`ProgramDeclaration`); `documentBindings()` gives it as the third
- * argument of its callback. From a `let` with a literal initializer and
- * from a `const`, the function tells as the engine does: after
- * `let L = [1, 2]`, `limit(total(L)*t, 0)` binds `t` and `limit(total(L),
- * 0)` binds no name, and after `let a = 5`, `limit(a*h, 0)` binds `a`. When
- * the declaration does not tell (a parameter, a `let` whose initializer is
- * not a literal, a name that another statement writes), an implicit
- * variable that is such a name gives no site when other candidates follow
- * it. Without `isBound`, no name is bound by the program, and the calls
- * give `L` and `a`.
+ * call, and `declarationOf(name)` gives its declaration when the program fixes it
+ * (`ProgramDeclaration`); `documentBindings()` gives both to its `binderSites`
+ * callback. Only the third source reads them: a `const` and a function are not
+ * parameters, and any other name is one, with or without a value.
  */
 export function binderSitesOf(
   ce: ComputeEngine,
@@ -681,8 +537,9 @@ function binderSitesWithMemo(
   const bound = new Set<string>();
 
   const selector = def.operator.bindingSites;
-  if (selector !== undefined) {
-    let boxed: Expression[] | undefined;
+  const isFunctionPlace = ONE_VARIABLE_OPERATORS.has(name);
+  let boxed: Expression[] | undefined;
+  if (selector !== undefined || isFunctionPlace) {
     try {
       boxed = ops.map((op) => ce.box(op, { form: 'raw' }));
     } catch {
@@ -690,6 +547,8 @@ function binderSitesWithMemo(
       // selector then has nothing to read. The heuristic below still runs.
       boxed = undefined;
     }
+  }
+  if (selector !== undefined) {
     if (boxed !== undefined) {
       const found = selector(boxed, 'pre');
       const firstClause = Math.min(
@@ -736,9 +595,13 @@ function binderSitesWithMemo(
     }
   });
 
-  // An operator that chooses an implicit variable, in a call that does not
-  // write the variable (no site was found above).
-  if (sites.length === 0 && IMPLICIT_VARIABLE_OPERATORS.has(name)) {
+  // A call that names no variable: the first operand is a function.
+  if (
+    isFunctionPlace &&
+    boxed !== undefined &&
+    namesNoVariable(name, boxed) &&
+    !namesKnownVariable(name, boxed)
+  ) {
     const variable = implicitVariableOf(
       ce,
       ops[0],

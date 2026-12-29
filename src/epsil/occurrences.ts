@@ -61,21 +61,14 @@ export type BinderSite = { name: string; operands: 'all' | readonly number[] };
  * statement of the program writes or declares the name. An assignment, an
  * `+=` or another declaration of the same name anywhere in the program, also
  * in another scope, counts as such a write. `documentBindings()` gives it to
- * its `binderSites` callback, and `binderSitesOf()` reads it to choose the
- * implicit variable of a `limit` as the engine does.
+ * its `binderSites` callback, and `binderSitesOf()` reads it to tell a
+ * constant and a function from a parameter.
  */
 export type ProgramDeclaration = {
   /** The statement is a `const`. */
   constant: boolean;
-  /** The statement has a type annotation (`let a: any = 5`). */
-  annotated: boolean;
   /** The initializer of the statement, when it has one. */
   value: MathJsonExpression | undefined;
-  /** The occurrence can be canonicalized before the statement runs: the
-   * statement is in a block or a function body, which the engine
-   * canonicalizes as a whole, or at the top level of a `Program`, whose
-   * function bodies the engine canonicalizes first. */
-  boxedEarly: boolean;
 };
 
 /** How one occurrence uses its symbol. */
@@ -1562,16 +1555,7 @@ export function documentBindings(
     if (group === undefined) return;
     programDeclarations.set(group, {
       constant: symbol(attributeOf(node, 'constant') ?? 'Nothing') === 'True',
-      // A direct string operand is the type annotation: the parser puts the
-      // initializer inside the trailing attributes dictionary.
-      annotated: [...operands(node)]
-        .slice(1)
-        .some((op) => stringValue(op) !== null),
       value: initializerOf(node) ?? undefined,
-      // The engine canonicalizes a block, and so a function body, as a
-      // whole before its statements run. At the top level of a `Program`, a
-      // function body is canonicalized before the executable statements.
-      boxedEarly: scope !== root || operator(ast) === 'Program',
     });
   }
 

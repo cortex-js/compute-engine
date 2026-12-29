@@ -104,7 +104,7 @@ export function siteVisibleFrom(site: BindingSite): number {
 
 /**
  * The binders whose variable takes one scalar value at a time: the variable
- * of a `D`, an `Integrate`, a `Limit` and a `Series`, and the index of a
+ * of a `D`, an `Integrate`, a `Limit`, a `Series` and a numerical operator, and the index of a
  * `Sum` or a `Product` over a range. The iterator of an `Element(x, L)`
  * clause is not one: `x` takes the elements of `L`, which can be lists.
  */
@@ -112,6 +112,9 @@ const SCALAR_BINDERS: ReadonlySet<string> = new Set([
   'D',
   'Integrate',
   'Limit',
+  'ND',
+  'NIntegrate',
+  'NLimit',
   'Series',
   'Sum',
   'Product',
@@ -2132,10 +2135,9 @@ export function resultVariableNames(
  *
  * The `Limits` clause of `CircularIntegrate` holds a contour,
  * `Limits(z, |z| = 2, Nothing)`, and the contour reads the variable, so
- * `CircularIntegrate` is not in the set. `D`, `Limit`, `NIntegrate` and
+ * `CircularIntegrate` is not in the set. `D`, `Limit` and
  * `NDSolve` need no entry: `D` binds plain symbol operands, a canonical
- * `Limit` the parameter of a function literal, `NIntegrate` takes plain
- * bounds, and `NDSolve` is not a binder (its `Limits` clause binds
+ * `Limit` the parameter of a function literal, and `NDSolve` is not a binder (its `Limits` clause binds
  * nothing). A `Limit` that is not canonical has no `Limits` or `Element`
  * clause: `ownIndexClause()` reads the point of its `To(x, a)` operand
  * itself, and `DeclaredBinders.scopeEnd` covers the operands after its
@@ -2152,6 +2154,9 @@ export const OWN_INDEX_OUTSIDE_BINDERS: ReadonlySet<string> = new Set([
   'Sum',
   'Product',
   'Integrate',
+  'ND',
+  'NIntegrate',
+  'NLimit',
   'NDSolveFunction',
   'Loop',
   'Comprehension',
@@ -2328,6 +2333,9 @@ const FLAT_CLAUSE_BINDERS: ReadonlySet<string> = new Set([
   'Sum',
   'Product',
   'Integrate',
+  'ND',
+  'NIntegrate',
+  'NLimit',
 ]);
 
 /** The parts of an operand of a binder that are outside the scope of some of its
