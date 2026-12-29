@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { latexForm } from '../../latex-function-form';
 
 // CE-1033: a `d` with no variable after it is a symbol, not a differential.
 // Before the fix, the body of an integral stopped at every `d` (also after a
@@ -12,15 +13,17 @@ const value = (s: string) => ce.parse(s).evaluate().json;
 
 describe('CE-1033 a d with no variable after it', () => {
   test('a term after the integrand that ends with d', () => {
-    expect(raw('\\int_0^1 \\frac{x\\,dx}{2} + 1 \\cdot d')).toEqual([
-      'Add',
-      [
-        'Integrate',
-        ['Divide', ['InvisibleOperator', 'x', ['HorizontalSpacing', 3]], 2],
-        ['Tuple', 'x', 0, 1],
-      ],
-      ['Multiply', 1, 'd'],
-    ]);
+    expect(raw('\\int_0^1 \\frac{x\\,dx}{2} + 1 \\cdot d')).toEqual(
+      latexForm([
+        'Add',
+        [
+          'Integrate',
+          ['Divide', ['InvisibleOperator', 'x', ['HorizontalSpacing', 3]], 2],
+          ['Tuple', 'x', 0, 1],
+        ],
+        ['Multiply', 1, 'd'],
+      ])
+    );
     expect(value('\\int_0^1 \\frac{x\\,dx}{2} + 1 \\cdot d')).toEqual(
       value('\\frac{1}{4} + d')
     );
@@ -41,24 +44,28 @@ describe('CE-1033 a d with no variable after it', () => {
   });
 
   test('a d after the last differential of a double integral stays', () => {
-    expect(raw('\\iint f\\,dx\\,d')).toEqual([
-      'InvisibleOperator',
-      ['Integrate', 'f', 'x'],
-      ['HorizontalSpacing', 3],
-      'd',
-    ]);
+    expect(raw('\\iint f\\,dx\\,d')).toEqual(
+      latexForm([
+        'InvisibleOperator',
+        ['Integrate', 'f', 'x'],
+        ['HorizontalSpacing', 3],
+        'd',
+      ])
+    );
   });
 
   test('a d with a subscript or a superscript is not a differential', () => {
-    expect(raw('\\int_0^1 \\frac{x\\,dx}{2} + 1 \\cdot d_1')).toEqual([
-      'Add',
-      [
-        'Integrate',
-        ['Divide', ['InvisibleOperator', 'x', ['HorizontalSpacing', 3]], 2],
-        ['Tuple', 'x', 0, 1],
-      ],
-      ['Multiply', 1, 'd_1'],
-    ]);
+    expect(raw('\\int_0^1 \\frac{x\\,dx}{2} + 1 \\cdot d_1')).toEqual(
+      latexForm([
+        'Add',
+        [
+          'Integrate',
+          ['Divide', ['InvisibleOperator', 'x', ['HorizontalSpacing', 3]], 2],
+          ['Tuple', 'x', 0, 1],
+        ],
+        ['Multiply', 1, 'd_1'],
+      ])
+    );
     expect(raw('\\int_0^1 x\\,d^2')).toEqual([
       'Integrate',
       [
@@ -97,9 +104,15 @@ describe('CE-1033 a d with no variable after it', () => {
   });
 
   test('a differential after a cdot or a space is still a differential', () => {
-    expect(raw('\\int x \\cdot dx')).toEqual(['Integrate', 'x', 'x']);
-    expect(raw('\\int x \\, \\mathrm{d}x')).toEqual(['Integrate', 'x', 'x']);
-    expect(raw('\\int x\\,d\\theta')).toEqual(['Integrate', 'x', 'theta']);
+    expect(raw('\\int x \\cdot dx')).toEqual(
+      latexForm(['Integrate', 'x', 'x'])
+    );
+    expect(raw('\\int x \\, \\mathrm{d}x')).toEqual(
+      latexForm(['Integrate', 'x', 'x'])
+    );
+    expect(raw('\\int x\\,d\\theta')).toEqual(
+      latexForm(['Integrate', 'x', 'theta'])
+    );
     expect(raw('\\iint xy\\,dx\\,dy')).toEqual([
       'Integrate',
       ['InvisibleOperator', 'x', 'y'],

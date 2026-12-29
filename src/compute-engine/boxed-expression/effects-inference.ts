@@ -3336,17 +3336,21 @@ class Walker {
     // call of its first operand.
     if (appliesFirstOperand(head)) {
       let unresolved = false;
-      // A derivative `Derivative(f, n…)` evaluates at most `f` (its closed
-      // form, or a stencil of `f` near the argument): its call has the
+      // A derivative `Derivative(f, n…)` or `D(f)`, or an antiderivative
+      // `Integrate(f)`, evaluates at most `f` (its closed form, or a
+      // stencil or a quadrature of `f`): its call has the
       // effects of a call of `f`, at any order and depth of nesting. A
       // `Derivative` of the author's own is a computed callee, and so is a
       // node that is not canonical: its head is bound to no definition, and
       // a parameter of the walk can shadow the library operator.
       let callee = expr.ops[0];
       while (
-        isFunction(callee, 'Derivative') &&
+        isFunction(callee) &&
+        (callee.operator === 'Derivative' ||
+          ((callee.operator === 'D' || callee.operator === 'Integrate') &&
+            callee.nops === 1)) &&
         callee.isCanonical &&
-        isLibraryOperator(callee, 'Derivative') &&
+        isLibraryOperator(callee, callee.operator) &&
         callee.nops > 0
       ) {
         for (const order of callee.ops.slice(1)) this.visit(order, ctx);

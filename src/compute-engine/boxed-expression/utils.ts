@@ -1479,13 +1479,17 @@ function bodyBinderNames(body: Expression): {
   const renamable = new Set<string>();
   const points = new Set<string>();
   const seen = new Set<Expression>();
-  const visit = (e: Expression): void => {
+  const visit = (e: Expression, isFormula = false): void => {
     if (!isFunction(e) || seen.has(e)) return;
     seen.add(e);
     const point = pointVariableNames(e);
     for (const name of ownBoundNames(e))
-      (point?.has(name) ? points : renamable).add(name);
-    if (e._numericStore === undefined) for (const op of e.ops) visit(op);
+      (isFormula || point?.has(name) ? points : renamable).add(name);
+    if (e._numericStore !== undefined) return;
+    // The variable of `D(f)` or `Integrate(f)` is the parameter of `f`
+    const isOfFunction =
+      e.nops === 1 && (e.operator === 'D' || e.operator === 'Integrate');
+    for (const op of e.ops) visit(op, isOfFunction);
   };
   visit(body);
   return { renamable, points };
@@ -3582,14 +3586,14 @@ export function resolveToList(expr: Expression): Expression {
 
 /**
  * Whether `expr` is a call of the library that stands for a derivative, an
- * integral or a limit: `D`, `Integrate`, `Limit`, or the application of a
- * `Derivative` (`h'(x)`, which is `Apply(Derivative(h, 1), x)`).
+ * integral or a limit: `D`, `Integrate`, `Limit`, or the application of `D(f)`,
+ * `Integrate(f)` or `Derivative(f, 1)` (`f'(x)`).
  */
 function isCalculusCall(expr: Expression): boolean {
   if (!isFunction(expr)) return false;
   if (expr.operator === 'Apply')
     return (
-      isFunction(expr.op1, 'Derivative') &&
+      ['Derivative', 'D', 'Integrate'].includes(expr.op1.operator) &&
       isLibraryOperator(expr.op1) &&
       isLibraryOperator(expr)
     );

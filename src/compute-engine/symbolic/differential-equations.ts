@@ -19,6 +19,7 @@ import {
   getPolynomialCoefficients,
   polynomialDegree,
 } from '../boxed-expression/polynomials.js';
+import { formulaOfApplication } from '../boxed-expression/applied-formula.js';
 import {
   derivativeOrderOfDependent,
   explicitDerivativeRhs,
@@ -1590,6 +1591,7 @@ function derivativeAtPoint(
   dependentName: string,
   independentName: string
 ): { order: number; point: Expression } | undefined {
+  expr = formulaOfApplication(expr) ?? expr;
   if (isFunction(expr, 'Apply') && isFunction(expr.op1, 'Derivative')) {
     if (!isSymbol(expr.op1.op1, dependentName) || expr.nops !== 2)
       return undefined;

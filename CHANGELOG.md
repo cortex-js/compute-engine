@@ -2,6 +2,40 @@
 
 ### Behavior Changes
 
+- **In LaTeX, the variable of a derivative, an integral or a limit is the
+  parameter of a function.** `\frac{d}{dx}x^3` is parsed as
+  `["Apply", ["D", ["Function", ["Power", "x", 3], "x"]], "x"]`, the derivative
+  of the function `x ↦ x^3`, taken at `x`. It was `["D", ["Power", "x", 3], "x"]`.
+  `\int x^2 dx` is `["Apply", ["Integrate", ["Function", …, "x"]], "x"]`. The raw
+  form of `\int_0^1 x^2 dx` is
+  `["Integrate", ["Function", …, "x"], ["Tuple", "x", 0, 1]]`, and that of
+  `\lim_{x\to 3} x^2` is `["Limit", ["Function", …, "x"], 3]`.
+  - The value of the variable is the point: after `x := 5`, `\frac{d}{dx}x^3` is
+    `75`. It was `3x^2`.
+  - A coefficient that has a value is replaced by it: with `a := 3`,
+    `\frac{d}{dx}(a x^2)` is `6x` (it was `2a x`) and `\int a x\,dx` is `3x^2/2`.
+  - A formula that a name holds is a constant. With `p := x^2`, `\frac{d}{dx}p` is
+    `0` (it was `2x`), `\int_0^1 p\,dx` is `x^2` (it was `1/3`) and
+    `\lim_{x\to 3}p` is `x^2` (it was `9`). To read the variable, define a function:
+    with `p(x) := x^2`, `\frac{d}{dx}p(x)` is `2x`. In the same way, with
+    `g(k) := k x`, `\frac{d}{dx}g(2)` is `0`. A definite integral and a limit still
+    read the `x` in the body of `g`.
+  - `subs()` of the variable gives the value at a point,
+    `["Apply", ["D", …], 3]`, in place of an `EvaluateAt`.
+  - Where the variable is not a name, as `x_i` in a sum over `i`, the parsed form
+    is still `["D", …, variable]`.
+
+  The MathJSON and Epsil forms with a variable, `D(x^3, x)` and
+  `Integrate(x^2, x)`, do not change. In the forms with a function, a name alone
+  that holds a formula is a constant too: with `p := x^2`, `Integrate(t => p, 0, 1)`
+  is `x^2`. It was `p`.
+
+- **A call whose argument reads the variable of a derivative, an integral or a
+  limit in the called function is not compiled.** With
+  `g(a) := \frac{d}{dx}(a x^2)`, `g(x)` is `3x^2`, and compiled code gave the value
+  of `2x^2`. The same applies to `Integrate`, `NIntegrate`, `NLimit` and `ND`, and
+  to the MathJSON and Epsil spellings. `g(y)` and `g(3)` still compile.
+
 - **`D`, `Integrate`, `Limit`, `Solve` and `NSolve` accept a function alone.**
   The function supplies the variable, and a literal and the name of a function
   give the same result. With `let f = t => t^2`, `D(f)` is the function

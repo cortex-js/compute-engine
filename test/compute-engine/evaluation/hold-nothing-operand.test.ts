@@ -14,6 +14,7 @@
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
+import { latexForm } from '../../latex-function-form';
 
 const INDEFINITE: MathJsonExpression = [
   'Integrate',
@@ -100,10 +101,9 @@ describe('controls', () => {
   });
 
   test('a parsed held integral', () => {
-    expect(ce.parse('\\operatorname{Hold}(\\int k^2 dk)').json).toEqual([
-      'Hold',
-      ['Integrate', ['Power', 'k', 2], 'k'],
-    ]);
+    expect(ce.parse('\\operatorname{Hold}(\\int k^2 dk)').json).toEqual(
+      latexForm(['Hold', ['Integrate', ['Power', 'k', 2], 'k']])
+    );
   });
 });
 

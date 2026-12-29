@@ -427,7 +427,7 @@ describe('SUBS RENAMES A BINDER THAT CAPTURES THE POINT OF A DERIVATIVE', () => 
             'Integrate',
             [
               'Function',
-              ['Block', ['Multiply', ['Power', 'x_1', 2], 'y']],
+              ['Block', ['Multiply', 'y', ['Power', 'x_1', 2]]],
               'x_1',
               'y',
             ],

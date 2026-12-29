@@ -2,6 +2,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { engine as ce, exprToString } from '../../utils';
 import { operator } from '../../../src/math-json/utils';
 import type { MathJsonExpression } from '../../../src/math-json/types.ts';
+import { latexForm } from '../../latex-function-form';
 
 function parse(s: string) {
   const expr = ce.parse(s);
@@ -282,9 +283,9 @@ describe('INDEFINITE INTEGRAL', () => {
   test.each(integrandSplit)(
     'A differential inside a term of a sum ends the integrand there: %s',
     (latex, raw, canonical) => {
-      expect(ce.parse(latex, { form: 'raw' }).json).toEqual(raw);
+      expect(ce.parse(latex, { form: 'raw' }).json).toEqual(latexForm(raw));
       const json = ce.parse(latex).json;
-      expect(json).toEqual(canonical);
+      expect(json).toEqual(latexForm(canonical, 'canonical'));
       expect(JSON.stringify(json)).not.toMatch(/"(Error|Tuple)"/);
     }
   );
@@ -477,7 +478,7 @@ describe('ORDER OF THE LIMITS OF A MULTIPLE INTEGRAL', () => {
       `\\int\\!x^2\\, \\differentialD x`
     );
     expect(JSON.stringify(ce.parse(single.latex).json)).toBe(
-      '["Integrate",["Function",["Block",["Power","x",2]],"x"],["Limits","x","Nothing","Nothing"]]'
+      '["Apply",["Integrate",["Function",["Block",["Power","x",2]],"x"]],"x"]'
     );
 
     const double = ce.box([
@@ -540,11 +541,9 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
       ce.parse('\\iint \\frac{dx\\,dy}{xy}').evaluate().toString()
     ).toBe('ln(|x|) * ln(|y|)');
     // A space after the last differential, or before the first one
-    expect(raw('\\int_1^2 \\frac{dx\\,}{x}')).toEqual([
-      'Integrate',
-      ['Divide', 1, 'x'],
-      ['Tuple', 'x', 1, 2],
-    ]);
+    expect(raw('\\int_1^2 \\frac{dx\\,}{x}')).toEqual(
+      latexForm(['Integrate', ['Divide', 1, 'x'], ['Tuple', 'x', 1, 2]])
+    );
     // A space after the fraction that holds the differential
     expect(raw('\\int_1^2 \\frac{dx}{x}\\,')).toEqual(
       raw('\\int_1^2 \\frac{dx\\,}{x}')
@@ -561,15 +560,17 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
   });
 
   test('consecutive signs: each sign takes one differential', () => {
-    expect(raw('\\int_1^2\\int_3^4 \\frac{dx\\,dy}{xy}')).toEqual([
-      'Integrate',
-      [
+    expect(raw('\\int_1^2\\int_3^4 \\frac{dx\\,dy}{xy}')).toEqual(
+      latexForm([
         'Integrate',
-        ['Divide', 1, ['InvisibleOperator', 'x', 'y']],
-        ['Tuple', 'x', 3, 4],
-      ],
-      ['Tuple', 'y', 1, 2],
-    ]);
+        [
+          'Integrate',
+          ['Divide', 1, ['InvisibleOperator', 'x', 'y']],
+          ['Tuple', 'x', 3, 4],
+        ],
+        ['Tuple', 'y', 1, 2],
+      ])
+    );
     // The same without a space between the differentials
     expect(raw('\\int_1^2\\int_3^4 \\frac{dxdy}{xy}')).toEqual(
       raw('\\int_1^2\\int_3^4 \\frac{dx\\,dy}{xy}')
@@ -689,19 +690,21 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
   test('a term before the inner integral (CE-1124)', () => {
     const same = (fraction: string, tokens: string) =>
       expect(raw(fraction)).toEqual(raw(tokens));
-    expect(raw('\\int_1^2 1+\\int_3^4 \\frac{dx\\,dy}{xy}')).toEqual([
-      'Integrate',
-      [
-        'Add',
-        1,
+    expect(raw('\\int_1^2 1+\\int_3^4 \\frac{dx\\,dy}{xy}')).toEqual(
+      latexForm([
+        'Integrate',
         [
-          'Integrate',
-          ['Divide', 1, ['InvisibleOperator', 'x', 'y']],
-          ['Tuple', 'x', 3, 4],
+          'Add',
+          1,
+          [
+            'Integrate',
+            ['Divide', 1, ['InvisibleOperator', 'x', 'y']],
+            ['Tuple', 'x', 3, 4],
+          ],
         ],
-      ],
-      ['Tuple', 'y', 1, 2],
-    ]);
+        ['Tuple', 'y', 1, 2],
+      ])
+    );
     same(
       '\\int_1^2 1-\\int_3^4 \\frac{dx\\,dy}{xy}',
       '\\int_1^2 1-\\int_3^4 \\frac{1}{xy}\\,dx\\,dy'
@@ -741,23 +744,25 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
   test('terms before and after the inner integral (CE-1124)', () => {
     const same = (fraction: string, tokens: string) =>
       expect(raw(fraction)).toEqual(raw(tokens));
-    expect(raw('\\int_1^2 1+\\int_3^4 \\frac{dx\\,dy}{xy} + 5')).toEqual([
-      'Add',
-      [
-        'Integrate',
+    expect(raw('\\int_1^2 1+\\int_3^4 \\frac{dx\\,dy}{xy} + 5')).toEqual(
+      latexForm([
+        'Add',
         [
-          'Add',
-          1,
+          'Integrate',
           [
-            'Integrate',
-            ['Divide', 1, ['InvisibleOperator', 'x', 'y']],
-            ['Tuple', 'x', 3, 4],
+            'Add',
+            1,
+            [
+              'Integrate',
+              ['Divide', 1, ['InvisibleOperator', 'x', 'y']],
+              ['Tuple', 'x', 3, 4],
+            ],
           ],
+          ['Tuple', 'y', 1, 2],
         ],
-        ['Tuple', 'y', 1, 2],
-      ],
-      5,
-    ]);
+        5,
+      ])
+    );
     same(
       '\\int_1^2 1+\\int_3^4 \\frac{dx\\,dy}{xy} - 5',
       '\\int_1^2 1+\\int_3^4 \\frac{1}{xy}\\,dx\\,dy - 5'
@@ -848,7 +853,7 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
     same('2\\int_1^2 \\frac{d{x}}{x} + 1', '2\\int_1^2 \\frac{1}{x}\\,dx + 1');
     // A double integral with one differential in the fraction keeps the
     // differential written after the integrand
-    expect(operator(raw('\\iint \\frac{dx}{x} + 1\\,dy'))).toBe('Integrate');
+    expect(operator(raw('\\iint \\frac{dx}{x} + 1\\,dy'))).toBe('Apply');
     // A `d` in a word or in a Leibniz derivative is not a differential
     same(
       '\\int \\mathrm{grad}\\,f + \\frac{dx}{x} + 1',
@@ -901,29 +906,37 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
       ['Divide', 1, ['InvisibleOperator', 'x', 'y']],
       ['Tuple', 'x', 3, 4],
     ];
-    expect(raw('\\int_1^2 1-{\\int_3^4 \\frac{dx\\,dy}{xy} + 5}')).toEqual([
-      'Integrate',
-      ['Subtract', 1, ['Add', inner, 5]],
-      ['Tuple', 'y', 1, 2],
-    ]);
-    expect(raw('\\int_1^2 2{\\int_3^4 \\frac{dx\\,dy}{xy} + 5}')).toEqual([
-      'Integrate',
-      ['InvisibleOperator', 2, ['Add', inner, 5]],
-      ['Tuple', 'y', 1, 2],
-    ]);
-    expect(raw('\\int_1^2 -{\\int_3^4 \\frac{dx\\,dy}{xy} + 5}')).toEqual([
-      'Integrate',
-      ['Negate', ['Add', inner, 5]],
-      ['Tuple', 'y', 1, 2],
-    ]);
+    expect(raw('\\int_1^2 1-{\\int_3^4 \\frac{dx\\,dy}{xy} + 5}')).toEqual(
+      latexForm([
+        'Integrate',
+        ['Subtract', 1, ['Add', inner, 5]],
+        ['Tuple', 'y', 1, 2],
+      ])
+    );
+    expect(raw('\\int_1^2 2{\\int_3^4 \\frac{dx\\,dy}{xy} + 5}')).toEqual(
+      latexForm([
+        'Integrate',
+        ['InvisibleOperator', 2, ['Add', inner, 5]],
+        ['Tuple', 'y', 1, 2],
+      ])
+    );
+    expect(raw('\\int_1^2 -{\\int_3^4 \\frac{dx\\,dy}{xy} + 5}')).toEqual(
+      latexForm([
+        'Integrate',
+        ['Negate', ['Add', inner, 5]],
+        ['Tuple', 'y', 1, 2],
+      ])
+    );
     // A brace group around the inner integrand and a term after it: the
     // term is outside both integrals, also when the inner integral follows
     // another term
-    expect(raw('\\int_1^2 1+\\int_3^4 {\\frac{dx\\,dy}{xy} + 5}')).toEqual([
-      'Add',
-      ['Integrate', ['Add', 1, inner], ['Tuple', 'y', 1, 2]],
-      5,
-    ]);
+    expect(raw('\\int_1^2 1+\\int_3^4 {\\frac{dx\\,dy}{xy} + 5}')).toEqual(
+      latexForm([
+        'Add',
+        ['Integrate', ['Add', 1, inner], ['Tuple', 'y', 1, 2]],
+        5,
+      ])
+    );
   });
 
   test('an integral with its own differential takes none from a later term (CE-1124)', () => {
@@ -931,16 +944,18 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
     // The second integral keeps both of its differentials.
     expect(
       raw('\\int_1^2 \\frac{dy}{y} + \\int_3^4 \\frac{dx\\,dz}{xz}')
-    ).toEqual([
-      'Add',
-      ['Integrate', ['Divide', 1, 'y'], ['Tuple', 'y', 1, 2]],
-      [
-        'Integrate',
-        ['Divide', 1, ['InvisibleOperator', 'x', 'z']],
-        ['Tuple', 'z', 3, 4],
-        'x',
-      ],
-    ]);
+    ).toEqual(
+      latexForm([
+        'Add',
+        ['Integrate', ['Divide', 1, 'y'], ['Tuple', 'y', 1, 2]],
+        [
+          'Integrate',
+          ['Divide', 1, ['InvisibleOperator', 'x', 'z']],
+          ['Tuple', 'z', 3, 4],
+          'x',
+        ],
+      ])
+    );
     // An inner integral with one differential gives none to the outer one
     expect(raw('\\int_1^2 1+\\int_3^4 \\frac{dx}{x}')).toEqual(
       raw('\\int_1^2 1+\\int_3^4 \\frac{1}{x}\\,dx')
@@ -964,7 +979,9 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
 
   test('the integral of a sum written without parentheses', () => {
     const latex = '\\int_0^1 \\sum_{k=1}^{3} k x \\, dx';
-    expect(raw(latex)).toEqual(['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]]);
+    expect(raw(latex)).toEqual(
+      latexForm(['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]])
+    );
     expect(value(latex)).toBe('3');
     expect(value(latex)).toBe(
       value('\\int_0^1 \\left(\\sum_{k=1}^{3} k x\\right) dx')
@@ -998,36 +1015,34 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       '\\differentialD x',
       '\\cdot dx',
     ])
-      expect(raw(`\\int_0^1 \\sum_{k=1}^{3} k x ${differential}`)).toEqual([
-        'Integrate',
-        sumOfKX,
-        ['Tuple', 'x', 0, 1],
-      ]);
+      expect(raw(`\\int_0^1 \\sum_{k=1}^{3} k x ${differential}`)).toEqual(
+        latexForm(['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]])
+      );
   });
 
   test('the body of the big operator ends where the body of the integral ends', () => {
     // A division, the argument of a function, and a nested big operator
     expect(value('\\int_0^1 \\sum_{k=1}^{3} x^k/k \\, dx')).toBe('3/4');
-    expect(raw('\\int_0^1 \\sum_{k=1}^{3} \\sin k x \\, dx')).toEqual([
-      'Integrate',
-      ['Sum', ['Sin', ['InvisibleOperator', 'k', 'x']], ['Tuple', 'k', 1, 3]],
-      ['Tuple', 'x', 0, 1],
-    ]);
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} \\sin k x \\, dx')).toEqual(
+      latexForm([
+        'Integrate',
+        ['Sum', ['Sin', ['InvisibleOperator', 'k', 'x']], ['Tuple', 'k', 1, 3]],
+        ['Tuple', 'x', 0, 1],
+      ])
+    );
     expect(
       raw('\\int_0^1 \\sum_{i=1}^{2}\\sum_{j=1}^{2} i j x \\, dx')
-    ).toEqual([
-      'Integrate',
-      [
-        'Sum',
+    ).toEqual(
+      latexForm([
+        'Integrate',
         [
           'Sum',
-          ['InvisibleOperator', 'i', 'j', 'x'],
-          ['Tuple', 'j', 1, 2],
+          ['Sum', ['InvisibleOperator', 'i', 'j', 'x'], ['Tuple', 'j', 1, 2]],
+          ['Tuple', 'i', 1, 2],
         ],
-        ['Tuple', 'i', 1, 2],
-      ],
-      ['Tuple', 'x', 0, 1],
-    ]);
+        ['Tuple', 'x', 0, 1],
+      ])
+    );
     expect(value('\\int_0^1 \\sum_{i=1}^{2}\\sum_{j=1}^{2} i j x \\, dx')).toBe(
       '9/2'
     );
@@ -1038,37 +1053,35 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
 
   test('the terms and the factors after the differential are outside the integral', () => {
     const integral = ['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]];
-    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx + 1')).toEqual([
-      'Add',
-      integral,
-      1,
-    ]);
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx + 1')).toEqual(
+      latexForm(['Add', integral, 1])
+    );
     expect(
       raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx + \\int_3^4 u\\,du')
-    ).toEqual(['Add', integral, ['Integrate', 'u', ['Tuple', 'u', 3, 4]]]);
+    ).toEqual(
+      latexForm(['Add', integral, ['Integrate', 'u', ['Tuple', 'u', 3, 4]]])
+    );
     expect(
       value(
         '\\int_0^1 \\sum_{k=1}^{3} k x \\, dx - \\int_0^1 \\sum_{k=1}^{3} k y \\, dy'
       )
     ).toBe('0');
-    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx = 3')).toEqual([
-      'Equal',
-      integral,
-      3,
-    ]);
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx = 3')).toEqual(
+      latexForm(['Equal', integral, 3])
+    );
     // As `\int_0^1 x\,dx \cdot 2` and `\int_0^1 x\,dx \int_0^1 y\,dy`
-    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx \\cdot 2')).toEqual([
-      'Multiply',
-      integral,
-      2,
-    ]);
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx \\cdot 2')).toEqual(
+      latexForm(['Multiply', integral, 2])
+    );
     expect(
       raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx \\int_0^1 y\\,dy')
-    ).toEqual([
-      'InvisibleOperator',
-      integral,
-      ['Integrate', 'y', ['Tuple', 'y', 0, 1]],
-    ]);
+    ).toEqual(
+      latexForm([
+        'InvisibleOperator',
+        integral,
+        ['Integrate', 'y', ['Tuple', 'y', 0, 1]],
+      ])
+    );
   });
 
   test('one differential for each integral sign', () => {
@@ -1079,11 +1092,13 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
     ];
     expect(
       raw('\\int_0^1\\int_0^1 \\sum_{k=1}^{3} k x y \\, dx \\, dy')
-    ).toEqual([
-      'Integrate',
-      ['Integrate', sumOfKXY, ['Tuple', 'x', 0, 1]],
-      ['Tuple', 'y', 0, 1],
-    ]);
+    ).toEqual(
+      latexForm([
+        'Integrate',
+        ['Integrate', sumOfKXY, ['Tuple', 'x', 0, 1]],
+        ['Tuple', 'y', 0, 1],
+      ])
+    );
     expect(
       value('\\int_0^1\\int_0^1 \\sum_{k=1}^{3} k x y \\, dx \\, dy')
     ).toBe('3/2');
@@ -1102,92 +1117,104 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
     // The inner integral is in the body of the sum, and takes `dx`
     expect(
       raw('\\int_0^1 \\sum_{k=1}^{3} \\int_0^1 k x y \\, dx \\, dy')
-    ).toEqual([
-      'Integrate',
-      [
-        'Sum',
+    ).toEqual(
+      latexForm([
+        'Integrate',
         [
-          'Integrate',
-          ['InvisibleOperator', 'k', 'x', 'y'],
-          ['Tuple', 'x', 0, 1],
+          'Sum',
+          [
+            'Integrate',
+            ['InvisibleOperator', 'k', 'x', 'y'],
+            ['Tuple', 'x', 0, 1],
+          ],
+          ['Tuple', 'k', 1, 3],
         ],
-        ['Tuple', 'k', 1, 3],
-      ],
-      ['Tuple', 'y', 0, 1],
-    ]);
+        ['Tuple', 'y', 0, 1],
+      ])
+    );
     // One sign and two differentials: the sign takes the last one, and the
     // `d` of the first one is a symbol, as in `\int_1^2 \frac{dx}{x}\,dy`
-    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx \\, dy')).toEqual([
-      'Integrate',
-      [
-        'Sum',
-        ['InvisibleOperator', 'k', 'x', ['HorizontalSpacing', 3], 'd', 'x'],
-        ['Tuple', 'k', 1, 3],
-      ],
-      ['Tuple', 'y', 0, 1],
-    ]);
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx \\, dy')).toEqual(
+      latexForm([
+        'Integrate',
+        [
+          'Sum',
+          ['InvisibleOperator', 'k', 'x', ['HorizontalSpacing', 3], 'd', 'x'],
+          ['Tuple', 'k', 1, 3],
+        ],
+        ['Tuple', 'y', 0, 1],
+      ])
+    );
   });
 
   test('a coefficient named d in the body of the big operator', () => {
     // Only the last differential is the differential of the integral
-    expect(raw('\\int_0^1 \\sum_{k=1}^{3} d x^k \\, dx')).toEqual([
-      'Integrate',
-      [
-        'Sum',
-        ['InvisibleOperator', 'd', ['Power', 'x', 'k']],
-        ['Tuple', 'k', 1, 3],
-      ],
-      ['Tuple', 'x', 0, 1],
-    ]);
-    expect(value('\\int_0^1 \\sum_{k=1}^{3} d x^k \\, dx')).toBe('13/12 * d');
-    expect(raw('\\int_0^1 \\sum_{k=1}^{3} d k \\, dx')).toEqual([
-      'Integrate',
-      ['Sum', ['InvisibleOperator', 'd', 'k'], ['Tuple', 'k', 1, 3]],
-      ['Tuple', 'x', 0, 1],
-    ]);
-    // The differential of the integral follows in a later term
-    expect(raw('\\int_0^1 \\sum_{k=1}^{3} c d x_k + 1 \\, dx')).toEqual([
-      'Integrate',
-      [
-        'Add',
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} d x^k \\, dx')).toEqual(
+      latexForm([
+        'Integrate',
         [
           'Sum',
-          ['InvisibleOperator', 'c', 'd', ['Subscript', 'x', 'k']],
+          ['InvisibleOperator', 'd', ['Power', 'x', 'k']],
           ['Tuple', 'k', 1, 3],
         ],
-        1,
-      ],
-      ['Tuple', 'x', 0, 1],
-    ]);
+        ['Tuple', 'x', 0, 1],
+      ])
+    );
+    expect(value('\\int_0^1 \\sum_{k=1}^{3} d x^k \\, dx')).toBe('13/12 * d');
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} d k \\, dx')).toEqual(
+      latexForm([
+        'Integrate',
+        ['Sum', ['InvisibleOperator', 'd', 'k'], ['Tuple', 'k', 1, 3]],
+        ['Tuple', 'x', 0, 1],
+      ])
+    );
+    // The differential of the integral follows in a later term
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} c d x_k + 1 \\, dx')).toEqual(
+      latexForm([
+        'Integrate',
+        [
+          'Add',
+          [
+            'Sum',
+            ['InvisibleOperator', 'c', 'd', ['Subscript', 'x', 'k']],
+            ['Tuple', 'k', 1, 3],
+          ],
+          1,
+        ],
+        ['Tuple', 'x', 0, 1],
+      ])
+    );
   });
 
   test('a sum in a group of the body keeps a d before a variable as a factor', () => {
-    expect(
-      raw('\\int_0^1 \\left(\\sum_{k=1}^{3} d x k\\right) dx')
-    ).toEqual([
-      'Integrate',
-      [
-        'Delimiter',
-        ['Sum', ['InvisibleOperator', 'd', 'x', 'k'], ['Tuple', 'k', 1, 3]],
-      ],
-      ['Tuple', 'x', 0, 1],
-    ]);
+    expect(raw('\\int_0^1 \\left(\\sum_{k=1}^{3} d x k\\right) dx')).toEqual(
+      latexForm([
+        'Integrate',
+        [
+          'Delimiter',
+          ['Sum', ['InvisibleOperator', 'd', 'x', 'k'], ['Tuple', 'k', 1, 3]],
+        ],
+        ['Tuple', 'x', 0, 1],
+      ])
+    );
     // The `d k` of the sum in parentheses depends on its index: it stays
     // in the body of that sum when a later sum ends before `dx`
     expect(
       raw('\\int_0^1 (\\sum_{k=1}^{3} k d k) \\sum_{j=1}^{2} j x\\,dx')
-    ).toEqual([
-      'Integrate',
-      [
-        'InvisibleOperator',
+    ).toEqual(
+      latexForm([
+        'Integrate',
         [
-          'Delimiter',
-          ['Sum', ['InvisibleOperator', 'k', 'd', 'k'], ['Tuple', 'k', 1, 3]],
+          'InvisibleOperator',
+          [
+            'Delimiter',
+            ['Sum', ['InvisibleOperator', 'k', 'd', 'k'], ['Tuple', 'k', 1, 3]],
+          ],
+          ['Sum', ['InvisibleOperator', 'j', 'x'], ['Tuple', 'j', 1, 2]],
         ],
-        ['Sum', ['InvisibleOperator', 'j', 'x'], ['Tuple', 'j', 1, 2]],
-      ],
-      ['Tuple', 'x', 0, 1],
-    ]);
+        ['Tuple', 'x', 0, 1],
+      ])
+    );
     expect(
       value('\\int_0^1 (\\sum_{k=1}^{3} k d k) \\sum_{j=1}^{2} j x\\,dx')
     ).toBe('21d');
@@ -1207,11 +1234,13 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
     ])
       expect(
         raw(`\\int_1^2 ${open}\\sum_{k=1}^{3} k d k${close} \\frac{dx}{x}`)
-      ).toEqual([
-        'Integrate',
-        ['Multiply', [operator, sumOfKDK], ['Divide', 1, 'x']],
-        ['Tuple', 'x', 1, 2],
-      ]);
+      ).toEqual(
+        latexForm([
+          'Integrate',
+          ['Multiply', [operator, sumOfKDK], ['Divide', 1, 'x']],
+          ['Tuple', 'x', 1, 2],
+        ])
+      );
     // A cell of a matrix: the body of the sum holds `d x_k`
     expect(
       JSON.stringify(
@@ -1236,11 +1265,13 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
     // integral reads none inside the parentheses
     expect(
       raw('\\int_0^1 (\\int_0^1 \\sum_{k=1}^{3} k d k\\,dx)\\,dy')
-    ).toEqual([
-      'Integrate',
-      ['Delimiter', ['Integrate', sumOfKDK, ['Tuple', 'x', 0, 1]]],
-      ['Tuple', 'y', 0, 1],
-    ]);
+    ).toEqual(
+      latexForm([
+        'Integrate',
+        ['Delimiter', ['Integrate', sumOfKDK, ['Tuple', 'x', 0, 1]]],
+        ['Tuple', 'y', 0, 1],
+      ])
+    );
     // In an exponent, and in the argument of a function in parentheses, of
     // an integral with no differential of its own, the `d x` at the end of
     // the body of the sum is an error (CE-2262)
@@ -1273,11 +1304,13 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
   test('the integral in a group ends at the end of the group', () => {
     expect(
       raw('\\left(\\int_0^1 \\sum_{k=1}^{3} k x \\, dx\\right) + 1')
-    ).toEqual([
-      'Add',
-      ['Delimiter', ['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]]],
-      1,
-    ]);
+    ).toEqual(
+      latexForm([
+        'Add',
+        ['Delimiter', ['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]]],
+        1,
+      ])
+    );
   });
 
   test('outside an integral, a d before a variable is a product', () => {
@@ -1287,11 +1320,13 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       ['Tuple', 'k', 1, 3],
     ]);
     // The sum is not in the body of the integral
-    expect(raw('\\sum_{k=1}^{3} \\int_0^1 k x \\, dx')).toEqual([
-      'Sum',
-      ['Integrate', ['InvisibleOperator', 'k', 'x'], ['Tuple', 'x', 0, 1]],
-      ['Tuple', 'k', 1, 3],
-    ]);
+    expect(raw('\\sum_{k=1}^{3} \\int_0^1 k x \\, dx')).toEqual(
+      latexForm([
+        'Sum',
+        ['Integrate', ['InvisibleOperator', 'k', 'x'], ['Tuple', 'x', 0, 1]],
+        ['Tuple', 'k', 1, 3],
+      ])
+    );
   });
 
   test('in a cell of a cases environment', () => {
@@ -1299,13 +1334,15 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       raw(
         '\\begin{cases} \\int_0^1 \\sum_{k=1}^{3} k x \\, dx & t > 0 \\\\ 1 & t \\le 0 \\end{cases}'
       )
-    ).toEqual([
-      'Which',
-      ['Greater', 't', 0],
-      ['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]],
-      ['LessEqual', 't', 0],
-      1,
-    ]);
+    ).toEqual(
+      latexForm([
+        'Which',
+        ['Greater', 't', 0],
+        ['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]],
+        ['LessEqual', 't', 0],
+        1,
+      ])
+    );
   });
 
   test('no undeclared-symbol diagnostic for the d or the variable of the differential', () => {
@@ -1333,25 +1370,29 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       [' \\cdot ', 'Multiply'],
     ]) {
       const result = raw(Array(count).fill(integral).join(separator));
-      expect(result).toEqual([
-        operator,
-        ...Array(count).fill(['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]]),
-      ]);
+      expect(result).toEqual(
+        latexForm([
+          operator,
+          ...Array(count).fill(['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]]),
+        ])
+      );
     }
   });
 
   // CE-2231
   test('the differential in the last factor of the body of the big operator', () => {
     const latex = '\\int_1^2 \\sum_{k=1}^{3} \\frac{k\\,dx}{x}';
-    expect(raw(latex)).toEqual([
-      'Integrate',
-      [
-        'Sum',
-        ['Divide', ['InvisibleOperator', 'k', ['HorizontalSpacing', 3]], 'x'],
-        ['Tuple', 'k', 1, 3],
-      ],
-      ['Tuple', 'x', 1, 2],
-    ]);
+    expect(raw(latex)).toEqual(
+      latexForm([
+        'Integrate',
+        [
+          'Sum',
+          ['Divide', ['InvisibleOperator', 'k', ['HorizontalSpacing', 3]], 'x'],
+          ['Tuple', 'k', 1, 3],
+        ],
+        ['Tuple', 'x', 1, 2],
+      ])
+    );
     expect(value(latex)).toBe('6ln(2)');
     expect(value('\\int_1^2 \\sum_{k=1}^{3} k\\frac{dx}{x}')).toBe('6ln(2)');
     expect(value('\\int_1^2 \\sum_{k=1}^{3} -\\frac{k\\,dx}{x}')).toBe(
@@ -1363,26 +1404,30 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
     // last one, `dy`, and the inner integral is made again over `x`, the
     // differential of the fraction
     const nested = '\\int_1^2\\int_1^2 \\sum_{k=1}^{3} k \\frac{dx}{x} \\, dy';
-    expect(raw(nested)).toEqual([
-      'Integrate',
-      [
+    expect(raw(nested)).toEqual(
+      latexForm([
         'Integrate',
-        ['Sum', ['Multiply', 'k', ['Divide', 1, 'x']], ['Tuple', 'k', 1, 3]],
-        ['Tuple', 'x', 1, 2],
-      ],
-      ['Tuple', 'y', 1, 2],
-    ]);
+        [
+          'Integrate',
+          ['Sum', ['Multiply', 'k', ['Divide', 1, 'x']], ['Tuple', 'k', 1, 3]],
+          ['Tuple', 'x', 1, 2],
+        ],
+        ['Tuple', 'y', 1, 2],
+      ])
+    );
     expect(value(nested)).toBe('6ln(2)');
     // A `d` before a variable at the end of the body is a factor
-    expect(raw('\\int_0^1\\int_0^1 \\sum_{k=1}^{3} d k \\, dx')).toEqual([
-      'Integrate',
-      [
+    expect(raw('\\int_0^1\\int_0^1 \\sum_{k=1}^{3} d k \\, dx')).toEqual(
+      latexForm([
         'Integrate',
-        ['Sum', ['InvisibleOperator', 'd', 'k'], ['Tuple', 'k', 1, 3]],
-        ['Tuple', 'x', 0, 1],
-      ],
-      ['Tuple', 'Nothing', 0, 1],
-    ]);
+        [
+          'Integrate',
+          ['Sum', ['InvisibleOperator', 'd', 'k'], ['Tuple', 'k', 1, 3]],
+          ['Tuple', 'x', 0, 1],
+        ],
+        ['Tuple', 'Nothing', 0, 1],
+      ])
+    );
   });
 
   // CE-2262
@@ -1452,16 +1497,18 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       'PositiveInfinity',
     ];
     const limit = '\\int_0^1 \\lim_{n\\to\\infty} \\frac{n x}{n+1} \\, dx';
-    expect(raw(limit)).toEqual(['Integrate', limitOfNX, ['Tuple', 'x', 0, 1]]);
+    expect(raw(limit)).toEqual(
+      latexForm(['Integrate', limitOfNX, ['Tuple', 'x', 0, 1]])
+    );
     expect(numeric(limit)).toBe('0.500000');
     expect(
       raw('\\int_0^1 \\left(\\lim_{n\\to\\infty} \\frac{n x}{n+1}\\right) dx')
-    ).toEqual(['Integrate', ['Delimiter', limitOfNX], ['Tuple', 'x', 0, 1]]);
-    expect(raw(`${limit} + 1`)).toEqual([
-      'Add',
-      ['Integrate', limitOfNX, ['Tuple', 'x', 0, 1]],
-      1,
-    ]);
+    ).toEqual(
+      latexForm(['Integrate', ['Delimiter', limitOfNX], ['Tuple', 'x', 0, 1]])
+    );
+    expect(raw(`${limit} + 1`)).toEqual(
+      latexForm(['Add', ['Integrate', limitOfNX, ['Tuple', 'x', 0, 1]], 1])
+    );
     expect(
       numeric('\\int_0^1 2\\lim_{n\\to\\infty} \\frac{n x}{n+1} \\, dx')
     ).toBe('1.000000');
@@ -1483,21 +1530,21 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       ['\\mathrm{max}', 'Max', '1.500000'],
     ]) {
       const integral = `\\int_0^1 ${latex}_{k\\in\\{1,2,3\\}} k x \\, dx`;
-      expect(raw(integral)).toEqual([
-        'Integrate',
-        maxOfKX(name),
-        ['Tuple', 'x', 0, 1],
-      ]);
+      expect(raw(integral)).toEqual(
+        latexForm(['Integrate', maxOfKX(name), ['Tuple', 'x', 0, 1]])
+      );
       expect(numeric(integral)).toBe(result);
     }
     // After a factor, the extremum is at the top level of the body
     expect(
       raw('\\int_0^1 y\\operatorname{max}_{k\\in\\{1,2,3\\}} k x \\, dx')
-    ).toEqual([
-      'Integrate',
-      ['InvisibleOperator', 'y', maxOfKX('Max')],
-      ['Tuple', 'x', 0, 1],
-    ]);
+    ).toEqual(
+      latexForm([
+        'Integrate',
+        ['InvisibleOperator', 'y', maxOfKX('Max')],
+        ['Tuple', 'x', 0, 1],
+      ])
+    );
     // The search for the start of `\operatorname{max}` keeps the diagnostic
     // of the factor before it
     expect(
@@ -1533,15 +1580,17 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       ],
     ]);
     // A differential follows: the first `d` is a coefficient
-    expect(raw('\\int_0^1 \\lim_{n\\to\\infty} d x^n \\, dx')).toEqual([
-      'Integrate',
-      [
-        'Limit',
-        ['Function', ['InvisibleOperator', 'd', ['Power', 'x', 'n']], 'n'],
-        'PositiveInfinity',
-      ],
-      ['Tuple', 'x', 0, 1],
-    ]);
+    expect(raw('\\int_0^1 \\lim_{n\\to\\infty} d x^n \\, dx')).toEqual(
+      latexForm([
+        'Integrate',
+        [
+          'Limit',
+          ['Function', ['InvisibleOperator', 'd', ['Power', 'x', 'n']], 'n'],
+          'PositiveInfinity',
+        ],
+        ['Tuple', 'x', 0, 1],
+      ])
+    );
   });
 });
 
@@ -1708,35 +1757,33 @@ describe('DERIVATIVE ROUND-TRIP', () => {
 // parses as the derivative of a *boolean*, which then fails to type-check.
 describe('LEIBNIZ DERIVATIVE OPERAND EXTENT', () => {
   test('stops before a comparison operator', () => {
-    expect(ce.parse('\\frac{d}{dx}x^{2}>0').json).toEqual([
-      'Less',
-      0,
-      ['D', ['Power', 'x', 2], 'x'],
-    ]);
+    expect(ce.parse('\\frac{d}{dx}x^{2}>0').json).toEqual(
+      latexForm(['Less', 0, ['D', ['Power', 'x', 2], 'x']], 'canonical')
+    );
   });
 
   test('stops before a comparison operator (partial derivative)', () => {
-    expect(ce.parse('\\frac{\\partial}{\\partial x}x^{2}>0').json).toEqual([
-      'Less',
-      0,
-      ['D', ['Power', 'x', 2], 'x'],
-    ]);
+    expect(ce.parse('\\frac{\\partial}{\\partial x}x^{2}>0').json).toEqual(
+      latexForm(['Less', 0, ['D', ['Power', 'x', 2], 'x']], 'canonical')
+    );
   });
 
   test('stops before a comparison operator (higher order)', () => {
-    expect(ce.parse('\\frac{d^2}{dx^2}x^{3}\\ge 0').json).toEqual([
-      'LessEqual',
-      0,
-      ['D', ['D', ['Power', 'x', 3], 'x'], 'x'],
-    ]);
+    expect(ce.parse('\\frac{d^2}{dx^2}x^{3}\\ge 0').json).toEqual(
+      latexForm(
+        ['LessEqual', 0, ['D', ['D', ['Power', 'x', 3], 'x'], 'x']],
+        'canonical'
+      )
+    );
   });
 
   test('stops before an equation', () => {
-    expect(ce.parse('\\frac{d}{dx}x^{2}=2x').json).toEqual([
-      'Equal',
-      ['D', ['Power', 'x', 2], 'x'],
-      ['Multiply', 2, 'x'],
-    ]);
+    expect(ce.parse('\\frac{d}{dx}x^{2}=2x').json).toEqual(
+      latexForm(
+        ['Equal', ['D', ['Power', 'x', 2], 'x'], ['Multiply', 2, 'x']],
+        'canonical'
+      )
+    );
   });
 
   test('the derivative of a comparison evaluates as a comparison', () => {
@@ -1746,27 +1793,21 @@ describe('LEIBNIZ DERIVATIVE OPERAND EXTENT', () => {
   });
 
   test('takes a trailing sum (integrand convention)', () => {
-    expect(ce.parse('\\frac{d}{dx}x^{2}+1').json).toEqual([
-      'D',
-      ['Add', ['Power', 'x', 2], 1],
-      'x',
-    ]);
+    expect(ce.parse('\\frac{d}{dx}x^{2}+1').json).toEqual(
+      latexForm(['D', ['Add', ['Power', 'x', 2], 1], 'x'], 'canonical')
+    );
   });
 
   // A fenced operand is delimited by its fence (issue #336): what follows the
   // fence applies to the derivative, not to its operand.
   describe('fenced operand', () => {
     test('a sum after the fence applies to the derivative', () => {
-      expect(ce.parse('\\frac{d}{dx}(x^2)+1').json).toEqual([
-        'Add',
-        ['D', ['Power', 'x', 2], 'x'],
-        1,
-      ]);
-      expect(ce.parse('\\frac{d}{dx}(x)+1', { form: 'raw' }).json).toEqual([
-        'Add',
-        ['D', ['Delimiter', 'x'], 'x'],
-        1,
-      ]);
+      expect(ce.parse('\\frac{d}{dx}(x^2)+1').json).toEqual(
+        latexForm(['Add', ['D', ['Power', 'x', 2], 'x'], 1], 'canonical')
+      );
+      expect(ce.parse('\\frac{d}{dx}(x)+1', { form: 'raw' }).json).toEqual(
+        latexForm(['Add', ['D', ['Delimiter', 'x'], 'x'], 1])
+      );
       expect(ce.parse('\\frac{d}{dx}(x^2)+1').evaluate().json).toEqual([
         'Add',
         ['Multiply', 2, 'x'],
@@ -1775,84 +1816,75 @@ describe('LEIBNIZ DERIVATIVE OPERAND EXTENT', () => {
     });
 
     test('a product or quotient after the fence applies to the derivative', () => {
-      expect(ce.parse('\\frac{d}{dx}(x^2)\\cdot 2').json).toEqual([
-        'Multiply',
-        2,
-        ['D', ['Power', 'x', 2], 'x'],
-      ]);
-      expect(ce.parse('\\frac{d}{dx}(x^2)/2').json).toEqual([
-        'Multiply',
-        ['Rational', 1, 2],
-        ['D', ['Power', 'x', 2], 'x'],
-      ]);
-      expect(ce.parse('\\frac{d}{dx}(x+1)(x-1)').json).toEqual([
-        'Multiply',
-        ['Add', 'x', -1],
-        ['D', ['Add', 'x', 1], 'x'],
-      ]);
+      expect(ce.parse('\\frac{d}{dx}(x^2)\\cdot 2').json).toEqual(
+        latexForm(['Multiply', 2, ['D', ['Power', 'x', 2], 'x']], 'canonical')
+      );
+      expect(ce.parse('\\frac{d}{dx}(x^2)/2').json).toEqual(
+        latexForm(
+          ['Multiply', ['Rational', 1, 2], ['D', ['Power', 'x', 2], 'x']],
+          'canonical'
+        )
+      );
+      expect(ce.parse('\\frac{d}{dx}(x+1)(x-1)').json).toEqual(
+        latexForm(
+          ['Multiply', ['Add', 'x', -1], ['D', ['Add', 'x', 1], 'x']],
+          'canonical'
+        )
+      );
     });
 
     test('a \\left…\\right fence delimits the operand too', () => {
-      expect(ce.parse('\\frac{d}{dx}\\left(x^2\\right)+1').json).toEqual([
-        'Add',
-        ['D', ['Power', 'x', 2], 'x'],
-        1,
-      ]);
+      expect(ce.parse('\\frac{d}{dx}\\left(x^2\\right)+1').json).toEqual(
+        latexForm(['Add', ['D', ['Power', 'x', 2], 'x'], 1], 'canonical')
+      );
     });
 
     test('a partial derivative and a higher-order derivative stop at the fence', () => {
-      expect(ce.parse('\\frac{\\partial}{\\partial x}(x^2y)+y').json).toEqual([
-        'Add',
-        'y',
-        ['D', ['Multiply', 'y', ['Power', 'x', 2]], 'x'],
-      ]);
-      expect(ce.parse('\\frac{d^2}{dx^2}(x^3)+1').json).toEqual([
-        'Add',
-        ['D', ['D', ['Power', 'x', 3], 'x'], 'x'],
-        1,
-      ]);
+      expect(ce.parse('\\frac{\\partial}{\\partial x}(x^2y)+y').json).toEqual(
+        latexForm(
+          ['Add', 'y', ['D', ['Multiply', 'y', ['Power', 'x', 2]], 'x']],
+          'canonical'
+        )
+      );
+      expect(ce.parse('\\frac{d^2}{dx^2}(x^3)+1').json).toEqual(
+        latexForm(
+          ['Add', ['D', ['D', ['Power', 'x', 3], 'x'], 'x'], 1],
+          'canonical'
+        )
+      );
     });
 
     test('a superscript attached to the fence stays inside the operand', () => {
-      expect(ce.parse('\\frac{d}{dx}(x+1)^2').json).toEqual([
-        'D',
-        ['Power', ['Add', 'x', 1], 2],
-        'x',
-      ]);
-      expect(ce.parse('\\frac{d}{dx}(x)^2+1').json).toEqual([
-        'Add',
-        ['D', ['Power', 'x', 2], 'x'],
-        1,
-      ]);
+      expect(ce.parse('\\frac{d}{dx}(x+1)^2').json).toEqual(
+        latexForm(['D', ['Power', ['Add', 'x', 1], 2], 'x'], 'canonical')
+      );
+      expect(ce.parse('\\frac{d}{dx}(x)^2+1').json).toEqual(
+        latexForm(['Add', ['D', ['Power', 'x', 2], 'x'], 1], 'canonical')
+      );
     });
 
     test('the fence still holds a whole sum', () => {
-      expect(ce.parse('\\frac{d}{dx}(x^3+\\cos(x))').json).toEqual([
-        'D',
-        ['Add', ['Power', 'x', 3], ['Cos', 'x']],
-        'x',
-      ]);
+      expect(ce.parse('\\frac{d}{dx}(x^3+\\cos(x))').json).toEqual(
+        latexForm(
+          ['D', ['Add', ['Power', 'x', 3], ['Cos', 'x']], 'x'],
+          'canonical'
+        )
+      );
     });
 
     test('a comparison after the fence applies to the derivative', () => {
-      expect(ce.parse('\\frac{d}{dx}(x^2)>0').json).toEqual([
-        'Less',
-        0,
-        ['D', ['Power', 'x', 2], 'x'],
-      ]);
+      expect(ce.parse('\\frac{d}{dx}(x^2)>0').json).toEqual(
+        latexForm(['Less', 0, ['D', ['Power', 'x', 2], 'x']], 'canonical')
+      );
     });
 
     test('a space before the fence and a sized fence are accepted', () => {
-      expect(ce.parse('\\frac{d}{dx} (x^2) + 1').json).toEqual([
-        'Add',
-        ['D', ['Power', 'x', 2], 'x'],
-        1,
-      ]);
-      expect(ce.parse('\\frac{d}{dx}\\bigl(x^2\\bigr)+1').json).toEqual([
-        'Add',
-        ['D', ['Power', 'x', 2], 'x'],
-        1,
-      ]);
+      expect(ce.parse('\\frac{d}{dx} (x^2) + 1').json).toEqual(
+        latexForm(['Add', ['D', ['Power', 'x', 2], 'x'], 1], 'canonical')
+      );
+      expect(ce.parse('\\frac{d}{dx}\\bigl(x^2\\bigr)+1').json).toEqual(
+        latexForm(['Add', ['D', ['Power', 'x', 2], 'x'], 1], 'canonical')
+      );
     });
 
     test('each spelling of a parenthesis is a fence', () => {
@@ -1865,30 +1897,28 @@ describe('LEIBNIZ DERIVATIVE OPERAND EXTENT', () => {
         '\\frac{d}{dx}\\mleft(x^2\\mright)+1',
         '\\frac{d}{dx}\\mathopen{(}x^2\\mathclose{)}+1',
       ])
-        expect(ce.parse(latex).json).toEqual([
-          'Add',
-          ['D', ['Power', 'x', 2], 'x'],
-          1,
-        ]);
+        expect(ce.parse(latex).json).toEqual(
+          latexForm(['Add', ['D', ['Power', 'x', 2], 'x'], 1], 'canonical')
+        );
       expect(
         ce.parse('\\frac{d}{dx}\\lparen x\\rparen+1').evaluate().json
       ).toEqual(2);
     });
 
     test('only a parenthesis is a fence: another enclosure keeps the term extent', () => {
-      expect(ce.parse('\\frac{d}{dx}|x|+1', { form: 'raw' }).json).toEqual([
-        'D',
-        ['Add', ['Abs', 'x'], 1],
-        'x',
-      ]);
+      expect(ce.parse('\\frac{d}{dx}|x|+1', { form: 'raw' }).json).toEqual(
+        latexForm(['D', ['Add', ['Abs', 'x'], 1], 'x'])
+      );
     });
 
     test('an unclosed parenthesis reports the same errors as before', () => {
-      expect(ce.parse('\\frac{d}{dx}(x', { form: 'raw' }).json).toEqual([
-        'Sequence',
-        ['D', ['Error', "'missing'"], 'x'],
-        ['Error', "'unexpected-delimiter'", ['LatexString', "'('"]],
-      ]);
+      expect(ce.parse('\\frac{d}{dx}(x', { form: 'raw' }).json).toEqual(
+        latexForm([
+          'Sequence',
+          ['D', ['Error', "'missing'"], 'x'],
+          ['Error', "'unexpected-delimiter'", ['LatexString', "'('"]],
+        ])
+      );
     });
   });
 });
@@ -1908,13 +1938,15 @@ describe('DERIVATIVE EVALUATION', () => {
 
   test('D of square-bracketed sin(x) evaluates to cos(x)', () => {
     const expr = ce.parse('\\frac{d}{\\,\\mathrm{d}x}[\\sin x]');
-    expect(expr.json).toEqual(['D', ['Sin', 'x'], 'x']);
+    expect(expr.json).toEqual(latexForm(['D', ['Sin', 'x'], 'x'], 'canonical'));
     expect(expr.evaluate().toString()).toBe('cos(x)');
   });
 
   test('compact d/dx notation applies chain rule to unknown functions', () => {
     const expr = ce.parse('d/dx(f(g(x)))');
-    expect(expr.json).toEqual(['D', ['f', ['g', 'x']], 'x']);
+    expect(expr.json).toEqual(
+      latexForm(['D', ['f', ['g', 'x']], 'x'], 'canonical')
+    );
     expect(expr.evaluate().json).toEqual([
       'Multiply',
       ['Apply', ['Derivative', 'g', 1], 'x'],
@@ -1953,7 +1985,9 @@ describe('HIGHER-ORDER LEIBNIZ ROUND-TRIP', () => {
 
   test('second-order Leibniz of sin round-trips', () => {
     const d2 = ce.parse('\\frac{d^2}{dx^2}\\sin(x)');
-    expect(d2.json).toEqual(['D', ['D', ['Sin', 'x'], 'x'], 'x']);
+    expect(d2.json).toEqual(
+      latexForm(['D', ['D', ['Sin', 'x'], 'x'], 'x'], 'canonical')
+    );
     expect(d2.evaluate().isSame(ce.parse('-\\sin(x)'))).toBe(true);
   });
 
@@ -1961,7 +1995,9 @@ describe('HIGHER-ORDER LEIBNIZ ROUND-TRIP', () => {
     // `\frac{d^2 <fn>}{dx^2}` folds the degree and the function into the
     // numerator; it must parse to the same nested `D` as the split form.
     const d2 = ce.parse('\\frac{d^2 \\sin(x)}{dx^2}');
-    expect(d2.json).toEqual(['D', ['D', ['Sin', 'x'], 'x'], 'x']);
+    expect(d2.json).toEqual(
+      latexForm(['D', ['D', ['Sin', 'x'], 'x'], 'x'], 'canonical')
+    );
     expect(d2.isSame(ce.parse('\\frac{d^2}{dx^2}\\sin(x)'))).toBe(true);
     expect(d2.evaluate().isSame(ce.parse('-\\sin(x)'))).toBe(true);
   });
@@ -1981,7 +2017,9 @@ describe('HIGHER-ORDER LEIBNIZ ROUND-TRIP', () => {
 describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
   test('Euler ∂_x f(x, y) parses to a first-argument partial', () => {
     const expr = ce.parse('\\partial_x f(x, y)');
-    expect(expr.json).toEqual(['D', ['f', 'x', 'y'], 'x']);
+    expect(expr.json).toEqual(
+      latexForm(['D', ['f', 'x', 'y'], 'x'], 'canonical')
+    );
     expect(expr.evaluate().json).toEqual([
       'Apply',
       ['Derivative', 'f', 1, 0],
@@ -1992,11 +2030,9 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
 
   test('Euler ∂_x takes an operand that is not a name or a braced group', () => {
     // The operand has the extent of the operand of a Leibniz derivative
-    expect(ce.parse('\\partial_x \\sin(x)').json).toEqual([
-      'D',
-      ['Sin', 'x'],
-      'x',
-    ]);
+    expect(ce.parse('\\partial_x \\sin(x)').json).toEqual(
+      latexForm(['D', ['Sin', 'x'], 'x'], 'canonical')
+    );
     expect(ce.parse('\\partial_x \\sin(x)').evaluate().json).toEqual([
       'Cos',
       'x',
@@ -2006,7 +2042,9 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
       '\\partial_x x^2',
       '\\partial_x {x^2}',
     ]) {
-      expect(ce.parse(latex).json).toEqual(['D', ['Power', 'x', 2], 'x']);
+      expect(ce.parse(latex).json).toEqual(
+        latexForm(['D', ['Power', 'x', 2], 'x'], 'canonical')
+      );
       expect(ce.parse(latex).evaluate().json).toEqual(['Multiply', 2, 'x']);
     }
     expect(ce.parse('\\partial_x^2 \\sin(x)').evaluate().json).toEqual([
@@ -2014,28 +2052,32 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
       ['Sin', 'x'],
     ]);
     // The operand stops before a relational operator
-    expect(ce.parse('\\partial_x x^2 = 0', { form: 'raw' }).json).toEqual([
-      'Equal',
-      ['D', ['Power', 'x', 2], 'x'],
-      0,
-    ]);
+    expect(ce.parse('\\partial_x x^2 = 0', { form: 'raw' }).json).toEqual(
+      latexForm(['Equal', ['D', ['Power', 'x', 2], 'x'], 0])
+    );
   });
 
   test('Leibniz ∂/∂x f(x, y) parses to the D operator', () => {
     const expr = ce.parse('\\frac{\\partial}{\\partial x} f(x, y)');
-    expect(expr.json).toEqual(['D', ['f', 'x', 'y'], 'x']);
+    expect(expr.json).toEqual(
+      latexForm(['D', ['f', 'x', 'y'], 'x'], 'canonical')
+    );
   });
 
   test('Leibniz ∂/∂y f(x, y) selects the second argument', () => {
     const expr = ce.parse('\\frac{\\partial}{\\partial y} f(x, y)');
-    expect(expr.json).toEqual(['D', ['f', 'x', 'y'], 'y']);
+    expect(expr.json).toEqual(
+      latexForm(['D', ['f', 'x', 'y'], 'y'], 'canonical')
+    );
   });
 
   test('mixed Leibniz ∂²/∂x∂y f(x, y) collects both variables', () => {
     const expr = ce.parse(
       '\\frac{\\partial^2}{\\partial x \\partial y} f(x, y)'
     );
-    expect(expr.json).toEqual(['D', ['f', 'x', 'y'], 'x', 'y']);
+    expect(expr.json).toEqual(
+      latexForm(['D', ['f', 'x', 'y'], 'x', 'y'], 'canonical')
+    );
     expect(expr.evaluate().json).toEqual([
       'Apply',
       ['Derivative', 'f', 1, 1],
@@ -2046,7 +2088,9 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
 
   test('repeated Leibniz ∂²/∂x² f(x, y) repeats the variable', () => {
     const expr = ce.parse('\\frac{\\partial^2}{\\partial x^2} f(x, y)');
-    expect(expr.json).toEqual(['D', ['f', 'x', 'y'], 'x', 'x']);
+    expect(expr.json).toEqual(
+      latexForm(['D', ['f', 'x', 'y'], 'x', 'x'], 'canonical')
+    );
     expect(expr.evaluate().json).toEqual([
       'Apply',
       ['Derivative', 'f', 2, 0],
@@ -2055,54 +2099,45 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
     ]);
   });
 
-  test('an order above 1000 is an order pair, not a list of copies', () => {
-    // A short input can ask for a very large order. Above 1000, the parser
-    // writes the order pair `{x, n}`, which the canonical form of `D` keeps
-    // as it is, instead of `n` copies of the variable. An order of 1000 is
-    // still written as copies.
+  test('an order above 100 is an order pair, not a list of copies', () => {
+    // A short input can ask for a very large order. Above 100, the parser
+    // writes the order in `Derivative(f, n)`, instead of `n` nested `D`.
     const raw = (latex: string) => ce.parse(latex, { form: 'raw' }).json;
     const pair = (v: string, n: number | object) => ['Set', v, n];
-    expect(raw('\\partial_x^{1000000000} f')).toEqual([
-      'D',
-      'f',
-      pair('x', 1000000000),
-    ]);
-    expect(raw('\\partial_x^{1e400} f')).toEqual([
-      'D',
-      'f',
-      pair('x', { num: '1e+400' }),
-    ]);
+    expect(raw('\\partial_x^{1000000000} f')).toEqual(
+      latexForm(['D', 'f', pair('x', 1000000000)], 'f')
+    );
+    expect(raw('\\partial_x^{1e400} f')).toEqual(
+      latexForm(['D', 'f', pair('x', { num: '1e+400' })], 'f')
+    );
     expect(
       raw('\\frac{\\partial^2 f}{\\partial^{1000000000}x\\partial y}')
-    ).toEqual(['D', 'f', pair('x', 1000000000), 'y']);
+    ).toEqual(latexForm(['D', 'f', pair('x', 1000000000), 'y'], 'f'));
     expect(
       raw('\\frac{\\partial^2 f}{\\partial x\\,\\partial^{1001} y}')
-    ).toEqual(['D', 'f', 'x', pair('y', 1001)]);
+    ).toEqual(latexForm(['D', 'f', 'x', pair('y', 1001)], 'f'));
     expect(raw('\\frac{\\partial^2 f}{\\partial x\\partial y^{1001}}')).toEqual(
-      ['D', 'f', 'x', pair('y', 1001)]
+      latexForm(['D', 'f', 'x', pair('y', 1001)], 'f')
     );
-    expect(raw('\\frac{\\partial^{1001} f}{\\partial^{1001} x}')).toEqual([
-      'D',
-      'f',
-      pair('x', 1001),
-    ]);
-    expect(raw('\\frac{\\partial^{1001} f}{\\partial x}')).toEqual([
-      'D',
-      'f',
-      pair('x', 1001),
-    ]);
-    expect(raw('\\frac{d^{1000000000}}{dx^{1000000000}} f')).toEqual([
-      'D',
-      'f',
-      pair('x', 1000000000),
-    ]);
+    expect(raw('\\frac{\\partial^{1001} f}{\\partial^{1001} x}')).toEqual(
+      latexForm(['D', 'f', pair('x', 1001)], 'f')
+    );
+    expect(raw('\\frac{\\partial^{1001} f}{\\partial x}')).toEqual(
+      latexForm(['D', 'f', pair('x', 1001)], 'f')
+    );
+    expect(raw('\\frac{d^{1000000000}}{dx^{1000000000}} f')).toEqual(
+      latexForm(['D', 'f', pair('x', 1000000000)], 'f')
+    );
+    expect(raw('\\partial_x^{101} f')).toEqual(
+      latexForm(['D', 'f', pair('x', 101)], 'f')
+    );
     expect(
-      (raw('\\partial_x^{1000} f') as unknown[]).filter((v) => v === 'x')
-    ).toHaveLength(1000);
-    // The canonical form keeps the pair: the derivative stays inert.
+      JSON.stringify(raw('\\partial_x^{100} f')).match(/"D"/g)
+    ).toHaveLength(100);
+    // The derivative stays inert.
     expect(
       ce.parse('\\frac{d^{2000}}{dx^{2000}} \\sin(x)').evaluate().json
-    ).toEqual(['D', ['Sin', 'x'], ['Set', 'x', 2000]]);
+    ).toEqual(latexForm(['D', ['Sin', 'x'], ['Set', 'x', 2000]], 'canonical'));
   });
 
   test('an order pair that is not expanded keeps the derivative inert', () => {
@@ -2114,64 +2149,49 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
       ['Set', 'x', 2000],
     ]);
     const e = ce.parse('\\partial_x^{2000} f');
-    expect(e.json).toEqual(['D', 'f', ['Set', 'x', 2000]]);
-    expect(e.evaluate().json).toEqual(['D', 'f', ['Set', 'x', 2000]]);
+    expect(e.json).toEqual(latexForm(['D', 'f', ['Set', 'x', 2000]], 'f'));
+    expect(e.evaluate().json).toEqual(e.json);
   });
 
   test('a symbolic order is an order pair, not dropped', () => {
     const raw = (latex: string) => ce.parse(latex, { form: 'raw' }).json;
-    expect(raw('\\partial_x^{n} f')).toEqual(['D', 'f', ['Set', 'x', 'n']]);
-    expect(raw('\\frac{\\partial^{n} f}{\\partial x}')).toEqual([
-      'D',
-      'f',
-      ['Set', 'x', 'n'],
-    ]);
-    expect(raw('\\frac{\\partial^{n} f}{\\partial x^{n}}')).toEqual([
-      'D',
-      'f',
-      ['Set', 'x', 'n'],
-    ]);
-    expect(raw('\\frac{\\partial^2 f}{\\partial x\\partial y^{n}}')).toEqual([
-      'D',
-      'f',
-      'x',
-      ['Set', 'y', 'n'],
-    ]);
-    expect(raw('\\frac{\\partial^2 f}{\\partial^{n}x\\partial y}')).toEqual([
-      'D',
-      'f',
-      ['Set', 'x', 'n'],
-      'y',
-    ]);
+    expect(raw('\\partial_x^{n} f')).toEqual(
+      latexForm(['D', 'f', ['Set', 'x', 'n']], 'f')
+    );
+    expect(raw('\\frac{\\partial^{n} f}{\\partial x}')).toEqual(
+      latexForm(['D', 'f', ['Set', 'x', 'n']], 'f')
+    );
+    expect(raw('\\frac{\\partial^{n} f}{\\partial x^{n}}')).toEqual(
+      latexForm(['D', 'f', ['Set', 'x', 'n']], 'f')
+    );
+    expect(raw('\\frac{\\partial^2 f}{\\partial x\\partial y^{n}}')).toEqual(
+      latexForm(['D', 'f', 'x', ['Set', 'y', 'n']], 'f')
+    );
+    expect(raw('\\frac{\\partial^2 f}{\\partial^{n}x\\partial y}')).toEqual(
+      latexForm(['D', 'f', ['Set', 'x', 'n'], 'y'], 'f')
+    );
     // The operand `f(x)` reads as a call or a product with the state of
-    // the shared engine: only the order pair is checked.
-    expect((raw('\\frac{d^n}{dx^n} f(x)') as unknown[])[2]).toEqual([
-      'Set',
-      'x',
-      'n',
-    ]);
+    // the shared engine: only the order is checked.
+    expect((raw('\\frac{d^n}{dx^n} f(x)') as any[])[1][2]).toBe('n');
     // The derivative stays inert
     const e = ce.parse('\\partial_x^{n} {\\sin(x)}');
-    expect(e.json).toEqual(['D', ['Sin', 'x'], ['Set', 'x', 'n']]);
-    expect(e.evaluate().json).toEqual(['D', ['Sin', 'x'], ['Set', 'x', 'n']]);
+    expect(e.json).toEqual(
+      latexForm(['D', ['Sin', 'x'], ['Set', 'x', 'n']], 'canonical')
+    );
+    expect(e.evaluate().json).toEqual(e.json);
+    expect(ce.parse(e.latex).json).toEqual(e.json);
   });
 
   test('an order of 0 is no differentiation, a negative order is an error', () => {
     const raw = (latex: string) => ce.parse(latex, { form: 'raw' }).json;
     // The parser keeps the order as written
-    expect(raw('\\frac{\\partial^2 f}{\\partial x\\partial y^{0}}')).toEqual([
-      'D',
-      'f',
-      'x',
-      ['Set', 'y', 0],
-    ]);
-    expect(raw('\\frac{\\partial^2 f}{\\partial x\\partial y^{-3}}')).toEqual([
-      'D',
-      'f',
-      'x',
-      ['Set', 'y', ['Negate', 3]],
-    ]);
-    // The canonical form removes a pair of order 0
+    expect(raw('\\frac{\\partial^2 f}{\\partial x\\partial y^{0}}')).toEqual(
+      latexForm(['D', 'f', 'x', ['Set', 'y', 0]], 'f')
+    );
+    expect(raw('\\frac{\\partial^2 f}{\\partial x\\partial y^{-3}}')).toEqual(
+      latexForm(['D', 'f', 'x', ['Set', 'y', ['Negate', 3]]], 'f')
+    );
+    // An order of 0 is the operand
     expect(
       ce
         .parse('\\frac{\\partial^2}{\\partial x\\partial y^{0}} (x^2 y)')
@@ -2181,14 +2201,11 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
     expect(zero.operator).toBe('D');
     expect(zero.evaluate().json).toEqual(['Power', 'x', 2]);
     // A negative order is an error
-    expect(
-      ce.parse('\\frac{\\partial^2 f}{\\partial x\\partial y^{-3}}').json
-    ).toEqual([
-      'D',
-      'f',
-      'x',
-      ['Error', "'expected-positive-integer'", "'-3'"],
-    ]);
+    const negative = ce.parse(
+      '\\frac{\\partial^2 f}{\\partial x\\partial y^{-3}}'
+    );
+    expect(negative.isValid).toBe(false);
+    expect(negative.evaluate().operator).toBe('Error');
   });
 
   test('only an integer literal order is expanded or removed', () => {
@@ -2216,31 +2233,27 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
   test('the exponent of a first-order numerator is part of the differentiand', () => {
     expect(
       ce.parse('\\frac{\\partial f^{3}}{\\partial x}', { form: 'raw' }).json
-    ).toEqual(['D', ['Power', 'f', 3], 'x']);
+    ).toEqual(latexForm(['D', ['Power', 'f', 3], 'x']));
     expect(
       ce.parse('\\frac{\\partial x^{3}}{\\partial x}').evaluate().json
     ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
     // The exponent of a denominator variable is still its order
     expect(
       ce.parse('\\frac{\\partial^2 f}{\\partial x^{2}}', { form: 'raw' }).json
-    ).toEqual(['D', 'f', 'x', 'x']);
+    ).toEqual(latexForm(['D', 'f', 'x', 'x'], 'f'));
   });
 
   test('a large order of the d spelling is one D with an order pair', () => {
     const raw = (latex: string) => ce.parse(latex, { form: 'raw' }).json;
     // Up to an order of 100, the d spelling is the nested form
-    expect(raw('\\frac{d^2}{dx^2} \\sin(x)')).toEqual([
-      'D',
-      ['D', ['Sin', 'x'], 'x'],
-      'x',
-    ]);
+    expect(raw('\\frac{d^2}{dx^2} \\sin(x)')).toEqual(
+      latexForm(['D', ['D', ['Sin', 'x'], 'x'], 'x'])
+    );
     // Above it, one D with the order pair: an order of 1000 parses and
     // evaluates without a stack overflow
-    expect(raw('\\frac{d^{101}}{dx^{101}} \\sin(x)')).toEqual([
-      'D',
-      ['Sin', 'x'],
-      ['Set', 'x', 101],
-    ]);
+    expect(raw('\\frac{d^{101}}{dx^{101}} \\sin(x)')).toEqual(
+      latexForm(['D', ['Sin', 'x'], ['Set', 'x', 101]])
+    );
     const e = ce.parse('\\frac{d^{1000}}{dx^{1000}} \\sin(x)');
     expect(e.evaluate().json).toEqual(['Sin', 'x']);
     expect(

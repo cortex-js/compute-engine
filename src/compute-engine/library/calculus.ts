@@ -1181,6 +1181,45 @@ function literalOfFunction(
 }
 
 /**
+ * `value`, the value of the operator `head` in the variable `name`, with each
+ * part that `head` left unevaluated in `name` written with a function of the
+ * parameter `param`: `u^2/2 + Integrate(g(u), u)` is
+ * `u^2/2 + Apply(Integrate(x ↦ g(x)), u)`. `undefined` when `value` is such a
+ * part itself, or when a part cannot be written with a function.
+ */
+function withFunctionsOf(
+  ce: ComputeEngine,
+  value: Expression,
+  head: string,
+  name: string,
+  param: Expression
+): Expression | undefined {
+  const isPart = (e: Expression): boolean =>
+    isFunction(e, head) &&
+    e.ops
+      .slice(1)
+      .some((x) => isSymbol(isFunction(x, 'Limits') ? x.op1 : x, name));
+  if (isFunction(value, head) && value.has(name)) return undefined;
+  const visit = (e: Expression): Expression | undefined => {
+    if (!isFunction(e) || !e.has(head) || !e.has(name)) return e;
+    if (isPart(e)) {
+      const body = liftIntegrand(e.op1);
+      const f = literalWithParameters(ce, body, [name], [param]);
+      if (e.nops !== 2 || f === undefined) return undefined;
+      const bounds = isFunction(e.op2) ? e.op2.ops.slice(1) : [];
+      return bounds.some((b) => !isSymbol(b, 'Nothing'))
+        ? ce.function(head, [f, ...bounds])
+        : ce.function('Apply', [ce.function(head, [f]), ce.symbol(name)]);
+    }
+    const ops = e.ops.map(visit);
+    return ops.includes(undefined)
+      ? undefined
+      : ce.function(e.operator, ops as Expression[]);
+  };
+  return visit(value);
+}
+
+/**
  * The `evaluate` handler of `D`, `Integrate`, `Limit`, `Solve` or `NSolve`,
  * where the operand can be a function of one variable with no variable written.
  * The function supplies the variable.
@@ -1215,8 +1254,18 @@ export function withFunctionForm(
             isSymbol(rest[0].op1, 'Nothing') &&
             !isSymbol(rest[0].op2, 'Nothing') &&
             !isSymbol(rest[0].op3, 'Nothing'))));
-    if (head === undefined || !isForm || !isUnivariateFunction(f))
-      return evaluate(ops, options);
+    if (head === undefined || !isForm || !isUnivariateFunction(f)) {
+      if (rest.length === 0 || !isFunction(f, 'Function') || f.nops !== 2)
+        return evaluate(ops, options);
+      // A constant can hold a formula: with `p := x^2`, `∫₀¹ (t ↦ p)` is `x^2`
+      const body = isFunction(f.op1, 'Block') ? f.op1.op1 : f.op1;
+      const isName = isSymbol(body) && !!body.value;
+      const exact = { ...options, numericApproximation: false };
+      const value = evaluate(ops, isName ? exact : options);
+      return isName && !value?.has(head ?? '')
+        ? value?.evaluate(options)
+        : value;
+    }
     const literal = literalOfFunction(ce, f);
     if (!isFunction(literal, 'Function'))
       return rest.length > 0 ? evaluate(ops, options) : undefined;
@@ -1236,21 +1285,23 @@ export function withFunctionForm(
           substituteParameters(ce, literal.op1, { [parameter]: variable }),
           variable,
         ]);
-        // A body of several statements stays in its literal.
-        const body = liftIntegrand(renamed);
-        const formula =
-          body === renamed ? ce.function('Apply', [literal, variable]) : body;
+        // A body of several statements stays in its literal, and so does the
+        // name of a function, a constant that the operator would apply.
+        let formula = liftIntegrand(renamed);
+        if (formula === renamed)
+          formula = ce.function('Apply', [literal, variable]);
+        else if (isSymbol(formula) && formula.symbol !== name)
+          formula = renamed;
         const value = ce
           .function(
             head,
             rest.length > 0 ? [renamed, ...rest] : [formula, variable]
           )
           .evaluate(options);
-        if (value.getSubexpressions(head).some((x) => x.has(name)))
-          return undefined;
-        return rest.length === 0 && (head === 'D' || head === 'Integrate')
-          ? literalWithParameters(ce, value, [name], [param])
-          : value;
+        const result = withFunctionsOf(ce, value, head, name, param);
+        return result && rest.length === 0 && ['D', 'Integrate'].includes(head)
+          ? literalWithParameters(ce, result, [name], [param])
+          : result;
       } finally {
         ce.popScope();
       }
@@ -4641,8 +4692,14 @@ volumes
 
         // If the first argument is already a function call (e.g., f'(x)
         // parsed as ['D', ['f', 'x'], 'x']), use it directly rather than
-        // wrapping in Function(Block(...)).
-        const op0 = ops[0].canonical;
+        // wrapping in Function(Block(...)). The parameter of a function alone
+        // is a variable.
+        const op0 =
+          (ops.length === 1 &&
+          isFunction(ops[0], 'Function') &&
+          ops[0].nops === 2
+            ? canonicalFunctionLiteral(ops[0], { liftedBody: true })
+            : undefined) ?? ops[0].canonical;
         if (isFunction(op0) && op0.operator) {
           return ce._fn('D', [op0, ...ops.slice(1)], { scope });
         }
@@ -5729,12 +5786,11 @@ volumes
           integrandWithOuterSlots(ce, integrand, vars) ??
           canonicalFunctionLiteral(
             integrand,
-            vars.length > 0
+            // The parameter of a function, or a slot, is a bound variable.
+            vars.length > 0 &&
+              !isFunction(withoutParentheses(integrand), 'Function')
               ? { params: vars }
-              : isFunction(withoutParentheses(integrand), 'Function')
-                ? undefined
-                : // With no named variable, a slot is a bound variable.
-                  { liftedBody: true }
+              : { liftedBody: true }
           );
         if (!f) return null;
         // The type of the integral reads the function.

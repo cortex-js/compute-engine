@@ -31,7 +31,7 @@ describe('INDEFINITE INTEGRATION', () => {
   // inlined, an integral of `f(x)` is computed, not kept symbolic.
   test('sum', () =>
     expect(evaluate('\\int h(x) + g(x) dx')).toMatchInlineSnapshot(
-      `int(h(x) dx) + int(g(x) dx)`
+      `Apply(int(h(x) dx), x) + Apply(int(g(x) dx), x)`
     ));
 
   // The canonical order of two calls typed as scalars is the descending
@@ -40,7 +40,7 @@ describe('INDEFINITE INTEGRATION', () => {
   // integral, takes one scalar value at a time.
   test('product', () =>
     expect(evaluate('\\int f(x) g(x) dx')).toMatchInlineSnapshot(
-      `int(g(x) * f(x) dx)`
+      `Apply(int(g(x) * f(x) dx), x)`
     ));
 
   // CE-1286: integration by parts took `u = g(x)` and differentiated it to
@@ -53,7 +53,7 @@ describe('INDEFINITE INTEGRATION', () => {
       // evaluation does not reach the antiderivative.
       antiderivativeStats.steps = -1;
       const F = engine.parse(`\\int ${integrand}\\,dx`).evaluate();
-      expect(F.operator).toBe('Integrate');
+      expect(F.op1!.operator).toBe('Integrate');
       expect(antiderivativeStats.spent).toBe(false);
       expect(antiderivativeStats.steps).toBeGreaterThanOrEqual(0);
       expect(antiderivativeStats.steps).toBeLessThan(1_000);
@@ -67,7 +67,7 @@ describe('INDEFINITE INTEGRATION', () => {
 
   test('product with constants', () =>
     expect(evaluate('\\int 2\\pi h(x) dx')).toMatchInlineSnapshot(
-      `2pi * int(h(x) dx)`
+      `2pi * Apply(int(h(x) dx), x)`
     ));
 
   // Additional edge cases
@@ -292,7 +292,9 @@ describe('INDEFINITE INTEGRATION', () => {
       const result = ce.withTimeLimit({ ms: 10000 }, () =>
         ce.parse(latex).evaluate()
       );
-      expect(result.operator).toBe('Integrate');
+      // The last one is a definite integral
+      const integral = result.operator === 'Apply' ? result.op1! : result;
+      expect(integral.operator).toBe('Integrate');
       expect(result.isValid).toBe(true);
     },
     // Above the engine's own limit, so that limit is the one that reports.
@@ -311,7 +313,7 @@ describe('INDEFINITE INTEGRATION', () => {
       const result = ce.withTimeLimit({ ms: 10000 }, () =>
         ce.parse(latex).evaluate()
       );
-      expect(result.operator).toBe('Integrate');
+      expect(result.op1!.operator).toBe('Integrate');
     },
     15000
   );
@@ -371,7 +373,7 @@ describe('INDEFINITE INTEGRATION', () => {
 
   test('1/(x^2+3x+2) (partial fractions)', () =>
     expect(evaluate('\\int \\frac{1}{x^2+3x+2} dx')).toMatchInlineSnapshot(
-      `ln(|x + 1| / |x + 2|)`
+      `-ln(|x + 2|) + ln(|x + 1|)`
     ));
 
   // Test common factor cancellation before integration
@@ -1323,7 +1325,7 @@ describe('INTEGRATE: constant factors of a quotient are split out', () => {
   for (const latex of ['e^x x^x', '\\cos(x) x^x', '\\sin(x) x^x']) {
     test(`∫ ${latex} dx stays unevaluated`, () => {
       const F = ce.parse(`\\int ${latex}\\,dx`).evaluate();
-      expect(F.operator).toBe('Integrate');
+      expect(F.op1!.operator).toBe('Integrate');
     }, 120_000);
   }
 
@@ -1446,22 +1448,22 @@ describe('INTEGRATE: an even power of x times a half-integer power of c + d·x²
   // is not known, c < 0 with d < 0 makes √Q not real, and a non-real c is not
   // handled: these integrals stay unevaluated.
   test('an odd power, a symbolic d, a non-real c and a radicand with no real value are not handled', () => {
-    expect(ce.parse('\\int x^2\\sqrt{x^2+i}\\,dx').evaluate().operator).toBe(
-      'Integrate'
-    );
+    expect(
+      ce.parse('\\int x^2\\sqrt{x^2+i}\\,dx').evaluate().op1!.operator
+    ).toBe('Integrate');
     // With d < 0, the arcsin form needs c > 0, which `a` does not prove.
-    expect(ce.parse('\\int x^2\\sqrt{a-x^2}\\,dx').evaluate().operator).toBe(
-      'Integrate'
-    );
+    expect(
+      ce.parse('\\int x^2\\sqrt{a-x^2}\\,dx').evaluate().op1!.operator
+    ).toBe('Integrate');
     expect(ce.parse('\\int x^3\\sqrt{1-x^2}\\,dx').evaluate().toString()).toBe(
       '-1/3 * (1 - x^2)^(3/2) + 1/5 * (1 - x^2)^(5/2)'
     );
-    expect(ce.parse('\\int x^2\\sqrt{-1-x^2}\\,dx').evaluate().operator).toBe(
-      'Integrate'
-    );
-    expect(ce.parse('\\int x^2\\sqrt{a+bx^2}\\,dx').evaluate().operator).toBe(
-      'Integrate'
-    );
+    expect(
+      ce.parse('\\int x^2\\sqrt{-1-x^2}\\,dx').evaluate().op1!.operator
+    ).toBe('Integrate');
+    expect(
+      ce.parse('\\int x^2\\sqrt{a+bx^2}\\,dx').evaluate().op1!.operator
+    ).toBe('Integrate');
   });
 });
 
@@ -1561,7 +1563,7 @@ describe('INTEGRATE: ∫ xᵐ over √(c + d·x²) with a symbolic d is not hand
     '\\frac{x^2}{\\sqrt{a+bx^2}}',
     '\\frac{x^4}{\\sqrt{a+bx^2}}',
   ])('∫ %s dx', (latex) =>
-    expect(ce.parse(`\\int ${latex}\\,dx`).evaluate().operator).toBe(
+    expect(ce.parse(`\\int ${latex}\\,dx`).evaluate().op1!.operator).toBe(
       'Integrate'
     )
   );

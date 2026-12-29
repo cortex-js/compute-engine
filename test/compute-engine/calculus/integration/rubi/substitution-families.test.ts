@@ -990,19 +990,20 @@ describe('loadIntegrationRules (Rubi driver) — reduction and substitution fami
   describe('SPEC: the integration variable is matched by binding', () => {
     const ce = rubiEngine();
 
-    test('the provider receives an integrand bound to the driver’s own `x`', () => {
+    test('the provider receives an integrand bound to the driver’s own variable', () => {
       // Compared IN the provider's own context: that is where the driver mints
       // `ce.symbol(variable)`, and inside the `Integrate` node's evaluation the
       // node's binding — not the ambient one — is what both sides see.
       let agree: boolean | null = null;
       let name: string | undefined;
+      let variable: string | undefined;
       const provider = (ce as any)._integrationProvider;
       (ce as any)._integrationProvider = (f: any, v: string, t?: any) => {
         if (agree === null) {
           const occurrence = f.op1; // cos(x) → x
           name = occurrence?.symbol;
-          agree =
-            occurrence?.valueDefinition === ce.symbol(v).valueDefinition;
+          variable = v;
+          agree = occurrence?.valueDefinition === ce.symbol(v).valueDefinition;
         }
         return provider(f, v, t);
       };
@@ -1011,7 +1012,9 @@ describe('loadIntegrationRules (Rubi driver) — reduction and substitution fami
       } finally {
         (ce as any)._integrationProvider = provider;
       }
-      expect(name).toBe('x');
+      // The parameter of a function has a temporary name while it is
+      // integrated.
+      expect(name).toBe(variable);
       expect(agree).toBe(true);
     });
 

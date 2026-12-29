@@ -69,27 +69,27 @@ D
 `;
 
 exports[`EULER DERIVATIVE NOTATION D^2_x f - second derivative 1`] = `
-\\frac{\\mathrm{d}^{2}f(x)}{\\mathrm{d}x^{2}}
-D(D(f(x), x), x)
-["D", ["D", ["f", "x"], "x"], "x"]
+\\frac{\\mathrm{d}^{2}f}{\\mathrm{d}x^{2}}
+Apply(D(D(f)), x)
+["Apply", ["D", ["D", "f"]], "x"]
 `;
 
 exports[`EULER DERIVATIVE NOTATION D_t x - different variable 1`] = `
 \\frac{\\mathrm{d}x}{\\mathrm{d}t}
-D(x, t)
-["D", "x", "t"]
+Apply(D((t) => x), t)
+["Apply", ["D", ["Function", "x", "t"]], "t"]
 `;
 
 exports[`EULER DERIVATIVE NOTATION D_x (x^2 + 1) - derivative of expression 1`] = `
 \\frac{\\mathrm{d}(x^2+1)}{\\mathrm{d}x}
-D(x^2 + 1, x)
-["D", ["Add", ["Square", "x"], 1], "x"]
+Apply(D((x) => x^2 + 1), x)
+["Apply", ["D", ["Function", ["Add", ["Square", "x"], 1], "x"]], "x"]
 `;
 
 exports[`EULER DERIVATIVE NOTATION D_x f - first derivative 1`] = `
-\\frac{\\mathrm{d}f(x)}{\\mathrm{d}x}
-D(f(x), x)
-["D", ["f", "x"], "x"]
+\\frac{\\mathrm{d}f}{\\mathrm{d}x}
+Apply(D(f), x)
+["Apply", ["D", "f"], "x"]
 `;
 
 exports[`EXOTIC INTEGRALS \\iiint 1`] = `
@@ -135,8 +135,12 @@ exports[`EXOTIC INTEGRALS \\intop 1`] = `
 
 exports[`EXOTIC INTEGRALS \\oint - contour integral 1`] = `
 \\oint_{V}\\!f(s)\\, \\differentialD s
-CircularIntegrate(f(s), Limits(s, V, "Nothing"))
-["CircularIntegrate", ["f", "s"], ["Limits", "s", "V", "Nothing"]]
+CircularIntegrate((s) => f(s), Limits(s, V, "Nothing"))
+[
+  "CircularIntegrate",
+  ["Function", ["f", "s"], "s"],
+  ["Limits", "s", "V", "Nothing"]
+]
 `;
 
 exports[`EXOTIC INTEGRALS \\oint - contour integral, no index 1`] = `
@@ -183,12 +187,12 @@ int(InvisibleOperator(3, x) / Error("unexpected-differential")) == 2
 
 exports[`INDEFINITE INTEGRAL Index \\alpha 1`] = `
 \\int\\!\\alpha\\, \\differentialD\\alpha+1=2
-int(alpha) + 1 == 2
+Apply(int(alpha dalpha), alpha) + 1 == 2
 [
   "Equal",
   [
     "Add",
-    ["Integrate", "alpha", ["Limits", "alpha", "Nothing", "Nothing"]],
+    ["Apply", ["Integrate", ["Function", "alpha", "alpha"]], "alpha"],
     1
   ],
   2
@@ -197,13 +201,16 @@ int(alpha) + 1 == 2
 
 exports[`INDEFINITE INTEGRAL Index after delimiter 1`] = `
 \\int\\!x^2+3x\\, \\differentialD x=2
-int(x^2 + 3x dx) == 2
+Apply(int(x^2 + 3x dx), x) == 2
 [
   "Equal",
   [
-    "Integrate",
-    ["Function", ["Add", ["Square", "x"], ["Multiply", 3, "x"]], "x"],
-    ["Limits", "x", "Nothing", "Nothing"]
+    "Apply",
+    [
+      "Integrate",
+      ["Function", ["Add", ["Square", "x"], ["Multiply", 3, "x"]], "x"]
+    ],
+    "x"
   ],
   2
 ]
@@ -211,31 +218,30 @@ int(x^2 + 3x dx) == 2
 
 exports[`INDEFINITE INTEGRAL Index after implicit trig argument 1`] = `
 \\int\\!\\sin(x)\\, \\differentialD x=2
-int(sin(x) dx) == 2
+Apply(int(sin(x) dx), x) == 2
 [
   "Equal",
-  [
-    "Integrate",
-    ["Function", ["Sin", "x"], "x"],
-    ["Limits", "x", "Nothing", "Nothing"]
-  ],
+  ["Apply", ["Integrate", ["Function", ["Sin", "x"], "x"]], "x"],
   2
 ]
 `;
 
 exports[`INDEFINITE INTEGRAL Index in addition 1`] = `
 \\int\\!kx+3x\\, \\differentialD x=2
-int(k * x + 3x dx) == 2
+Apply(int(k * x + 3x dx), x) == 2
 [
   "Equal",
   [
-    "Integrate",
+    "Apply",
     [
-      "Function",
-      ["Add", ["Multiply", "k", "x"], ["Multiply", 3, "x"]],
-      "x"
+      "Integrate",
+      [
+        "Function",
+        ["Add", ["Multiply", "k", "x"], ["Multiply", 3, "x"]],
+        "x"
+      ]
     ],
-    ["Limits", "x", "Nothing", "Nothing"]
+    "x"
   ],
   2
 ]
@@ -243,27 +249,26 @@ int(k * x + 3x dx) == 2
 
 exports[`INDEFINITE INTEGRAL Index in negate 1`] = `
 \\int\\!-x\\, \\differentialD x=2
-int(-x dx) == 2
+Apply(int(-x dx), x) == 2
 [
   "Equal",
-  [
-    "Integrate",
-    ["Function", ["Negate", "x"], "x"],
-    ["Limits", "x", "Nothing", "Nothing"]
-  ],
+  ["Apply", ["Integrate", ["Function", ["Negate", "x"], "x"]], "x"],
   2
 ]
 `;
 
 exports[`INDEFINITE INTEGRAL Index in numerator 1`] = `
 \\int\\!\\frac{3x}{5}\\, \\differentialD x=2
-int(3/5 * x dx) == 2
+Apply(int(3/5 * x dx), x) == 2
 [
   "Equal",
   [
-    "Integrate",
-    ["Function", ["Multiply", ["Rational", 3, 5], "x"], "x"],
-    ["Limits", "x", "Nothing", "Nothing"]
+    "Apply",
+    [
+      "Integrate",
+      ["Function", ["Multiply", ["Rational", 3, 5], "x"], "x"]
+    ],
+    "x"
   ],
   2
 ]
@@ -271,13 +276,16 @@ int(3/5 * x dx) == 2
 
 exports[`INDEFINITE INTEGRAL Index in numerator with mathrm 1`] = `
 \\int\\!\\frac{3x}{5}\\, \\differentialD x=2
-int(3/5 * x dx) == 2
+Apply(int(3/5 * x dx), x) == 2
 [
   "Equal",
   [
-    "Integrate",
-    ["Function", ["Multiply", ["Rational", 3, 5], "x"], "x"],
-    ["Limits", "x", "Nothing", "Nothing"]
+    "Apply",
+    [
+      "Integrate",
+      ["Function", ["Multiply", ["Rational", 3, 5], "x"], "x"]
+    ],
+    "x"
   ],
   2
 ]
@@ -285,13 +293,16 @@ int(3/5 * x dx) == 2
 
 exports[`INDEFINITE INTEGRAL Index inside delimiter 1`] = `
 \\int\\!x^2+3x\\, \\differentialD x=2
-int(x^2 + 3x dx) == 2
+Apply(int(x^2 + 3x dx), x) == 2
 [
   "Equal",
   [
-    "Integrate",
-    ["Function", ["Add", ["Square", "x"], ["Multiply", 3, "x"]], "x"],
-    ["Limits", "x", "Nothing", "Nothing"]
+    "Apply",
+    [
+      "Integrate",
+      ["Function", ["Add", ["Square", "x"], ["Multiply", 3, "x"]], "x"]
+    ],
+    "x"
   ],
   2
 ]
@@ -299,16 +310,12 @@ int(x^2 + 3x dx) == 2
 
 exports[`INDEFINITE INTEGRAL Index with \\differentialD 1`] = `
 \\int\\!\\sin(x)\\, \\differentialD x+1=2
-int(sin(x) dx) + 1 == 2
+Apply(int(sin(x) dx), x) + 1 == 2
 [
   "Equal",
   [
     "Add",
-    [
-      "Integrate",
-      ["Function", ["Sin", "x"], "x"],
-      ["Limits", "x", "Nothing", "Nothing"]
-    ],
+    ["Apply", ["Integrate", ["Function", ["Sin", "x"], "x"]], "x"],
     1
   ],
   2
@@ -317,16 +324,12 @@ int(sin(x) dx) + 1 == 2
 
 exports[`INDEFINITE INTEGRAL Index with d 1`] = `
 \\int\\!\\sin(x)\\, \\differentialD x+1=2
-int(sin(x) dx) + 1 == 2
+Apply(int(sin(x) dx), x) + 1 == 2
 [
   "Equal",
   [
     "Add",
-    [
-      "Integrate",
-      ["Function", ["Sin", "x"], "x"],
-      ["Limits", "x", "Nothing", "Nothing"]
-    ],
+    ["Apply", ["Integrate", ["Function", ["Sin", "x"], "x"]], "x"],
     1
   ],
   2
@@ -335,16 +338,12 @@ int(sin(x) dx) + 1 == 2
 
 exports[`INDEFINITE INTEGRAL Index with mathrm 1`] = `
 \\int\\!\\sin(x)\\, \\differentialD x+1=2
-int(sin(x) dx) + 1 == 2
+Apply(int(sin(x) dx), x) + 1 == 2
 [
   "Equal",
   [
     "Add",
-    [
-      "Integrate",
-      ["Function", ["Sin", "x"], "x"],
-      ["Limits", "x", "Nothing", "Nothing"]
-    ],
+    ["Apply", ["Integrate", ["Function", ["Sin", "x"], "x"]], "x"],
     1
   ],
   2
@@ -353,16 +352,12 @@ int(sin(x) dx) + 1 == 2
 
 exports[`INDEFINITE INTEGRAL Index with operatorname 1`] = `
 \\int\\!\\sin(x)\\, \\differentialD x+1=2
-int(sin(x) dx) + 1 == 2
+Apply(int(sin(x) dx), x) + 1 == 2
 [
   "Equal",
   [
     "Add",
-    [
-      "Integrate",
-      ["Function", ["Sin", "x"], "x"],
-      ["Limits", "x", "Nothing", "Nothing"]
-    ],
+    ["Apply", ["Integrate", ["Function", ["Sin", "x"], "x"]], "x"],
     1
   ],
   2
@@ -385,26 +380,18 @@ int(sin(x) + 1 dx) == 2
 
 exports[`INDEFINITE INTEGRAL Non-standard typesetting (\\cdot) 1`] = `
 \\int\\!f(t)\\, \\differentialD t
-int(f(t) dt)
-[
-  "Integrate",
-  ["Function", ["f", "t"], "t"],
-  ["Limits", "t", "Nothing", "Nothing"]
-]
+Apply(int(f(t) dt), t)
+["Apply", ["Integrate", ["Function", ["f", "t"], "t"]], "t"]
 `;
 
 exports[`INDEFINITE INTEGRAL Spacing commands 1`] = `
 \\int\\!\\sin(x)\\, \\differentialD x+1=2
-int(sin(x) dx) + 1 == 2
+Apply(int(sin(x) dx), x) + 1 == 2
 [
   "Equal",
   [
     "Add",
-    [
-      "Integrate",
-      ["Function", ["Sin", "x"], "x"],
-      ["Limits", "x", "Nothing", "Nothing"]
-    ],
+    ["Apply", ["Integrate", ["Function", ["Sin", "x"], "x"]], "x"],
     1
   ],
   2
@@ -550,33 +537,37 @@ int_(1)^(2)(int_(0)^(1)(int_(3)^(4)(x^2 + y^2 + z^2 dx) dy) dz)
 `;
 
 exports[`NEWTON DOT NOTATION Dot notation with expression 1`] = `
-\\frac{\\mathrm{d}^{2}x}{\\mathrm{d}t^{2}}+\\frac{\\mathrm{d}x}{\\mathrm{d}t}
-D(D(x, t), t) + D(x, t)
-["Add", ["D", ["D", "x", "t"], "t"], ["D", "x", "t"]]
+\\frac{\\mathrm{d}x}{\\mathrm{d}t}+\\frac{\\mathrm{d}^{2}x}{\\mathrm{d}t^{2}}
+Apply(D((t) => x), t) + Apply(D(D((t) => x)), t)
+[
+  "Add",
+  ["Apply", ["D", ["Function", "x", "t"]], "t"],
+  ["Apply", ["D", ["D", ["Function", "x", "t"]]], "t"]
+]
 `;
 
 exports[`NEWTON DOT NOTATION First derivative \\dot{x} 1`] = `
 \\frac{\\mathrm{d}x}{\\mathrm{d}t}
-D(x, t)
-["D", "x", "t"]
+Apply(D((t) => x), t)
+["Apply", ["D", ["Function", "x", "t"]], "t"]
 `;
 
 exports[`NEWTON DOT NOTATION Fourth derivative \\ddddot{z} 1`] = `
 \\frac{\\mathrm{d}^{4}z}{\\mathrm{d}t^{4}}
-D(D(D(D(z, t), t), t), t)
-["D", ["D", ["D", ["D", "z", "t"], "t"], "t"], "t"]
+Apply(D(D(D(D((t) => z)))), t)
+["Apply", ["D", ["D", ["D", ["D", ["Function", "z", "t"]]]]], "t"]
 `;
 
 exports[`NEWTON DOT NOTATION Second derivative \\ddot{x} 1`] = `
 \\frac{\\mathrm{d}^{2}x}{\\mathrm{d}t^{2}}
-D(D(x, t), t)
-["D", ["D", "x", "t"], "t"]
+Apply(D(D((t) => x)), t)
+["Apply", ["D", ["D", ["Function", "x", "t"]]], "t"]
 `;
 
 exports[`NEWTON DOT NOTATION Third derivative \\dddot{y} 1`] = `
 \\frac{\\mathrm{d}^{3}y}{\\mathrm{d}t^{3}}
-D(D(D(y, t), t), t)
-["D", ["D", ["D", "y", "t"], "t"], "t"]
+Apply(D(D(D((t) => y))), t)
+["Apply", ["D", ["D", ["D", ["Function", "y", "t"]]]], "t"]
 `;
 
 exports[`REAL WORLD INTEGRALS Integral with non standard typesetting 1`] = `

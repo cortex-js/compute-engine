@@ -240,12 +240,14 @@ describe('a call under a Sum', () => {
   });
 
   test('the derivative of the sum', () => {
+    const ce = sumEngine();
+    const sum = ce.parse('\\sum_{k=1}^{3} g(k)').json;
+    expect(ce.box(['D', sum, 'x']).evaluate().toString()).toBe('12');
+    // The variable of a LaTeX derivative is the parameter of a function, and
+    // the `x` of the body of `g` is the global.
     expect(
-      sumEngine()
-        .parse('\\frac{d}{dx} \\sum_{k=1}^{3} g(k)')
-        .evaluate()
-        .toString()
-    ).toBe('12');
+      ce.parse('\\frac{d}{dx} \\sum_{k=1}^{3} g(k)').evaluate().toString()
+    ).toBe('0');
   });
 
   test.each([

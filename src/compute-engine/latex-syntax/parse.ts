@@ -89,6 +89,7 @@ import {
   normalizeKeywordText,
   normalizeContinuationRanges,
   parseBrackets,
+  formulaOfVariable,
 } from './dictionary/definitions-core.js';
 import { isFunctionArgumentStopSuspended } from './dictionary/definitions-trigonometry.js';
 import {
@@ -197,8 +198,9 @@ function isFactorHead(list: MathJsonExpression, name: string): boolean {
  * of `Limit`). In the body of `\sum_{k=1}^{2}`, a joined name `x_k` that one
  * of these binds stays one name.
  *
- * `D` is not in the list: its variable is free in its value, so `x_k` there
- * is `Subscript(x, k)` and follows the index. Each term of
+ * The function of a derivative is an exception. The parameter of a function is
+ * a name, and `x_k` is computed from the index, so the derivative is written
+ * `D(e, Subscript(x, k))`, whose operands follow the index. Each term of
  * `\sum_{k=1}^{2}\frac{\partial}{\partial x_k} x_k^2` differentiates with
  * respect to its own variable, and the sum is `2x_1 + 2x_2`
  * (`subscriptVariableAsSymbol()` in `library/calculus.ts`). */
@@ -5209,6 +5211,17 @@ export class _Parser implements Parser {
       (e: MathJsonExpression): MathJsonExpression => {
         const fn = functionElements(e);
         if (fn !== null) {
+          // A parameter is a name. The variable `x_k` is computed from the
+          // index, so the derivative keeps it as an operand.
+          const formula = formulaOfVariable(e);
+          const variable = symbol(operand(e, 2));
+          if (
+            operator(formula) === 'D' &&
+            variable !== null &&
+            !kept.has(variable) &&
+            subscriptOfJoinedName(variable) !== null
+          )
+            return visitIn(kept)(formula!);
           const inner = innerBoundNames(fn);
           const visit =
             inner.length === 0

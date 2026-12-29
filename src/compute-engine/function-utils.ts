@@ -6671,7 +6671,7 @@ function boundVariablesIn(expr: Expression): {
 
 /** The variables of the calculus operator `e`, or `undefined` when `e` is
  * another expression. */
-function calculusVariablesOf(e: Expression): string[] | undefined {
+export function calculusVariablesOf(e: Expression): string[] | undefined {
   if (!isFunction(e)) return undefined;
   const isFormula = isFormulaHead(e.operator);
   if (!isFormula && !NUMERICAL_CALCULUS.has(e.operator)) return undefined;
@@ -6692,11 +6692,11 @@ function calculusVariablesOf(e: Expression): string[] | undefined {
  * `x^2`. An operand that holds no name of `bound`, the parameters and the locals
  * of the function, does not read the argument.
  */
-function renamesReadVariable(
+export function renamesReadVariable(
   value: Expression,
   name: string,
   held: Expression,
-  bound: ReadonlySet<string>
+  bound: Iterable<string>
 ): boolean {
   const free = freeNamesOf(held);
   const locals = [...bound];
@@ -10310,7 +10310,7 @@ const SUBSTITUTES = { substitutes: true };
  * function of the variable. The occurrences of the variable in the operands
  * of the node are still bound by the node.
  */
-function freeNamesOf(
+export function freeNamesOf(
   expr: Expression,
   operators = true,
   pointVariables = false,

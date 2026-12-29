@@ -1221,13 +1221,13 @@ describe('FRACTION mixed braced/unbraced arguments', () => {
 
   test('Leibniz derivative notation is untouched', () => {
     expect(ce.parse('\\frac{d}{dx}f')).toMatchInlineSnapshot(
-      `["D", ["f", "x"], "x"]`
+      `["Apply", ["D", "f"], "x"]`
     );
     expect(ce.parse('\\frac{\\partial f}{\\partial x}')).toMatchInlineSnapshot(
-      `["D", ["f", "x"], "x"]`
+      `["Apply", ["D", "f"], "x"]`
     );
     expect(ce.parse('\\frac{d^2}{dx^2}f')).toMatchInlineSnapshot(
-      `["D", ["D", ["f", "x"], "x"], "x"]`
+      `["Apply", ["D", ["D", "f"]], "x"]`
     );
   });
 });

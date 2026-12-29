@@ -1852,16 +1852,16 @@ describe('binder bodies are simplified at the fixpoint', () => {
   test('integrand: sin^2+cos^2 collapses', () =>
     expect(
       ce.parse('\\int (\\sin^2 x + \\cos^2 x) dx').simplify().toString()
-    ).toBe('int(1 dx)'));
+    ).toBe('Apply(int(1 dx), x)'));
 
   test('integrand: x+x folds (the body is a Block inside a lambda)', () =>
     expect(ce.parse('\\int (x+x) dx').simplify().toString()).toBe(
-      'int(2x dx)'
+      'Apply(int(2x dx), x)'
     ));
 
   test('integrand: a rational cancels', () =>
     expect(ce.parse('\\int \\frac{x^2-1}{x-1} dx').simplify().toString()).toBe(
-      'int(x + 1 dx)'
+      'Apply(int(x + 1 dx), x)'
     ));
 
   test('Sum body reduces, then the closed form applies', () =>
@@ -1872,7 +1872,7 @@ describe('binder bodies are simplified at the fixpoint', () => {
   test('D body reduces', () =>
     expect(
       ce.parse('\\frac{d}{dx}(\\sin^2 x + \\cos^2 x)').simplify().toString()
-    ).toBe('D(1, x)'));
+    ).toBe('Apply(D((x) => 1), x)'));
 
   // The two closed forms the withholding exists to protect: simplifying the
   // body FIRST rewrites the shape out from under their pattern.

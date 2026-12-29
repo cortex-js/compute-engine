@@ -155,7 +155,8 @@ describe('SUBS OF THE VARIABLE OF D, SERIES OR AN INDEFINITE INTEGRAL IS A VALUE
 
   test('D(x^2, x) with x = 3 (parse route)', () => {
     const result = parseRoute('\\frac{d}{dx}x^2', { x: 3 });
-    expect(result.operator).toBe('EvaluateAt');
+    // The derivative of a function, applied to 3
+    expect(result.op2!.json).toBe(3);
     expect(result.evaluate().json).toEqual(6);
   });
 
@@ -170,7 +171,7 @@ describe('SUBS OF THE VARIABLE OF D, SERIES OR AN INDEFINITE INTEGRAL IS A VALUE
 
   test('Integrate(a·x, x) with x = 3 and a = 2 (parse route)', () => {
     const result = parseRoute('\\int ax\\,dx', { x: 3, a: 2 });
-    expect(result.operator).toBe('EvaluateAt');
+    expect(result.op2!.json).toBe(3);
     expect(result.evaluate().json).toEqual(9);
   });
 
@@ -205,7 +206,7 @@ describe('SUBS OF THE VARIABLE OF D, SERIES OR AN INDEFINITE INTEGRAL IS A VALUE
     expect(result.json).toEqual(['D', ['Multiply', 3, ['Power', 'x', 2]], 'x']);
     expect(result.evaluate().toString()).toBe('6x');
     const parsed = parseRoute('\\frac{d}{dx}(x^2y)', { y: 3 });
-    expect(parsed.operator).toBe('D');
+    expect(parsed.op1!.operator).toBe('D');
     expect(parsed.evaluate().toString()).toBe('6x');
   });
 

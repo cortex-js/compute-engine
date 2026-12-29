@@ -9,6 +9,7 @@ import type {
   SimplifyOptions,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
+import { formulaOfApplication } from './applied-formula.js';
 import { simplifyFromOutside } from './simplify.js';
 import { rootsAsEquations } from './solve.js';
 import { rootsOfEquation } from './solve-domain.js';
@@ -386,7 +387,7 @@ function explainIntegrate(
   const ce = expr.engine;
   const verbosity = options?.verbosity ?? 'default';
 
-  let canonical = expr.canonical;
+  let canonical = formulaOfApplication(expr.canonical) ?? expr.canonical;
 
   // If the receiver isn't already an `Integrate`, wrap it with the integration
   // variable (from `options.variable`, else the sole unknown).

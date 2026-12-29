@@ -210,7 +210,8 @@ describe('binder value-shield: D / Integrate / Limit keep the bound variable sym
         .evaluate()
         .toString()
     ).toBe('2x');
-    expect(ce.parse('\\frac{d}{dx}x^2').evaluate().toString()).toBe('2x');
+    // The LaTeX derivative is a function applied to `x`, which is 5.
+    expect(ce.parse('\\frac{d}{dx}x^2').evaluate().toString()).toBe('10');
     // The global value is intact after the operation.
     expect(ce.box('x').evaluate().toString()).toBe('5');
   });

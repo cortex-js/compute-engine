@@ -5,6 +5,7 @@ import {
   apply,
   functionWithReachableNames,
   isApplicableDef,
+  renamesReadVariable,
   valueBinderNames,
 } from '../function-utils.js';
 import {
@@ -114,6 +115,7 @@ import {
   withoutReplacedOperators,
 } from '../library-shadowing.js';
 import { multiClauseState } from '../multi-clause.js';
+import { formulaOfApplication } from '../boxed-expression/applied-formula.js';
 import { isFoldingConstant } from '../boxed-expression/simplify.js';
 import {
   beginStoreGuard,
@@ -140,6 +142,7 @@ import {
 } from '../../common/type/subtype.js';
 import {
   boundVariableBindings,
+  boundVariableNames,
   boundVariableNamesInOperand,
   isBinderVariable,
   rewriteWithBinders,
@@ -1250,6 +1253,12 @@ function userFunctionBody(
   const name = sym(fn)!;
   const literal = userFunctionLiteral(fn);
   if (literal !== undefined) {
+    // With `dd(a) = \frac{d}{dx}(a x^3)`, no substitution puts the `x` of `dd(x)`
+    // under the derivative.
+    const names = boundVariableNames(literal);
+    for (const [i, arg] of args.entries())
+      if (names[i] && renamesReadVariable(literal, names[i], arg, names))
+        return undefined;
     const body = partialFromFunctionLiteral(ce, literal, args);
     if (body !== undefined) return body;
   }
@@ -5402,6 +5411,16 @@ function differentiateNode(
   if (expr.operator === 'Sum' || expr.operator === 'Product')
     return differentiateBigOp(expr, v, depth, trace);
 
+  // The value of an antiderivative at a name is the integral in that name.
+  const formula = formulaOfApplication(expr);
+  if (formula) {
+    const first = trace?.length ?? 0;
+    const d = differentiateNode(formula, v, depth, trace);
+    // The first step is for the node as written.
+    if (trace?.[first]) trace[first] = { ...trace[first], node: expr };
+    return d;
+  }
+
   // An integral: through its closed form, or under the integral sign; an
   // indefinite integral in its own variable gives its integrand. See
   // `differentiateIntegral()`.
@@ -5454,10 +5473,12 @@ function differentiateNode(
   }
 
   // D - evaluate the derivative first, then differentiate the result
-  if (expr.operator === 'D') {
+  // (`D(e, x)`, or the value of `D(f)` at a point)
+  const applied = isFunction(expr, 'Apply') && isFunction(expr.op1, 'D');
+  if (expr.operator === 'D' || applied) {
     const evaluated = expr.evaluate();
     // Avoid infinite recursion if D doesn't simplify
-    if (evaluated.operator === 'D') return undefined;
+    if (evaluated.operator === 'D' || evaluated.isSame(expr)) return undefined;
     recordD(trace, expr, v, 'derivative.rewrite', () =>
       dPlaceholder(evaluated, v)
     );

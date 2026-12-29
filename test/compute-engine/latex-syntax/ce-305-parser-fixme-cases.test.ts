@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { latexForm } from '../../latex-function-form';
 
 const ce = new ComputeEngine();
 const raw = (s: string) => ce.parse(s, { form: 'raw' }).json;
@@ -68,15 +69,15 @@ describe('CE-305.5 differential in a denominator', () => {
   });
 
   test('a differential in the numerator is still read', () => {
-    expect(raw('\\int\\frac{3xdx}{5}')).toEqual([
-      'Integrate',
-      ['Divide', ['InvisibleOperator', 3, 'x'], 5],
-      'x',
-    ]);
-    expect(raw('\\int\\frac{dx}{x}')).toEqual([
-      'Integrate',
-      ['Divide', 1, 'x'],
-      'x',
-    ]);
+    expect(raw('\\int\\frac{3xdx}{5}')).toEqual(
+      latexForm([
+        'Integrate',
+        ['Divide', ['InvisibleOperator', 3, 'x'], 5],
+        'x',
+      ])
+    );
+    expect(raw('\\int\\frac{dx}{x}')).toEqual(
+      latexForm(['Integrate', ['Divide', 1, 'x'], 'x'])
+    );
   });
 });

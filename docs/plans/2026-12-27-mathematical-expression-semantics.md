@@ -322,6 +322,24 @@ function form with a point. `integrate(t => t^2, t, b)`, where the first bound
 has the name of the parameter, is still read as an integral in `t` and `b`: R4
 removes this reading in step 6.
 
+**Result of step 4:** done for derivatives and indefinite integrals, and in part
+for definite integrals and limits. `f(2) = 12` and `f(3) = 9`, and with `p := x^2`,
+`\frac{d}{dx}p` is `0`, `\int_0^1 p\,dx` is `x^2` and `\lim_{x\to 3}p` is `x^2`
+(`test/compute-engine/calculus/latex-function-forms.test.ts`).
+
+- *A function parameter must be a name.* Where the variable is computed, as `x_i`
+  with `i` the index of an enclosing sum or product, R2 does not apply: the
+  derivative stays the ordinary call `D(e, x_i)`, and R1 evaluates its operands in
+  each term. Outside such a binder, `x_i` is a name and gets the function form.
+- *Left for step 6.* A definite integral and a limit have one canonical form for
+  the form with a variable and the form with a function. With `g(k) := k x`,
+  `\int_0^1 g(2)\,dx` is `1` and `\lim_{x\to 3}g(2)` is `6`, where the rule gives
+  `2x`; `\int_0^1 2p\,dx` is `2p`, where the rule gives `2x^2`.
+- *Compiled code.* A call whose argument reads the variable of a calculus operator
+  in the called function declines, for each spelling. It gave another value.
+- *Notebooks.* In 695 graphs, 32 have a derivative and 34 an integral. A stored
+  formula is the operand in 3 graphs, one of which changes its curve.
+
 **Result of step 5:** done. The letters are removed, with the part of `Evaluate`
 that opened them. The `assume` program gives `0` and `-1`
 (`test/compute-engine/symbolic/polynomial/factor-stored-value.test.ts`). Until

@@ -222,7 +222,10 @@ quotation constructs the inner one and calls `tick` once.
   `Series` and `JacobianMatrix` prepare escapes in the literal formula and requested names in the
   caller, then bind once. A bare formula name supplies its stored
   value. Ordinary parameters also supply their values in compound formulas.
-  A mathematical variable shadows either source (CE-3850). Orders, bounds, points and
+  A mathematical variable shadows either source (CE-3850). This is the form with a
+  variable, `D(p, x)`. LaTeX gives a function to these operators, in which a stored
+  formula is a constant (`docs/SCOPING-MODEL.md`, "The variable of a LaTeX derivative,
+  integral or limit"). Orders, bounds, points and
   directions are values. Order zero returns the prepared formula. Keep the `D` node
   until evaluation so `D(random(), [x, 0])` returns a call without a draw.
   An integral, limit, series or derivative that stays symbolic does not

@@ -3,6 +3,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 // call frame is pushed, so the pins below read the internal relation directly.
 import { sameBindingDef } from '../../../src/compute-engine/boxed-expression/binders';
 import { compile } from '../../../src/compile';
+import { inLatexForm } from '../../latex-function-form';
 
 /**
  * Pins for the binders migrated onto the sanctioned binder mechanism in
@@ -39,7 +40,7 @@ describe('Integrate: the limits index is bound by the integral', () => {
     const ce = new ComputeEngine();
     const parsed = ce.parse('\\int x^2 \\,dx');
     const applied = ce.function('Integrate', [ce.parse('x^2'), ce.symbol('x')]);
-    expect(parsed.isSame(applied)).toBe(true);
+    expect(parsed.isSame(inLatexForm(applied))).toBe(true);
   });
 
   test('the integration variable is bound by the integral itself', () => {
@@ -69,9 +70,14 @@ describe('Integrate: the limits index is bound by the integral', () => {
     expect(ce.parse('\\int_0^1 x^2 \\,dx').evaluate().toString()).toEqual(
       '1/3'
     );
-    expect(ce.parse('\\int x^2 \\,dx').evaluate().toString()).toEqual(
-      '1/3 * x^3'
-    );
+    expect(
+      ce
+        .box(['Integrate', ['Power', 'x', 2], 'x'])
+        .evaluate()
+        .toString()
+    ).toEqual('1/3 * x^3');
+    // In LaTeX, the antiderivative is a function applied to `x`, which is 5.
+    expect(ce.parse('\\int x^2 \\,dx').evaluate().toString()).toEqual('125/3');
     expect(ce.box('x').evaluate().re).toEqual(5);
   });
 
@@ -109,15 +115,16 @@ describe('D: the differentiation variables are bound by the derivative', () => {
     const parsed = ce.parse('\\frac{d}{dx} x^2');
     const boxed = ce.box(['D', ['Square', 'x'], 'x']);
     const applied = ce.function('D', [ce.parse('x^2'), ce.symbol('x')]);
-    expect(parsed.isSame(boxed)).toBe(true);
-    expect(parsed.isSame(applied)).toBe(true);
+    expect(boxed.isSame(applied)).toBe(true);
+    expect(parsed.isSame(inLatexForm(boxed))).toBe(true);
     expect(applied.evaluate().toString()).toEqual('2x');
   });
 
   test('every variable operand is bound by the derivative itself', () => {
     const ce = new ComputeEngine();
     expect([
-      ...(ce.parse('\\frac{d}{dx} x^2').localScope?.bindings.keys() ?? []),
+      ...(ce.box(['D', ['Power', 'x', 2], 'x']).localScope?.bindings.keys() ??
+        []),
     ]).toEqual(['x']);
     // Variadic: the `bound` role binds ALL the trailing variable operands.
     expect(
@@ -133,7 +140,14 @@ describe('D: the differentiation variables are bound by the derivative', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
     ce.assign('a', 3);
-    expect(ce.parse('\\frac{d}{dx} x^2').evaluate().toString()).toEqual('2x');
+    expect(
+      ce
+        .box(['D', ['Power', 'x', 2], 'x'])
+        .evaluate()
+        .toString()
+    ).toEqual('2x');
+    // In LaTeX, the derivative is a function applied to `x`, which is 5.
+    expect(ce.parse('\\frac{d}{dx} x^2').evaluate().toString()).toEqual('10');
     // Other written names stay symbolic too.
     expect(
       ce

@@ -1,6 +1,7 @@
 import { ComputeEngine, isFunction } from '../../../../src/compute-engine.js';
 import type { Expression } from '../../../../src/compute-engine.js';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
+import { inLatexForm } from '../../../latex-function-form';
 
 // The variable of each limit of an integral is written once, in the canonical
 // form (`nameIntegralLimits()`, `boxed-expression/binding-sites.ts`).
@@ -131,7 +132,10 @@ describe('the canonical form names the variable of each limit', () => {
     const ce = new ComputeEngine();
     const e = ce.parse(latex);
     expect(e.latex).toBe(expected);
-    expect(ce.parse(expected).isSame(e)).toBe(true);
+    // With a differential, an integral with no bounds is a function applied to
+    // the variable.
+    const read = latex.startsWith('\\int \\') ? inLatexForm(e) : e;
+    expect(ce.parse(expected).isSame(read)).toBe(true);
   });
 });
 

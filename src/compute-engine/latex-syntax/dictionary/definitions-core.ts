@@ -2416,6 +2416,10 @@ export const DEFINITIONS_CORE: LatexDictionary = [
     serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
       const lhs = operand(expr, 1); // The function body
 
+      const formula = writtenFormula(expr);
+      if (formula !== null)
+        return serializer.serializeAtDepth(formula, serializer.depth);
+
       const h = operator(lhs);
       // A call of a library function whose name a local definition shadows,
       // `Apply(Module(Floor), x)`, is written as the call `Floor(x)`: LaTeX
@@ -4845,7 +4849,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       const body = parser.parseGroup();
       if (body === null) return null;
       const t = parser.options.timeDerivativeVariable;
-      return ['D', body, t] as MathJsonExpression;
+      return derivativeAt(parser, body, [t]);
     },
   },
   {
@@ -4857,7 +4861,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       const body = parser.parseGroup();
       if (body === null) return null;
       const t = parser.options.timeDerivativeVariable;
-      return ['D', ['D', body, t], t] as MathJsonExpression;
+      return derivativeAt(parser, body, [t, t]);
     },
   },
   {
@@ -4869,7 +4873,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       const body = parser.parseGroup();
       if (body === null) return null;
       const t = parser.options.timeDerivativeVariable;
-      return ['D', ['D', ['D', body, t], t], t] as MathJsonExpression;
+      return derivativeAt(parser, body, [t, t, t]);
     },
   },
   {
@@ -4881,7 +4885,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       const body = parser.parseGroup();
       if (body === null) return null;
       const t = parser.options.timeDerivativeVariable;
-      return ['D', ['D', ['D', ['D', body, t], t], t], t] as MathJsonExpression;
+      return derivativeAt(parser, body, [t, t, t, t]);
     },
   },
 
@@ -4942,11 +4946,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       if (!fn) return null;
 
       // Build nested D for the degree
-      let result: MathJsonExpression = fn;
-      for (let i = 0; i < degree; i++) {
-        result = ['D', result, variable] as MathJsonExpression;
-      }
-      return result;
+      return derivativeAt(parser, fn, Array(degree).fill(variable));
     },
   },
 
@@ -7631,7 +7631,7 @@ function parseAssignStatement(
 
   // If this is a previously defined function, the lhs might be a
   // function application, i.e. `f(x) := ...`
-  const fn = operator(lhs);
+  const fn = operator(formulaOfVariable(lhs) ?? lhs);
   if (fn) {
     // A target from an operator notation (`a+b`, `x^2`, `\frac{a}{b}`) or a
     // call of a library function (`\sin(x)`) would define the library function,
@@ -9228,12 +9228,12 @@ const MAX_SERIALIZED_DERIVATIVE_ORDER = 1000;
  * The variable operands of `D` for a derivative of order `order` in the
  * variable `v`.
  *
- * An integer order `n` from 1 to `MAX_SERIALIZED_DERIVATIVE_ORDER` gives `n`
- * copies of `v`: `\partial_x^3 f` is `["D", "f", "x", "x", "x"]`. Any other
- * order gives the order pair `["Set", v, order]`, which the canonical form
+ * An integer order `n` from 1 to 100 gives `n` copies of `v`, one operator
+ * around another in the derivative (`derivativeAt()`): more of them can use up
+ * the stack. Any other order gives the order pair `["Set", v, order]`, which the canonical form
  * of `D` reads:
- * - a symbolic order (`\partial_x^n f` is `D(f, {x, n})`) and an integer
- *   order above the maximum stay inert;
+ * - a symbolic order (`\partial_x^n f`) and an integer order above
+ *   `MAX_SERIALIZED_DERIVATIVE_ORDER` stay inert;
  * - an order of 0 is no differentiation in `v`: the canonical form removes
  *   the pair;
  * - a negative order is an error.
@@ -9248,14 +9248,104 @@ export function derivativeOrder(
   order: MathJsonExpression
 ): MathJsonExpression[] {
   const n = machineValue(order);
-  if (
-    n !== null &&
-    Number.isInteger(n) &&
-    n >= 1 &&
-    n <= MAX_SERIALIZED_DERIVATIVE_ORDER
-  )
+  if (n !== null && Number.isInteger(n) && n >= 1 && n <= 100)
     return Array.from({ length: n }, () => v);
   return [['Set', v, order]];
+}
+
+/** The written form of a derivative or an antiderivative of a function, applied
+ * to the name of its parameter: `D(x^3, x)` for `Apply(D(Function(x^3, x)), x)`.
+ * `null` for another expression. */
+export function formulaOfVariable(
+  expr: MathJsonExpression | null
+): MathJsonExpression | null {
+  if (operator(expr) !== 'Apply' || nops(expr) !== 2) return null;
+  const v = symbol(operand(expr, 2));
+  let f = operand(expr, 1);
+  const head = operator(f);
+  if (v === null || f === null) return null;
+  const vars: MathJsonExpression[] = [];
+  if (head === 'Derivative' && machineValue(operand(f, 2)) === null) {
+    vars.push(['Set', v, operand(f, 2) ?? 'Nothing']);
+    f = operand(f, 1);
+  } else
+    for (; (head === 'D' || head === 'Integrate') && operator(f) === head;) {
+      if (nops(f) !== 1) return null;
+      vars.push(v);
+      f = operand(f, 1);
+    }
+  // `D(f)` of the name of a function is `\frac{df}{dx}`
+  if (head === 'D' && symbol(f) !== null) return ['D', f!, ...vars];
+  if (vars.length === 0 || operator(f) !== 'Function' || nops(f) !== 2)
+    return null;
+  if (symbol(operand(f, 2)) !== v) return null;
+  return head === 'Integrate'
+    ? ['Integrate', f!, ...vars]
+    : ['D', functionLiteralBody(operand(f, 1)!), ...vars];
+}
+
+/** `formulaOfVariable()` for the serializers: derivatives in several variables
+ * are one fraction, and a repeated derivative in one variable is nested. */
+function writtenFormula(
+  expr: MathJsonExpression | null
+): MathJsonExpression | null {
+  let formula = formulaOfVariable(expr);
+  if (operator(formula) !== 'D') return formula;
+  // No fraction has an order that is not a literal
+  if (operator(operand(formula, 2)) === 'Set') return null;
+  for (;;) {
+    const [body, ...vars] = operands(formula);
+    const inner = formulaOfVariable(body);
+    const last =
+      operator(inner) === 'D' ? symbol(operands(inner).at(-1)!) : null;
+    // A fraction with `x` twice is one function, the second derivative in `x`
+    if (last === null || last === symbol(vars[0])) break;
+    formula = ['D', ...operands(inner), ...vars] as MathJsonExpression;
+  }
+  const [body, ...vars] = operands(formula);
+  if (vars.length === 1 || new Set(vars.map((v) => symbol(v))).size > 1)
+    return formula;
+  return vars.reduce<MathJsonExpression>((acc, v) => ['D', acc, v], body);
+}
+
+/**
+ * The derivative of the formula `body` that a LaTeX notation writes: `\frac{d}{dx}
+ * x^3` is `Apply(D(Function(x^3, x)), x)`.
+ *
+ * `vars` holds the variables, innermost first. A run of the same variable is one
+ * function, `D(D(f))`, and the derivative for the next variable is of its value.
+ * An order pair (see `derivativeOrder()`) gives `Derivative(f, n)`.
+ */
+export function derivativeAt(
+  parser: Parser,
+  body: MathJsonExpression,
+  vars: ReadonlyArray<MathJsonExpression>
+): MathJsonExpression {
+  const names = vars.map((v) =>
+    symbol(operator(v) === 'Set' ? operand(v, 1) : v)
+  );
+  const inner = operator(body) === 'Delimiter' ? operand(body, 1) : null;
+  if (operator(inner) === 'Function') body = inner!;
+  // No operand (`\partial_x\partial_y`), or a variable that is not a name
+  if (body === 'Nothing' || operator(body) === 'D' || names.includes(null))
+    return ['D', body, ...vars] as MathJsonExpression;
+  // An operand that is a function is the function: `\frac{df}{dx}` is `D(f)(x)`
+  const name = symbol(body);
+  const distinct = [...new Set(names as string[])];
+  let isF = operator(body) === 'Function';
+  if (name && parser.resolveSymbol(name)?.type.matches('function')) {
+    if (distinct.length === 1) isF = true;
+    else body = [name, ...distinct];
+  }
+  for (let i = 0; i < vars.length; isF = false) {
+    const v = names[i]!;
+    let f: MathJsonExpression = isF ? body : ['Function', body, v];
+    if (operator(vars[i]) === 'Set')
+      f = ['Derivative', f, operand(vars[i++], 2)!];
+    else for (; symbol(vars[i] ?? null) === v; i++) f = ['D', f];
+    body = ['Apply', f, v];
+  }
+  return body;
 }
 
 /**

@@ -36,6 +36,7 @@ import { complexPartShape } from '../serialize-number.js';
 import {
   ALWAYS_DECLARED_CONSTANTS,
   PIPE_TOPIC_MARKER,
+  derivativeAt,
   derivativeOrder,
 } from './definitions-core.js';
 import {
@@ -1979,7 +1980,7 @@ function parseFraction(
         if (name !== null) names.add(name);
       }
       fn = parser.rebindSubscripts(fn, names) ?? fn;
-      return ['D', fn, ...vars] as MathJsonExpression;
+      return derivativeAt(parser, fn, vars);
     }
   }
 
@@ -2140,9 +2141,7 @@ function parseFraction(
       // derivative. This matches the Lagrange (`f''(x)`) parse and the `D`
       // serializer, which recovers the order by counting nested `D`s (a flat
       // `['D', f, x, x]` would otherwise re-serialize as a first derivative).
-      let result: MathJsonExpression = fn;
-      for (const v of vars) result = ['D', result, v] as MathJsonExpression;
-      return result;
+      return derivativeAt(parser, fn, vars);
     }
   }
 
@@ -2258,7 +2257,7 @@ function parseSlashDivide(
   });
   if (rhs === null) return ['Divide', lhs, MISSING];
 
-  const derivative = parseCompactDerivative(lhs, rhs);
+  const derivative = parseCompactDerivative(parser, lhs, rhs);
   if (derivative) return derivative;
 
   // An implicit product binds tighter than `/`, so `1/2x` is `1/(2x)`, not
@@ -2295,6 +2294,7 @@ function isDifferentialSymbol(expr: MathJsonExpression | null): boolean {
 }
 
 function parseCompactDerivative(
+  parser: Parser,
   numer: MathJsonExpression,
   denom: MathJsonExpression
 ): MathJsonExpression | null {
@@ -2326,7 +2326,7 @@ function parseCompactDerivative(
     terms.length === 3
       ? terms[2]
       : (['InvisibleOperator', ...terms.slice(2)] as MathJsonExpression);
-  return ['D', normalizeCompactDerivativeBody(body), variable];
+  return derivativeAt(parser, normalizeCompactDerivativeBody(body), [variable]);
 }
 
 function normalizeCompactDerivativeBody(
@@ -4476,20 +4476,6 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // the marker of the last term onto the whole point. Only the limit point
       // is read this way: elsewhere, `1^+` keeps its meaning.
       const [point, direction] = liftDirectionMarker(operand(base, 2));
-      // Keep a single formula name visible to Limit. Wrapping it in a
-      // Function would turn it into a literal coefficient (CE-3850).
-      const name = symbol(expr);
-      if (
-        point !== null &&
-        name &&
-        limitVar &&
-        name !== limitVar &&
-        !parser.isLibraryFunction(name) &&
-        !parser.resolveSymbol(name)?.type.matches('function')
-      )
-        return direction === undefined
-          ? ['Limit', expr, limitVar, point]
-          : ['Limit', expr, limitVar, point, direction];
       const fn = (
         limitVar !== null && symbol(operand(base, 1)) === null
           ? [
@@ -4513,14 +4499,6 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       if (operator(fn) !== 'Function')
         return serializer.serializeFunction(expr);
       const fnVar = operand(fn, 2);
-      // The literal has its own binding. A bare name in limit notation
-      // would read its assignment on the next parse.
-      const body = operand(fn, 1);
-      const name = symbol(
-        operator(body) === 'Block' && nops(body) === 1 ? operand(body, 1) : body
-      );
-      if (name && name !== symbol(fnVar))
-        return serializer.serializeFunction(expr);
       const to = operand(expr, 2);
       // A direction operand (1 / -1) serializes as a `^{+}` / `^{-}` marker
       // on the limit point.

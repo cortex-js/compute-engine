@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { latexForm } from '../../latex-function-form';
 
 /**
  * Serialization of the restriction `expr\left\{cond\right\}`.
@@ -144,11 +145,9 @@ describe('a literal `0` operand survives the sibling serializers', () => {
     // The differential-extraction pass reads a `Delimiter` body recursively,
     // and its "the parens held only differentials" branch also tested for
     // falsiness.
-    expect(ce.parse('\\int (0)\\,dx', { form: 'raw' }).json).toEqual([
-      'Integrate',
-      ['Delimiter', 0],
-      'x',
-    ]);
+    expect(ce.parse('\\int (0)\\,dx', { form: 'raw' }).json).toEqual(
+      latexForm(['Integrate', ['Delimiter', 0], 'x'])
+    );
   });
 
   test('`Delimiter` keeps a zero body', () => {

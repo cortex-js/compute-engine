@@ -248,6 +248,7 @@ import {
   OVERRIDABLE_CONTROL_FLOW_HEADS,
 } from '../compiler-tables.js';
 import { derivativeClosedForm } from '../derivative-closed-form.js';
+import { calculusOfFormulaArgument } from '../formula-arguments.js';
 import { integralClosedForm } from '../interval-quadrature.js';
 import { isUnivariateFunction } from '../../boxed-expression/function-forms.js';
 import { staleImplicitOperand } from '../../boxed-expression/implicit-variable-rule.js';
@@ -1162,6 +1163,11 @@ function lowerOnce(
     });
   };
   reach(root);
+  const formula = calculusOfFormulaArgument(root, (e) =>
+    isFunction(e) ? userBinding(e)?.literal : undefined
+  );
+  if (formula !== undefined)
+    decline(formula, 'an argument that reads the variable of a calculus operator');
   // Can a list of NaNs stand in for an absent list? Every use must
   // preserve the distinction wherever a reader can observe it. Length,
   // Rest and absence checks can distinguish the two representations.

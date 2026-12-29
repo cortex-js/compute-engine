@@ -1,5 +1,6 @@
 import type { Expression } from '../../../src/math-json/types.ts';
 import { ComputeEngine } from '../../../src/compute-engine';
+import { latexForm } from '../../latex-function-form';
 
 const ce = new ComputeEngine();
 
@@ -580,7 +581,9 @@ describe('Pins: notations that are NOT ring constructions', () => {
     expect(parse('\\frac{a}{b}')).toEqual(['Divide', 'a', 'b']);
     expect(parse('\\frac{1}{2}')).toEqual(['Rational', 1, 2]);
     // Leibniz notation still wins over the quotient-ring reading.
-    expect(parse('\\frac{d}{dx}x^2')).toEqual(['D', ['Power', 'x', 2], 'x']);
+    expect(parse('\\frac{d}{dx}x^2')).toEqual(
+      latexForm(['D', ['Power', 'x', 2], 'x'], 'canonical')
+    );
   });
 
   test('ordinary division is untouched', () => {

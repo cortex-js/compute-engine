@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { inLatexForm } from '../../latex-function-form';
 
 // Tycho item 166 (2026-08-11): `D`'s Leibniz serialization emitted the
 // differentiand undelimited and trailing the fraction, so any `D` with a right
@@ -35,7 +36,9 @@ describe('Tycho item 166: D delimits a compound differentiand', () => {
 
   const roundTrips = (json: any) => {
     const e = ce.box(json);
-    return ce.parse(e.latex).canonical.isSame(e.canonical);
+    // The derivative reads back as the derivative of a function, applied to the
+    // variable.
+    return ce.parse(e.latex).canonical.isSame(inLatexForm(e));
   };
 
   describe('round-trip integrity', () => {
@@ -153,7 +156,7 @@ describe('Tycho item 166: D delimits a compound differentiand', () => {
         { form: 'structural' }
       );
       expect(e.latex).toBe('2\\frac{\\mathrm{d}x}{\\mathrm{d}x}\\times3');
-      expect(ce.parse(e.latex).isSame(e.canonical)).toBe(true);
+      expect(ce.parse(e.latex).isSame(inLatexForm(e))).toBe(true);
     });
 
     test('2 * D(x, x) * 3, canonical', () => {

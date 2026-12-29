@@ -40,7 +40,8 @@ describe.each([
       ['\\int_0^1 g(k)\\,dk', '1/3 * x'],
       // ∫₀¹ 2·t·x dt = x
       ['\\int_0^1 g(t)\\,dt', 'x'],
-      ['\\int g(k)\\,dk', '1/3 * x * k^3'],
+      // The `k` of `g` is the global: `∫ g(t) dt = x·t²` at `t = k = 2`
+      ['\\int g(k)\\,dk', '4x'],
       ['\\int g(t)\\,dt', 'x * t^2'],
       ['\\lim_{k\\to 1} g(k)', 'x'],
       ['\\lim_{t\\to 1} g(t)', '2x'],
@@ -66,11 +67,18 @@ describe.each([
       expect(evaluate(engine(shape, false), latex)).toBe(expected);
     });
 
-    // ∫ k·k·x dk = x·k³/3: the `k` of the body is the variable.
     test('an indefinite integral', () => {
-      expect(evaluate(engine(shape, false), '\\int g(k)\\,dk')).toBe(
-        '1/3 * x * k^3'
-      );
+      // The variable is the parameter of a function, and the `k` of the body
+      // of `g` is the global: `∫ t·k·x dt = k·x·t²/2` at `t = k`.
+      const ce = engine(shape, false);
+      expect(evaluate(ce, '\\int g(k)\\,dk')).toBe('1/2 * x * k^3');
+      // ∫ k·k·x dk = x·k³/3: the `k` of the body is the written variable.
+      expect(
+        ce
+          .box(['Integrate', ['g', 'k'], 'k'])
+          .evaluate()
+          .toString()
+      ).toBe('1/3 * x * k^3');
     });
   });
 
@@ -450,7 +458,11 @@ describe('a bound with the name of the variable reads the enclosing k', () => {
   });
 
   test('the indefinite integral is a function of the variable', () => {
-    expect(ce.parse('\\int k\\,dk').evaluate().toString()).toBe('1/2 * k^2');
+    expect(ce.box(['Integrate', 'k', 'k']).evaluate().toString()).toBe(
+      '1/2 * k^2'
+    );
+    // In LaTeX, this function is applied to `k`, which is 2.
+    expect(ce.parse('\\int k\\,dk').evaluate().toString()).toBe('2');
   });
 
   test('the bound is the global k in the canonical form', () => {

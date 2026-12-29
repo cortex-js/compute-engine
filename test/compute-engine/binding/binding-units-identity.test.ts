@@ -200,7 +200,7 @@ describe('BINDING UNITS: THE COPY OF A FREE NAME OF A BODY', () => {
     const ce = engine();
     ce.parse('g(a) := a k x').evaluate();
     ce.parse('k := 2').evaluate();
-    const r = ce.parse('\\int g(k)\\,dk').evaluate();
+    const r = ce.box(['Integrate', ['g', 'k'], 'k']).evaluate();
     expect(r.isSame(ce.parse('\\frac13 x k^3'))).toBe(true);
   });
 

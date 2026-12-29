@@ -1,3 +1,4 @@
+import { isUnivariateFunction } from '../boxed-expression/function-forms.js';
 import {
   registerResultStorage,
   registerSymbolicServices,
@@ -10812,6 +10813,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             args[0].ops.slice(1),
             callArgs
           );
+        // The `x` of `Apply(D(f), x)` is a number, as in `D(x^3, x)`
+        if (
+          isFunction(args[0]) &&
+          (isLibraryOperator(args[0], 'D') ||
+            isLibraryOperator(args[0], 'Integrate')) &&
+          args[1]?.type.isUnknown &&
+          isUnivariateFunction(args[0].op1)
+        )
+          args[1]._infer(() => 'number');
         // An argument that certainly does not match a parameter the literal
         // annotates is its `incompatible-type` error, as for a call of a
         // named function assigned the same literal

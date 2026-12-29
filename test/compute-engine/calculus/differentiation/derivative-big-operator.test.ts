@@ -667,19 +667,35 @@ describe("Derivative expressions in a sum or product", () => {
     return ce.parse(latex).evaluate().toString();
   }
 
+  // `D(x^2, x)`, with a written variable. The variable of a LaTeX derivative is
+  // the parameter of a function, applied to `x`: `\\frac{d}{dx}x^2` is 10.
+  const dx2 = ['D', ['Power', 'x', 2], 'x'];
+  const limits = ['Limits', 'i', 1, 2];
+  const big = (op: string, term: unknown) => ce.box([op, term, limits] as any);
+
   describe('CE-1134: a derivative in a sum or a product keeps its variable', () => {
     test('a derivative alone', () => {
-      expect(evaluate('\\frac{d}{dx}x^2')).toBe('2x');
+      expect(
+        ce
+          .box(dx2 as any)
+          .evaluate()
+          .toString()
+      ).toBe('2x');
+      expect(evaluate('\\frac{d}{dx}x^2')).toBe('10');
     });
 
     test('a sum of derivatives', () => {
-      expect(evaluate('\\sum_{i=1}^{2}\\frac{d}{dx}x^2')).toBe('4x');
-      expect(evaluate('\\sum_{i=1}^{2}\\frac{d}{dx}\\frac{x^2}{2}')).toBe('2x');
-      expect(evaluate('\\sum_{i=1}^{2} i\\frac{d}{dx}x^2')).toBe('6x');
+      expect(big('Sum', dx2).evaluate().toString()).toBe('4x');
+      const half = ['D', ['Divide', ['Power', 'x', 2], 2], 'x'];
+      expect(big('Sum', half).evaluate().toString()).toBe('2x');
+      const weighted = ['Multiply', 'i', dx2];
+      expect(big('Sum', weighted).evaluate().toString()).toBe('6x');
+      expect(evaluate('\\sum_{i=1}^{2}\\frac{d}{dx}x^2')).toBe('20');
     });
 
     test('a product of derivatives', () => {
-      expect(evaluate('\\prod_{i=1}^{2}\\frac{d}{dx}x^2')).toBe('4x^2');
+      expect(big('Product', dx2).evaluate().toString()).toBe('4x^2');
+      expect(evaluate('\\prod_{i=1}^{2}\\frac{d}{dx}x^2')).toBe('100');
     });
 
     test('a partial derivative by an indexed variable', () => {
@@ -692,22 +708,14 @@ describe("Derivative expressions in a sum or product", () => {
     });
 
     test('a numeric approximation', () => {
-      expect(ce.parse('\\sum_{i=1}^{2}\\frac{d}{dx}x^2').N().toString()).toBe(
-        '4x'
-      );
-      expect(ce.parse('\\prod_{i=1}^{2}\\frac{d}{dx}x^2').N().toString()).toBe(
-        '4x^2'
-      );
+      expect(big('Sum', dx2).N().toString()).toBe('4x');
+      expect(big('Product', dx2).N().toString()).toBe('4x^2');
     });
 
     test('the asynchronous evaluation', async () => {
-      const sum = await ce
-        .parse('\\sum_{i=1}^{2}\\frac{d}{dx}x^2')
-        .evaluateAsync();
+      const sum = await big('Sum', dx2).evaluateAsync();
       expect(sum.toString()).toBe('4x');
-      const product = await ce
-        .parse('\\prod_{i=1}^{2}\\frac{d}{dx}x^2')
-        .evaluateAsync();
+      const product = await big('Product', dx2).evaluateAsync();
       expect(product.toString()).toBe('4x^2');
     });
 

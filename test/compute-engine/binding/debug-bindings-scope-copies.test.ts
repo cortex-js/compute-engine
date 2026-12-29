@@ -91,7 +91,11 @@ describe('Integrate of a function parameter', () => {
     const ce = engine();
     ce.parse('g(a) := a k x').evaluate();
     ce.parse('k := 2').evaluate();
-    const r = ce.parse('\\int g(k)\\,dk').evaluate();
+    // In LaTeX, the variable is the parameter of a function: `x·t²` at 2.
+    const applied = ce.parse('\\int g(k)\\,dk').evaluate();
+    expect(applied.toString()).toBe('4x');
+    expect(applied.isSame(ce.parse('4x'))).toBe(true);
+    const r = ce.box(['Integrate', ['g', 'k'], 'k']).evaluate();
     expect(r.toString()).toBe('1/3 * x * k^3');
     expect(r.isSame(ce.parse('\\frac13 x k^3'))).toBe(true);
     expect(r.evaluate().toString()).toBe('8/3 * x');
@@ -100,7 +104,10 @@ describe('Integrate of a function parameter', () => {
   test('the variable read in a called body, valueless k', () => {
     const ce = engine();
     ce.parse('g(a) := a k x').evaluate();
-    const r = ce.parse('\\int g(k)\\,dk').evaluate();
+    const applied = ce.parse('\\int g(k)\\,dk').evaluate();
+    expect(applied.toString()).toBe('1/2 * x * k^3');
+    expect(applied.isSame(ce.parse('\\frac12 x k^3'))).toBe(true);
+    const r = ce.box(['Integrate', ['g', 'k'], 'k']).evaluate();
     expect(r.toString()).toBe('1/3 * x * k^3');
     expect(r.isSame(ce.parse('\\frac13 x k^3'))).toBe(true);
     expect(r.evaluate().toString()).toBe('1/3 * x * k^3');

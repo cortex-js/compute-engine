@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { latex, check, engine } from '../../utils';
+import { latexForm } from '../../latex-function-form';
 
 describe('MATCHFIX', () => {
   test('\\lbrack\\rbrack', () =>
@@ -227,7 +228,7 @@ describe('EVALUATEAT LATEX ROUND TRIP', () => {
       const expr = engine.box(json);
       expect(expr.latex).toBe(latex);
       const parsed = engine.parse(latex);
-      expect(parsed.json).toEqual(expr.json);
+      expect(parsed.json).toEqual(latexForm(expr.json, 'canonical'));
       expect(parsed.evaluate().isSame(expr.evaluate())).toBe(true);
     });
   }

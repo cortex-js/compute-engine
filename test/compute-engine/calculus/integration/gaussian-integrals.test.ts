@@ -103,21 +103,31 @@ describe('Tycho row 428: a Gaussian with a symbolic coefficient', () => {
 
     test('∫ e^(−a z²) dz with a bare a stays unevaluated', () => {
       // At `a < 0` the Erf form needs an imaginary argument.
-      expect(ce.parse('\\int e^{-a z^2} dz').evaluate().operator).toBe('Integrate');
-      expect(ce.parse('\\int e^{a z^2} dz').evaluate().operator).toBe('Integrate');
+      expect(ce.parse('\\int e^{-a z^2} dz').evaluate().op1!.operator).toBe(
+        'Integrate'
+      );
+      expect(ce.parse('\\int e^{a z^2} dz').evaluate().op1!.operator).toBe(
+        'Integrate'
+      );
     });
 
     test('a coefficient that can be zero (|a|, s²) stays unevaluated', () => {
       // The Erf form is `0/0` at the zero, where the integrand is 1.
-      expect(ce.parse('\\int e^{-|a| z^2} dz').evaluate().operator).toBe('Integrate');
-      expect(ce.parse('\\int_0^1 e^{-s^2 x^2} dx').evaluate().operator).toBe('Integrate');
+      expect(ce.parse('\\int e^{-|a| z^2} dz').evaluate().op1!.operator).toBe(
+        'Integrate'
+      );
+      expect(ce.parse('\\int_0^1 e^{-s^2 x^2} dx').evaluate().operator).toBe(
+        'Integrate'
+      );
     });
 
     test('a symbol declared complex disqualifies the real-domain reading', () => {
       const ce2 = new ComputeEngine();
       ce2.declare('s', 'complex');
       expect(
-        ce2.parse('\\int \\exp\\left(-\\frac{1}{2}\\frac{z^2}{s^2}\\right) dz').evaluate().operator
+        ce2
+          .parse('\\int \\exp\\left(-\\frac{1}{2}\\frac{z^2}{s^2}\\right) dz')
+          .evaluate().op1!.operator
       ).toBe('Integrate');
     });
   });

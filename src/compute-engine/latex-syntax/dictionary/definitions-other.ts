@@ -33,6 +33,7 @@ import {
 } from './definitions-arithmetic.js';
 import {
   PIPE_TOPIC_MARKER,
+  derivativeAt,
   derivativeOrder,
   parseTextRun,
 } from './definitions-core.js';
@@ -425,7 +426,7 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
           vars.length === 1 && sup !== 'Nothing'
             ? derivativeOrder(vars[0], sup)
             : [...vars];
-        return ['D', rhs, ...expanded] as MathJsonExpression;
+        return derivativeAt(parser, rhs, expanded);
       }
 
       // Bare ∂ (a Leibniz numerator or denominator piece). Greedily absorb a

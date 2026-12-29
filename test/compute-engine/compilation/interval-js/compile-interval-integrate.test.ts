@@ -181,7 +181,7 @@ describe('COMPILE interval-js Integrate — indefinite fails closed', () => {
     });
     expect(r.success).toBe(false);
     expect(r.error).toMatch(/Could not compile/);
-    expect(r.error).toMatch(/indefinite integral/);
+    expect(r.error).toMatch(/an antiderivative with no closed form/);
     expect(String(r.code ?? '')).not.toContain('_.Nothing');
   });
 

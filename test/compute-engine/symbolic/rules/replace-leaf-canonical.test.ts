@@ -133,7 +133,11 @@ describe('A recursive replace in an operator that holds its operands', () => {
     const r = ce
       .parse('\\int_0^y t \\, dt')
       .replace({ match: 'y', replace: 2 }, recursive)!;
-    expect(r.json).toEqual(['Integrate', 't', ['Limits', 't', 0, 2]]);
+    expect(r.json).toEqual([
+      'Integrate',
+      ['Function', ['Block', 't'], 't'],
+      ['Limits', 't', 0, 2],
+    ]);
     expect(r.isCanonical).toBe(true);
     expect(r.evaluate().json).toEqual(2);
   });

@@ -596,7 +596,7 @@ describe('CE-1307: the expansion of a power of a sum has a bound on its terms', 
     const result = ce
       .parse('\\int (x^{65536}+1)^{65536} e^{x}\\,dx')
       .evaluate();
-    expect(result.operator).toBe('Integrate');
+    expect(result.op1!.operator).toBe('Integrate');
   });
 
   test('the integral of a polynomial of low degree times e^x still has a closed form', () => {

@@ -184,43 +184,43 @@ describe('Tycho row 410: a binder spelled as a subscript on a list', () => {
 
   test('an integration variable', () => {
     expect(raw('\\int_0^1 n_{0}\\,dn_{0}')).toBe(
-      '["Integrate","n_0",["Tuple","n_0",0,1]]'
+      '["Integrate",["Function","n_0","n_0"],["Tuple","n_0",0,1]]'
     );
     expect(value('\\int_0^1 n_{0}\\,dn_{0}')).toBe('["Rational",1,2]');
     // The differential inside the integrand
     expect(raw('\\int_0^1\\frac{dn_{0}}{n_{0}+1}')).toBe(
-      '["Integrate",["Divide",1,["Add","n_0",1]],["Tuple","n_0",0,1]]'
+      '["Integrate",["Function",["Divide",1,["Add","n_0",1]],"n_0"],["Tuple","n_0",0,1]]'
     );
     expect(raw('\\int \\sin 2n_{0}dn_{0}')).toBe(
-      '["Integrate",["Sin",["InvisibleOperator",2,"n_0"]],"n_0"]'
+      '["Apply",["Integrate",["Function",["Sin",["InvisibleOperator",2,"n_0"]],"n_0"]],"n_0"]'
     );
   });
 
   test('a differentiation variable', () => {
     expect(raw('\\frac{d}{dn_{0}} n_{0}^2')).toBe(
-      '["D",["Power","n_0",2],"n_0"]'
+      '["Apply",["D",["Function",["Power","n_0",2],"n_0"]],"n_0"]'
     );
     expect(raw('\\frac{\\partial}{\\partial n_{0}} n_{0}^2')).toBe(
-      '["D",["Power","n_0",2],"n_0"]'
+      '["Apply",["D",["Function",["Power","n_0",2],"n_0"]],"n_0"]'
     );
     expect(raw('\\partial_{n_{0}} n_{0}^2')).toBe(
-      '["D",["Power","n_0",2],"n_0"]'
+      '["Apply",["D",["Function",["Power","n_0",2],"n_0"]],"n_0"]'
     );
     expect(value('\\frac{d}{dn_{0}} n_{0}^2')).toBe('["Multiply",2,"n_0"]');
     // A variable after a `\partial` with an order and no subscript
     expect(raw('\\frac{\\partial^2}{\\partial^2 n_{0}} n_{0}^3')).toBe(
-      '["D",["Power","n_0",3],"n_0","n_0"]'
+      '["Apply",["D",["D",["Function",["Power","n_0",3],"n_0"]]],"n_0"]'
     );
     expect(raw('\\frac{\\partial^3 f}{\\partial^2 n_{0}\\partial y}')).toBe(
-      '["D","f","n_0","n_0","y"]'
+      '["Apply",["D",["Function",["Apply",["D",["D",["Function","f","n_0"]]],"n_0"],"y"]],"y"]'
     );
     // The numerator is the differentiand, not a variable: it is the element
     // `At(n, 0)` unless the denominator differentiates in `n_0`
     expect(raw('\\frac{\\partial n_{0}}{\\partial x}')).toBe(
-      '["D",["At","n",0],"x"]'
+      '["Apply",["D",["Function",["At","n",0],"x"]],"x"]'
     );
     expect(raw('\\frac{\\partial n_{0}}{\\partial n_{0}}')).toBe(
-      '["D","n_0","n_0"]'
+      '["Apply",["D",["Function","n_0","n_0"]],"n_0"]'
     );
   });
 
@@ -350,7 +350,7 @@ describe('Tycho row 410: a subscript on a list outside a binder is an index', ()
 
   test('an integrand with another integration variable', () => {
     expect(raw('\\int_0^1 n_{0}\\,dx')).toBe(
-      '["Integrate",["At","n",0],["Tuple","x",0,1]]'
+      '["Integrate",["Function",["At","n",0],"x"],["Tuple","x",0,1]]'
     );
   });
 

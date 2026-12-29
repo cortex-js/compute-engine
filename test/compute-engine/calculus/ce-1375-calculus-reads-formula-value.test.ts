@@ -54,16 +54,18 @@ describe('A symbol that holds a formula in the variable', () => {
     ).toBeCloseTo(1 - Math.cos(1), 12);
   });
 
-  test('LaTeX Limit distinguishes a stored formula from a literal body', () => {
+  test('a stored formula is a constant in a LaTeX limit', () => {
+    // `G` holds `sin(x)`, and the variable of the limit is the parameter of a
+    // function: `G` does not read it.
     const ce = engineWithG();
     for (const input of ['\\lim_{x\\to 0} G', '\\lim_{x\\to 0^+} G']) {
       const limit = ce.parse(input);
-      expect(limit.evaluate().json).toBe(0);
+      expect(limit.evaluate().json).toEqual(['Sin', 'x']);
       expect(ce.parse(limit.latex).isSame(limit)).toBe(true);
     }
     const literal = ce.box(['Limit', ['Function', 'G', 'x'], 0]);
     expect(ce.parse(literal.latex).isSame(literal)).toBe(true);
-    expect(literal.evaluate().json).toBe('G');
+    expect(literal.evaluate().json).toEqual(['Sin', 'x']);
   });
 
   // CE-1433: `Limit(f, x, a)` names its variable also when `f` does not

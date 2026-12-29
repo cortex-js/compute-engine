@@ -93,7 +93,14 @@ describe('A lone symbol that holds a formula', () => {
     const ce = engineWithG();
     // ∫₀¹ G dG names G as the variable.
     expect(ce.parse('\\int_0^1 G\\,dG').N().re).toBeCloseTo(0.5, 12);
-    expect(ce.parse('\\int_0^1 G\\,dx').evaluate().toString()).toBe('1 - cos(1)');
+    // The formula that `G` holds does not read the variable of a LaTeX integral.
+    expect(ce.parse('\\int_0^1 G\\,dx').evaluate().toString()).toBe('sin(x)');
+    expect(
+      ce
+        .box(['Integrate', 'G', ['Limits', 'x', 0, 1]])
+        .evaluate()
+        .toString()
+    ).toBe('1 - cos(1)');
     expect(
       ce.parse('\\int_0^1 \\operatorname{Evaluate}(G)\\,dx').N().re
     ).toBeCloseTo(ONE_MINUS_COS_1, 12);

@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { latexForm } from '../../latex-function-form';
 
 // Tycho item 333 (2026-09-28): the LaTeX serializer dropped every variable of
 // a derivative after the first. `["D", f, "s", "t"]` was written
@@ -82,7 +83,9 @@ describe('TYCHO 333: D with several variables round-trips through LaTeX', () => 
       ['D', ['Power', 'x', 3], 'x', 'y', 'x'],
     ] as any[]) {
       const expr = ce.box(json);
-      expect(ce.parse(expr.latex).json).toEqual(expr.json);
+      expect(ce.parse(expr.latex).json).toEqual(
+        latexForm(expr.json, 'canonical')
+      );
     }
   });
 
@@ -91,7 +94,9 @@ describe('TYCHO 333: D with several variables round-trips through LaTeX', () => 
     expect(expr.latex).toBe(
       '\\frac{\\partial^{2}(x+y)}{\\partial x\\,\\partial y}+1'
     );
-    expect(ce.parse(expr.latex).json).toEqual(expr.json);
+    expect(ce.parse(expr.latex).json).toEqual(
+      latexForm(expr.json, 'canonical')
+    );
   });
 
   test('the re-parsed mixed partial of s^2 t^2 at s=2, t=3 is 24', () => {
@@ -135,11 +140,11 @@ describe('TYCHO 333: nested and non-symbol variables', () => {
     ];
     for (const [json, latex] of cases) {
       expect(latexOf(json)).toBe(latex);
-      expect(rawRoundTrip(json)).toEqual(json);
+      expect(rawRoundTrip(json)).toEqual(latexForm(json));
     }
     // A term after the derivative stays outside it.
     const sum = ['Add', ['D', ['D', 'f', 'x', 'y'], 'x'], 1];
-    expect(rawRoundTrip(sum)).toEqual(sum);
+    expect(rawRoundTrip(sum)).toEqual(latexForm(sum));
   });
 
   // A `["Set", x, n]` order pair is expanded into `n` copies of `x`, as the
@@ -149,18 +154,14 @@ describe('TYCHO 333: nested and non-symbol variables', () => {
     expect(latexOf(['D', 'f', ['Set', 'x', 2], 'y'])).toBe(
       '\\frac{\\partial^{3}f}{\\partial x^{2}\\,\\partial y}'
     );
-    expect(rawRoundTrip(['D', 'f', ['Set', 'x', 2], 'y'])).toEqual([
-      'D',
-      'f',
-      'x',
-      'x',
-      'y',
-    ]);
+    expect(rawRoundTrip(['D', 'f', ['Set', 'x', 2], 'y'])).toEqual(
+      latexForm(['D', 'f', 'x', 'x', 'y'])
+    );
     expect(latexOf(['D', 'f', ['Set', 'x', 3]])).toBe(
       '\\frac{\\partial^{3}f}{\\partial x^{3}}'
     );
     expect(ce.parse(latexOf(['D', 'f', ['Set', 'x', 2], 'y'])).json).toEqual(
-      ce.box(['D', 'f', ['Set', 'x', 2], 'y']).json
+      latexForm(ce.box(['D', 'f', ['Set', 'x', 2], 'y']).json, 'canonical')
     );
 
     expect(latexOf(['D', 'f', 2, 'y'])).toBe('\\operatorname{D}(f, 2, y)');
@@ -185,7 +186,7 @@ describe('TYCHO 333: nested and non-symbol variables', () => {
       ['D', 'f', 'speed', 'speed'],
       ['D', 'f', 'x_1', 'y', 'x_1'],
     ] as any[])
-      expect(rawRoundTrip(json)).toEqual(json);
+      expect(rawRoundTrip(json)).toEqual(latexForm(json));
     expect(latexOf(['D', 'f', 'x_1', 'x_1'])).toBe(
       '\\frac{\\partial^{2}f}{\\partial x_1^{2}}'
     );
@@ -199,33 +200,18 @@ describe('TYCHO 333: parsing of partial-derivative denominators', () => {
   // `\partial^n x` in a denominator repeats `x` n times, whether it is the
   // first term or a later term of the chain.
   test('a degree on the partial repeats the variable', () => {
-    expect(raw('\\frac{\\partial^2 f}{\\partial^2 x}')).toEqual([
-      'D',
-      'f',
-      'x',
-      'x',
-    ]);
-    expect(raw('\\frac{\\partial^3 f}{\\partial x\\,\\partial^2 y}')).toEqual([
-      'D',
-      'f',
-      'x',
-      'y',
-      'y',
-    ]);
-    expect(raw('\\frac{\\partial^3 f}{\\partial^2 x\\,\\partial y}')).toEqual([
-      'D',
-      'f',
-      'x',
-      'x',
-      'y',
-    ]);
-    expect(raw('\\frac{\\partial^3 f}{\\partial^2 x\\partial y}')).toEqual([
-      'D',
-      'f',
-      'x',
-      'x',
-      'y',
-    ]);
+    expect(raw('\\frac{\\partial^2 f}{\\partial^2 x}')).toEqual(
+      latexForm(['D', 'f', 'x', 'x'])
+    );
+    expect(raw('\\frac{\\partial^3 f}{\\partial x\\,\\partial^2 y}')).toEqual(
+      latexForm(['D', 'f', 'x', 'y', 'y'])
+    );
+    expect(raw('\\frac{\\partial^3 f}{\\partial^2 x\\,\\partial y}')).toEqual(
+      latexForm(['D', 'f', 'x', 'x', 'y'])
+    );
+    expect(raw('\\frac{\\partial^3 f}{\\partial^2 x\\partial y}')).toEqual(
+      latexForm(['D', 'f', 'x', 'x', 'y'])
+    );
   });
 
   // With the `skipSpace` option off, `{}` between two terms of a chain is
@@ -235,23 +221,17 @@ describe('TYCHO 333: parsing of partial-derivative denominators', () => {
       raw('\\frac{\\partial^{2}f}{\\partial x{}\\partial y}', {
         skipSpace: false,
       })
-    ).toEqual(['D', 'f', 'x', 'y']);
-    expect(raw('\\frac{\\partial^{2}f}{\\partial x{}\\partial y}')).toEqual([
-      'D',
-      'f',
-      'x',
-      'y',
-    ]);
+    ).toEqual(latexForm(['D', 'f', 'x', 'y']));
+    expect(raw('\\frac{\\partial^{2}f}{\\partial x{}\\partial y}')).toEqual(
+      latexForm(['D', 'f', 'x', 'y'])
+    );
   });
 
   // The denominator decides the variables: a numerator degree that does not
   // match their number is ignored.
   test('a numerator degree that disagrees with several variables', () => {
-    expect(raw('\\frac{\\partial^{5} f}{\\partial x\\,\\partial y}')).toEqual([
-      'D',
-      'f',
-      'x',
-      'y',
-    ]);
+    expect(raw('\\frac{\\partial^{5} f}{\\partial x\\,\\partial y}')).toEqual(
+      latexForm(['D', 'f', 'x', 'y'])
+    );
   });
 });

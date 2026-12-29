@@ -2790,7 +2790,9 @@ that holds a matrix (`A ↦ Trace(A)`: `tensor | value`;
 an input declared `U` declines. A local of a block or of a function body
 (a name that it declares, or assigns first at its own level) is not an
 input. The variable of an indefinite integral (`\int x^2 dx`) is an input,
-with the type of its declaration outside the integral. The compiled code
+with the type of its declaration outside the integral. The variable of a
+derivative or of an indefinite integral that has no type is a `number`, also in
+the function forms (`Apply(D(f), x)`). The compiled code
 never writes an input: a write to a name that the code does not declare
 declines (see "Block locals" below). The
 check runs after the code was generated: when the expression also declines
@@ -5176,7 +5178,16 @@ variable") compiles as the literal does. `D(f)(x)` is the code of
 `Apply(Derivative(f, 1), x)`. `Integrate(f)(x)` is the closed form
 of the antiderivative, and declines when there is none. `Integrate(f, a, b)`,
 `NIntegrate(f, a, b)` and `ND(f, x)` of a name are the code of the literal
-`t ↦ f(t)`.
+`t ↦ f(t)`. The LaTeX derivatives and integrals are these forms.
+
+A call declines when an argument reads the variable of a calculus operator that
+its function applies to the parameter
+(`calculusOfFormulaArgument()`, `compilation/formula-arguments.ts`). With
+`g(a) = D(a*x^2, x)`, the interpreter puts the formula in the derivative
+(`docs/SCOPING-MODEL.md`, "The arguments of a call"), and `g(x)` is `3x^2`.
+Compiled code passes a number, for which the derivative is `2x^2`. The rule is the
+same for `Integrate`, `Limit`, `NIntegrate`, `NLimit` and `ND`, for each spelling
+of the operator and through nested calls. `g(y)` and `g(3)` compile.
 
 On JavaScript, a user function can call a parameter directly when the
 argument identifies a function literal, a user function or a library

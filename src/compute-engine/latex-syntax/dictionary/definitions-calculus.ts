@@ -1203,7 +1203,12 @@ function makeIntegral(
   if (limits.sups.length === 0 && limits.subs.length === 0) {
     // No limits, just the function
     // if (args.length === 0) return [command, fn];
-    return [command, fn, ...outerFirst];
+    if (command !== 'Integrate' || outerFirst.length === 0)
+      return [command, fn, ...outerFirst];
+    let result = fn;
+    for (const v of limits.indexes)
+      result = ['Apply', ['Integrate', ['Function', result, v]], v];
+    return result;
   }
 
   // Use the provided indexes, or if none, use the arguments of the function
@@ -1252,7 +1257,14 @@ function makeIntegral(
     return ['Tuple', idx, sub, sup] as MathJsonExpression;
   });
 
-  return [command, fn, ...tuples];
+  const variable = symbol(indexes[0]) ?? 'Nothing';
+  if (count > 1 || variable === 'Nothing' || operator(fn) === 'Function')
+    return [command, fn, ...tuples];
+  // One integral is of a function of its variable
+  const f: MathJsonExpression = ['Function', fn, variable];
+  return command === 'Integrate' && symbol(tuples[0]) !== null
+    ? ['Apply', [command, f], variable]
+    : [command, f, ...tuples];
 }
 
 /**  Parse the body of an integral (up to a relational operator, or the boundary)

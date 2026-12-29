@@ -688,7 +688,7 @@ describe('CONTRACT 6: documented non-canonical head vocabulary', () => {
     ['3\\,\\mathrm{m}', 'InvisibleOperator'],
     ['x \\mapsto x^2', 'Function'],
     ['f(x) := x^2+1', 'Assign'],
-    ['\\frac{d}{dx}\\sin x', 'D'],
+    ['\\frac{d}{dx}\\sin x', 'Apply'],
     ['|x|+\\lfloor y \\rfloor', 'Add'],
     ['\\sqrt[3]{x}', 'Root'],
     ['x=1..5', 'Equal'],

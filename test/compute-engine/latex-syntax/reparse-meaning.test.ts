@@ -26,6 +26,7 @@
  *   its last factor.
  */
 import { ComputeEngine } from '../../../src/compute-engine.js';
+import { latexForm } from '../../latex-function-form';
 
 let ce: ComputeEngine;
 beforeAll(() => {
@@ -130,7 +131,9 @@ describe('row 388: a big operator and what follows it', () => {
       ['Sin', ['Sum', ['Factorial', 'i'], ['Tuple', 'i', 1, 3]]],
     ],
   ])('%s keeps its body inside the trig argument', (latex, json) => {
-    expect(ce.parse(latex, { form: 'raw' } as any).json).toEqual(json);
+    expect(ce.parse(latex, { form: 'raw' } as any).json).toEqual(
+      latexForm(json)
+    );
   });
 
   test('a product in a cases clause keeps every clause', () => {
@@ -232,7 +235,7 @@ describe('row 391: the derivative of a function literal', () => {
     [['D', ['Function', ['Block', 'f'], 'x'], 'x']],
   ])('%j round-trips', (json) => {
     const e = ce.box(json as any);
-    expect(ce.parse(e.latex).json).toEqual(e.json);
+    expect(ce.parse(e.latex).json).toEqual(latexForm(e.json, 'canonical'));
   });
 
   // Parentheses keep the name literal inside the function. Each spelling reads back with the same value, 0.
@@ -245,7 +248,7 @@ describe('row 391: the derivative of a function literal', () => {
     ]) {
       const e = local.box(['D', ['Function', ['Block', name], 'x'], 'x']);
       expect(e.latex).toBe(latex);
-      expect(local.parse(latex).json).toEqual(e.json);
+      expect(local.parse(latex).json).toEqual(latexForm(e.json));
       expect(local.parse(latex).evaluate().toString()).toBe('0');
     }
   });
@@ -346,7 +349,9 @@ describe('rows 390, 393 and 394: trees that keep the value but not the tree', ()
     const e = engine.box(json as any);
     for (const prettify of [false, true]) {
       const latex = e.toLatex({ prettify });
-      expect([prettify, engine.parse(latex).json]).toEqual([prettify, e.json]);
+      expect([prettify, engine.parse(latex).json]).toEqual(
+        latexForm([prettify, e.json], 'canonical')
+      );
     }
   });
 
@@ -357,11 +362,13 @@ describe('rows 390, 393 and 394: trees that keep the value but not the tree', ()
     expect(ce.parse('\\frac{\\mathrm{d}y}{\\mathrm{d}\\cdot x}').operator).toBe(
       'Divide'
     );
-    expect(ce.parse('\\frac{\\mathrm{d}y}{\\mathrm{d}x}').operator).toBe('D');
+    expect(ce.parse('\\frac{\\mathrm{d}y}{\\mathrm{d}x}').op1!.operator).toBe(
+      'D'
+    );
     // Only `d` and one letter is a differential name: `\\delta` is not `d`
     // followed by `elta`.
     expect(ce.parse('\\frac{dy}{\\delta}').operator).toBe('Divide');
-    expect(ce.parse('\\frac{dy}{\\mathrm{dx}}').operator).toBe('D');
+    expect(ce.parse('\\frac{dy}{\\mathrm{dx}}').op1!.operator).toBe('D');
   });
 });
 

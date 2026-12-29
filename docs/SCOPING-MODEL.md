@@ -455,6 +455,54 @@ different treatment. Keep the [role of each occurrence](OPERAND-EVALUATION-MODEL
 through a rewrite. Compare a mathematical variable with an ordinary
 callback parameter using the examples [above](#the-arguments-of-a-call).
 
+### The variable of a LaTeX derivative, integral or limit
+
+In LaTeX, the variable of a derivative, an integral or a limit is the parameter
+of a function. The parser makes that function, and applies the derivative or the
+antiderivative of the function to the variable:
+
+| LaTeX | Parsed as |
+| --- | --- |
+| `\frac{d}{dx} x^3` | `Apply(D(Function(x^3, x)), x)` |
+| `\frac{d^2}{dx^2} x^3` | `Apply(D(D(Function(x^3, x))), x)` |
+| `\int x^2\,dx` | `Apply(Integrate(Function(x^2, x)), x)` |
+| `\int_0^1 x^2\,dx` | `Integrate(Function(x^2, x), Tuple(x, 0, 1))` |
+| `\lim_{x\to 3} x^2` | `Limit(Function(x^2, x), 3)` |
+
+An order above 100 is written `Derivative(Function(x^3, x), n)`.
+
+So the `x` that is written in the operand is the parameter, and the `x` at which
+the derivative is taken is the name outside. With `f(x) := \frac{d}{dx}x^3`,
+`f(2)` is 12, and with `x := 5`, `\frac{d}{dx}x^3` is 75.
+
+**A stored formula is a constant there**, because the `x` in the value of a name
+is not the parameter. With `p := x^2`, `\frac{d}{dx}p` is 0, `\int_0^1 p\,dx` is
+`x^2` and `\lim_{x\to 3}p` is `x^2`. For the same reason, with `g(k) := k x`,
+`\frac{d}{dx}g(2)` is 0. Write the variable as a parameter: with `p(x) := x^2`,
+`\frac{d}{dx}p(x)` is `2x` and `\int_0^1 p(x)\,dx` is 1/3. The argument of a call
+is not a stored formula: with `g(a) := \frac{d}{dx}(a x^2)`, `g(x)` is `3x^2`, as
+the rules of this section say.
+
+*Limitation.* The canonical form of a definite integral or of a limit is the same
+for the form with a variable and for the form with a function, and the form with a
+variable reads the body of a called function and a stored formula in a product. So
+with `g(k) := k x`, `\int_0^1 g(2)\,dx` is 1 and `\lim_{x\to 3}g(2)` is 6, not `2x`.
+With `p := x^2`, `\int_0^1 2p\,dx` stays `2p`. Step 6 of
+`docs/plans/2026-12-27-mathematical-expression-semantics.md` separates the forms.
+
+**A parameter must be a name.** Where the variable is computed, there is no
+function, and the derivative is the call with a variable, `D(e, v)`. The index of
+an enclosing sum or product makes a variable computed: in
+`\sum_{i=1}^{2}\frac{\partial}{\partial x_i}(x_1 x_2)`, `x_i` is another name in
+each term, and the sum is `x_1 + x_2`. Outside a binder of `i`, `x_i` is a name.
+The parser decides this when it closes the sum or the product
+(`_subscriptBoundIndexes()`, `latex-syntax/parse.ts`).
+
+MathJSON and Epsil have both forms: `D(x^3, x)` has a variable and
+`D(x => x^3)(x)` has a function. An algorithm that needs the formula and its
+variable reads the applied function with `formulaOfApplication()`
+(`boxed-expression/applied-formula.ts`).
+
 ## Macros
 
 A macro (`ce.declare(name, { macro: body })`, `boxed-expression/macro.ts`)

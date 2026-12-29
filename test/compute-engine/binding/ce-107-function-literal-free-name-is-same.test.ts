@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { inLatexForm, latexForm } from '../../latex-function-form';
 
 /**
  * Canonicalization wraps the body of a function literal in a `Block`, and a
@@ -21,9 +22,10 @@ describe('the free name of a function literal', () => {
     const boxed = ce.box(BOXED as any);
     const parsed = ce.parse(LATEX);
     expect(boxed.json).toEqual(BOXED);
-    expect(parsed.json).toEqual(BOXED);
-    expect(boxed.isSame(parsed)).toBe(true);
-    expect(parsed.isSame(boxed)).toBe(true);
+    expect(parsed.json).toEqual(latexForm(BOXED));
+    const same = inLatexForm(boxed);
+    expect(same.isSame(parsed)).toBe(true);
+    expect(parsed.isSame(same)).toBe(true);
   });
 
   test('a boxed and a later parsed derivative have one value', () => {
@@ -40,19 +42,19 @@ describe('the free name of a function literal', () => {
   test('they are isSame when the parse runs first', () => {
     const ce = new ComputeEngine();
     const parsed = ce.parse(LATEX);
-    expect(ce.box(BOXED as any).isSame(parsed)).toBe(true);
+    expect(inLatexForm(ce.box(BOXED as any)).isSame(parsed)).toBe(true);
   });
 
   test('they are isSame when `f` is declared first', () => {
     const declared = new ComputeEngine();
     declared.declare('f', 'real');
     const a = declared.box(BOXED as any);
-    expect(a.isSame(declared.parse(LATEX))).toBe(true);
+    expect(inLatexForm(a).isSame(declared.parse(LATEX))).toBe(true);
 
     const used = new ComputeEngine();
     used.box('f');
     const b = used.box(BOXED as any);
-    expect(b.isSame(used.parse(LATEX))).toBe(true);
+    expect(inLatexForm(b).isSame(used.parse(LATEX))).toBe(true);
   });
 
   test('two literals boxed the same way are isSame', () => {

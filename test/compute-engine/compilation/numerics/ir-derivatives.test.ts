@@ -184,8 +184,16 @@ describe('IR profile, batch G22: derivatives (CE-1354)', () => {
     // prettier-ignore
     check(['Apply', ['Function', ['D', ['Multiply', 't', ['Sin', 't']], 't'], 't'], 'x']);
     // The derivative with respect to `x` of an expression of `t`.
-    // prettier-ignore
-    check(['Apply', ['Function', ['D', ['Multiply', 't', ['Sin', 'x']], 'x'], 't'], 'x']);
+    const byX = (arg: Json): Json =>
+      // prettier-ignore
+      ['Apply', ['Function', ['D', ['Multiply', 't', ['Sin', 'x']], 'x'], 't'], arg];
+    check(byX('y'));
+    // The argument `x` is a formula in the variable of the derivative
+    // (`docs/SCOPING-MODEL.md`, "The arguments of a call"): the value is the
+    // derivative of `x·sin(x)`, which the code does not have.
+    expect(failure(() => js(byX('x')))).toMatch(
+      /an argument that reads the variable of a calculus operator/
+    );
     check(['hd', 'x']);
     check(['Add', ['hd', 'x'], ['hd', 'y']]);
   });

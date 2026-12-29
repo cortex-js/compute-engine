@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil';
+import { latexForm } from '../../../latex-function-form';
 
 const ce = new ComputeEngine();
 
@@ -208,7 +209,7 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL THAT STAYS UNEVALUATED', () => {
   test('an integrand with a step in the variable', () => {
     expect(
       derivative('\\frac{d}{dy}\\int_0^2 \\lfloor x+y \\rfloor\\,dx')
-    ).toBe('D(int_(0)^(2)(floor(x + y) dx), y)');
+    ).toBe('Apply(D((y) => int_(0)^(2)(floor(x + y) dx)), y)');
     expect(
       ce
         .box([
@@ -229,7 +230,7 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL THAT STAYS UNEVALUATED', () => {
   // diverges for 0 < y < 2.
   test('an integrand with a singularity that moves with the variable', () =>
     expect(derivative('\\frac{d}{dy}\\int_0^2 e^{x^3}\\ln|x-y|\\,dx')).toBe(
-      'D(int_(0)^(2)(ln(|x - y|) * e^(x^3) dx), y)'
+      'Apply(D((y) => int_(0)^(2)(ln(|x - y|) * e^(x^3) dx)), y)'
     ));
 
   test('a bound that depends on the variable, over two variables', () =>
@@ -352,7 +353,7 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL THAT STAYS UNEVALUATED', () => {
   // an integral over an infinite range is not used.
   test('an integral over an infinite range with no closed form', () =>
     expect(derivative('\\frac{d}{dy}\\int_0^\\infty \\cos(xy)\\,dx')).toBe(
-      'D(int_(0)^(+oo)(cos(x * y) dx), y)'
+      'Apply(D((y) => int_(0)^(+oo)(cos(x * y) dx)), y)'
     ));
 });
 
@@ -443,9 +444,9 @@ describe('Indefinite integrals', () => {
 
     test('the steps are explained', () => {
       const theorem = ce.parse('\\frac{d}{dx}\\int x^2\\,dx').explain('D');
-      expect(theorem.steps.map((s) => s.id)).toEqual([
-        'derivative.fundamental-theorem',
-      ]);
+      expect(theorem.steps.map((s) => s.id)).toEqual(
+        latexForm(['derivative.fundamental-theorem'])
+      );
       expect(theorem.result.toString()).toBe('x^2');
 
       const underSign = ce
@@ -462,14 +463,18 @@ describe('Indefinite integrals', () => {
     test('a user function in the integrand that reads the variable', () => {
       const engine = new ComputeEngine();
       engine.parse('g(a) := a \\cdot x').evaluate();
+      const integral = ['Integrate', ['g', 'x'], 'x'] as any;
+      expect(engine.box(['D', integral, 'x']).evaluate().operator).toBe('D');
+      // In LaTeX, the variables are parameters, and the `x` of `g` is the
+      // global: the derivative of `t ↦ x·t²/2` at `t = x`.
       expect(
-        engine.parse('\\frac{d}{dx}\\int g(x)\\,dx').evaluate().operator
-      ).toBe('D');
+        engine.parse('\\frac{d}{dx}\\int g(x)\\,dx').evaluate().toString()
+      ).toBe('x^2');
       // In another variable, the antiderivative is written with the
       // integration variable renamed to a fresh name (`x·x_1`), and so would
       // be its derivative.
       expect(
-        engine.parse('\\frac{d}{dy}\\int g(y)\\,dx').evaluate().operator
+        engine.parse('\\frac{d}{dy}\\int g(y)\\,dx').evaluate().op1!.operator
       ).toBe('D');
     });
 
