@@ -603,7 +603,12 @@ export function applicationEffects(expr: Expression): ComputedEffects {
     if (reads.unknownRules) return 'any';
     let effects: ComputedEffects;
     for (const arg of reads)
-      effects = unionComputedEffects(effects, effectsOf(arg));
+      effects = unionComputedEffects(
+        effects,
+        reads.literal && arg === reads.literal.op1
+          ? latentEffectsOf(reads.literal)
+          : effectsOf(arg)
+      );
     if (reads.predicates)
       for (const predicate of reads.predicates)
         effects = unionComputedEffects(effects, latentEffectsOf(predicate));

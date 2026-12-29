@@ -433,6 +433,33 @@ describe('LaTeX', () => {
   });
 });
 
+// A write to a local of the formula stays in it, as in the function of a `map`.
+describe('The effects of a formula leave out its locals', () => {
+  it.each([
+    [
+      'function g(p) { limit(x => { let u = 1; u = u + 1; u*x }, 2) }',
+      'g(1)',
+      '4',
+    ],
+    [
+      'function g(p) { limit(do { let u = 1; u = u + 1; u*x }, x, 2) }',
+      'g(1)',
+      '4',
+    ],
+  ])('%s', (definition, call, value) => {
+    expect(valueOf(`${definition}\n${call}`)).toBe(value);
+  });
+
+  it('a write to a variable around the formula needs the scope effect', () => {
+    const ce = new ComputeEngine();
+    const { diagnostics } = executeEpsil(
+      ce,
+      'function g(p) { let c = 0; limit(x => { c = x; c*x }, 2) }'
+    );
+    expect(diagnostics.map((x) => x.code)).toEqual(['scope-not-declared']);
+  });
+});
+
 // The value of the body of `h(u)` at 1.5, compiled to JavaScript, or `undefined` when
 // the compilation declines.
 function compiledValue(setup: string, body: string): number | undefined {
