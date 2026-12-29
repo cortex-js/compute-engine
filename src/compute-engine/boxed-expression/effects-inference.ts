@@ -474,28 +474,14 @@ export function hasSignaturePlaceholder(t: Type): boolean {
 }
 
 /**
- * The MIRROR of {@link refineDeclaredPlaceholders}, deliberately NARROWER: a
- * VALUE's placeholder `unknown` slot adopts the expected signature's slot
- * only when that slot is a TOP type (`any` — adopting `unknown` is a no-op).
- * This is exactly the acceptance the `any`/`unknown` lattice repair
- * (2026-08-17) orphaned: `(x) => x`, inferred `(unknown) -> unknown`, must
- * still satisfy a parameter declared `(any) -> any`, which previously worked
- * only via the erroneous `any <: unknown` edge. It must go NO wider: adopting
- * a CONCRETE expected slot (`(number) -> number`) would silently ascribe a
- * result type nothing proved — a `(unknown) -> unknown` value was refused at
- * such a parameter before the repair, and still is.
+ * Adapt placeholders on the value side to the expected signature
+ * (see {@link refineDeclaredPlaceholders}). A slot expecting `any` can
+ * accept a placeholder, but an unknown result cannot promise a concrete
+ * type.
  *
- * One more case is accepted, for a PARAMETER slot only: an expected slot that
- * admits the absence marker (`string | missing`). A bare parameter of a
- * function literal accepts an absent argument (the body runs with
- * `Missing`, user decision of 2026-09-30, pinned by
- * `test/compute-engine/binding/absent-argument-annotated-parameter.test.ts`), but its
- * placeholder type `unknown` excludes `missing`, so the contravariant check
- * `string | missing <: unknown` refused `s ↦ IsMissing(s)` under the
- * declaration `(string | missing) -> unknown`, which is the declaration a
- * host writes to accept an absent argument. The slot is read as
- * `unknown | missing`, which states what the bare parameter accepts and
- * ascribes nothing to the body.
+ * For parameters, make absence explicit only if the expected slot accepts
+ * an absent argument. A list that permits missing elements can still be
+ * required as a whole.
  */
 export function adoptTopPlaceholderSlots(value: Type, expected: Type): Type {
   if (typeof value !== 'object' || value.kind !== 'signature') return value;
@@ -755,41 +741,14 @@ export function matchesOrAbsent(
 }
 
 /**
- * The verdict of a STORE of `value` into a symbol whose type `declared` was
- * declared (`ce.assign`, the `Assign` operator, a `Declare` with a value):
+ * Decide whether to store the value under its declared type.
+ * A match needs no further check. On overlap, `overlapReadError()` checks
+ * the value at each read. Refuse an incompatible store.
  *
- * - `'match'`: the value fits the declared type (`matchesOrAbsent()`). A
- *   read of the symbol does not test its value.
- * - `'overlap'`: the value does not fit, but its type overlaps the declared
- *   type, so it can evaluate to a value of the declared type. The store
- *   accepts it, and each evaluation of the symbol tests the evaluated value
- *   (`overlapReadError()` in `store-admission.ts`). This is the rule of an argument of a user
- *   function, which is admitted when its type overlaps the parameter type
- *   (`typesOverlap()`, read by `liftedOperandCannotFit()` in `validate.ts`)
- *   and tested when it is bound. The type compared is the type the value
- *   presents (`presentedValueType()`). Example: with `a` declared `real`
- *   and `P` declared `tuple<real | signed_infinity | nan, real |
- *   signed_infinity | nan>`, the value `(-sqrt(1 - a^2), a)` is typed
- *   `tuple<complex, real>`.
- *   The store accepts it; a read with `a = 0.5` gives `(-0.866…, 0.5)`, and
- *   a read with `a = 5` gives an `incompatible-type` error, because the first
- *   component is then imaginary. A list of free symbols at `list<symbol>`,
- *   or a free symbol that `r^2` typed `number` at `symbol`, is also accepted
- *   so (`freeSymbolsFit()`): after `r := 2`, the read is an error.
- * - `'refuse'`: the store throws.
- *
- * Only a value that holds a symbol which is not a constant is admitted on
- * overlap: such a value can change when that symbol changes. A value made of
- * literals and constants is its own final value, so its type decides, and a
- * value that does not fit is refused at the store (`(1, 2.5)` for
- * `tuple<integer, integer>`). These are also refused at the store, whatever
- * their type: the symbol `Missing` at a type that excludes absence, an error
- * value, a collection that holds a failed element, a number literal held
- * through a restriction (`2 {a > 0}`), a value at a declared function
- * signature and a value at a polymorphic declared type. Each of these is
- * refused by its own rule, which an overlap must not replace.
- *
- * Source: ROADMAP CE-800, option 1 (user decision 2026-11-04).
+ * Defer only when the value can change. For example, the coordinates of
+ * `(-sqrt(1-a^2), a)` are real for `a = 0.5` but need not be for `a = 5`.
+ * Overlap alone cannot excuse an absent value, a failed element check,
+ * a held literal or an incompatible function signature.
  */
 export function storeAdmission(
   ce: ComputeEngine,
@@ -1276,111 +1235,26 @@ function excludesEveryScalar(t: Type): boolean {
 }
 
 /**
- * The signature type of a bare parameter that the body CONSUMES WHOLE, or
- * `undefined` when no use of the parameter does.
+ * Infer a collection arm for an unannotated parameter from uses that
+ * consume a whole collection. This affects the signature only. The call
+ * always binds the whole argument, so `mean(xs) + xs` applied to
+ * `[1, 2, 3]` gives `[3, 4, 5]`.
  *
- * A parameter with no declared type binds its argument whole (P1 of
- * `docs/plans/2026-11-28-parameter-binding-model.md`): the function applied
- * to a list gives the same value as its body with that list in place of
- * the parameter. The type that the uses give the parameter types the body
- * and the printed signature only. This function gives that type for a
- * parameter that a use reads as one data set: the body of
- * `function h(xs) { mean(xs) }` reads a list argument as one data set, so
- * the slot of `xs` admits a collection, and `h([1, 2, 3])` is `2`. A
- * parameter that is used both whole and element-wise (`mean(xs) + xs`) is
- * consumed whole too: the element-wise use broadcasts inside the body, and
- * `h([1, 2, 3])` is `[3, 4, 5]`.
+ * Look for the sole argument of a non-elementwise call with a collection
+ * slot, following elementwise operations as in `mean(xs^2)`. Neither
+ * `max(x, 0)` nor Norm, which maps over points, establishes that use.
+ * Only {@link TOP_SLOT_WHOLE_COLLECTION_OPERATORS} count for a slot
+ * typed `value` or `any`.
  *
- * A use is WHOLE only when all of these hold:
- * - The operand REACHES the parameter: it is the parameter itself, or an
- *   application of an element-wise (`broadcastable`) operator with such an
- *   operand (`mean(xs^2)`, `variance(xs - c)`): with the list bound whole,
- *   the element-wise operator maps over it and the reducer reads the
- *   result, the mean of the squares. The compiled form of such a function
- *   follows: a call with a list argument at the lifted slot compiles a
- *   helper specialized to the argument's list type, whose body maps the
- *   element-wise operators over the array,
- *   so the two routes agree.
- * - The operand is the ONLY operand of that application: `mean(xs)`
- *   counts, `mean(x, 1)`, `max(x, 0)` and `hypot(x, 1)` do not. With several
- *   operands the operator reads each operand as one datum.
- * - The operator is not element-wise (`broadcastable`), and its declared
- *   slot type has a collection arm. A tuple, record or function arm does not
- *   count: a tuple is a point or a color read as one atomic value, which the
- *   broadcast never descends into. A slot typed only by a top type (`value`,
- *   `any`) does not count either: those are containers and structural
- *   operators such as `List`, `Tuple` or `Equal`, which hold any value as one
- *   element. The exceptions are
- *   the operators in {@link TOP_SLOT_WHOLE_COLLECTION_OPERATORS}.
- * - The operator is not `Norm`. Its slot (`number | tensor | tuple |
- *   list<tuple>`) has collection arms, but `Norm` gives one norm per point
- *   of a list of points: with `d(p) = norm(p)`, `d([(3, 4), (6, 8)])` is
- *   `[5, 10]`.
+ * Resolve calls through {@link calledValueSlotArm} and
+ * {@link calledOperatorDefinition}. Combine the clauses of a user
+ * function and skip library overload sets. For local helpers, record
+ * {@link literalFirstSlotCollectionArm} in statement order and discard
+ * it on shadowing or possible reassignment. Do not follow copies of the
+ * parameter through locals or infer an arm for a reassigned parameter.
  *
- * So the operators covered are `Mean`, `Median`, `Variance`,
- * `StandardDeviation`, `Mode`, `Quartiles`, `Max`, `Min`, `GCD`, `LCM`,
- * `Sum`, `Product`, `Flatten`, `ListFrom`, `SetFrom` and `TupleFrom`.
- *
- * The returned slot is the unreduced union `collection<any> | value`. The
- * collection arm says that the slot admits a collection, which it binds
- * whole. The `value` arm admits
- * every argument the unlifted `unknown` slot admitted: the type the body's
- * uses infer for the parameter (often `real`) is not an argument contract,
- * so a point, a complex number or a string is still accepted and reaches
- * the body as before. Reducing the union would give `value`, which reads as
- * a scalar slot.
- *
- * A parameter with a declared type is never lifted: it is not a bare symbol
- * (it is a `Typed` operand of the `Function` literal), so this function
- * returns `undefined` for it and the declaration is the slot.
- *
- * Limitations:
- * - A parameter that the body writes (`Assign(n, …)`, at any depth) is never
- *   lifted, and no use of it is evidence, before or after the write.
- * - A copy of the parameter into a local is not a use of the parameter: in
- *   `function h(xs) { let ys = xs; mean(ys) }` the slot of `xs` is not
- *   lifted (the call `h([1, 2, 3])` still binds the list whole, and is
- *   `2`). A call to another user function is a
- *   use like any other: `k(xs) = h(xs)` is lifted when the slot of `h` is lifted, because
- *   that slot then has a collection arm. It is the only way the lift reaches
- *   through a function, and it reads the signature of `h` as it is when the
- *   signature of `k` is derived. A name declared with a signature, or
- *   declared `function` and assigned a literal or an operator, is read
- *   through its value definition ({@link calledValueSlotArm}). With `ce.assign()`, both definition orders
- *   give the same result: the definition of `h` derives the signature of
- *   `k` again (`repairProvisionalDependents()`, `provisional-repair.ts`). In a
- *   `Block`, `h` is read through the definition that the call dispatches to
- *   when the signature of `k` is derived ({@link calledOperatorDefinition}),
- *   and the `Assign` of `h` derives the signature of `k` again when an
- *   earlier statement of the same run of the block assigned `k`
- *   (`afterFunctionAssignment()`, `function-utils.ts`), so both orders give
- *   the same result there too. Two cases still depend on the order: a `k`
- *   with an annotated parameter, whose signature is derived from the type
- *   of its literal when it is assigned, and an `Assign` of `h` that is not
- *   a statement of the same list (inside an `If` or a nested `Block`). The
- *   tests in `test/compute-engine/binding/whole-collection-parameter.test.ts` pin
- *   both orders.
- * - A local of the body assigned a function literal before the call
- *   (`let h = (t) => count(t)` or `h = (t) => count(t)`, then `h(xs)`) is
- *   read through the record of that literal, made when the walk meets the
- *   assignment ({@link literalFirstSlotCollectionArm}): the call has no
- *   definition to read, because the signature of the enclosing function is
- *   derived before its body runs. The record is the last literal assigned
- *   to the name before the call in the order of the body. A record made
- *   inside a nested function literal or block ends with it. A plain
- *   assignment there (`h = …` in a branch of an `If`) also removes the
- *   record that the name had before, so a call after the `If` gives no
- *   evidence through it.
- *   `localFunctions` holds the records of an enclosing
- *   body, read when the body of one of its literals is walked (the chain
- *   `h = …; q = (a) => h(a)`).
- * - An operator whose signature is an overload set (an intersection of
- *   arms, such as `Take` and `Drop`) is not read. Those two check their
- *   operands with their own validation. A function defined by clauses has
- *   such a signature too, and it is read: the slot has the collection arms
- *   of every clause. With `h` defined by the clauses `xs ↦ xs + 10` and
- *   `xs ↦ Mean(xs)`, `k(xs) = h(xs)` gives `2` for `k([1, 2, 3])`, as
- *   `h([1, 2, 3])` does.
+ * Keep the union with `value` unreduced. The collection arm records how
+ * the body uses the argument, while `value` still admits other inputs.
  */
 export function wholeCollectionParameterType(
   param: Expression | undefined,
@@ -2523,65 +2397,19 @@ function withBinderIndices(expr: Expression, ctx: WalkContext): WalkContext {
 }
 
 /**
- * Infer the effect set of a `Function` literal from its body.
+ * Infer the effects of calling a function literal. Creating a nested
+ * literal contributes no effects until the body applies it or a callee
+ * projects its effects. Use declared contracts when available. Assume an
+ * unannotated function parameter is pure when called. An unresolved
+ * named call contributes `{any}` (see {@link InferredLiteralEffects.unresolvedHead}).
+ * A recursive call adds no new effects.
  *
- * The normative rules (`docs/EFFECTS-MODEL.md`, "Inference" and "Scope writes"):
+ * A scope write is confined when every path declares the target locally.
+ * Parameters are local at entry. A nested reader can safely capture a
+ * local, but a writer may escape unless `onlyCalledLocalLiterals` proves
+ * it runs within this call. Assume always affects the surrounding scope.
  *
- * - **Literals are inference boundaries.** A nested `Function` literal's
- *   effects go on its own arrow; the enclosing body adds them only where it
- *   APPLIES (or projects) the literal. Merely producing or storing a callback
- *   contributes ∅. Applications recognized statically: an immediately-applied
- *   literal (`Apply(Function(…), …)`) and a head that is a local symbol bound
- *   to a literal by a `Declare`/`Assign` earlier in the body. The literal of
- *   a `Declare` can be a positional operand or the `value` entry of its
- *   attributes dictionary (Epsil's `let f = …`). When the `Declare` has a
- *   type that states an effect set (`let f: () random -> number = …`),
- *   applying the local contributes the stated set, which is the contract,
- *   and the literal is not walked.
- * - **Applied parameters (ruling (c)).** An ANNOTATED function parameter
- *   contributes its declared arrow effects where the body applies it. An
- *   UNANNOTATED parameter (declared `unknown`) is treated pure — deliberate
- *   residual optimism, closable by annotation.
- * - **Dependency order (v5 ruling).** An UNRESOLVED named head contributes
- *   `{any}` and sets {@link InferredLiteralEffects.unresolvedHead}. A
- *   self-call is neutral: the definition under construction is the literal
- *   itself, not an unknown.
- * - **Confinement (dominance).** An `Assign` contributes no `scope` iff every
- *   static path from the literal's entry to it passes through a `Declare` of
- *   that symbol WITHIN the literal, and no nested `Function` literal WRITES
- *   the symbol. A nested literal that only READS the symbol does not change
- *   this: the body's own writes still die with the application, and the
- *   nested literal sees the value but cannot change it. A nested literal
- *   that writes the symbol (an `Assign`, `Declare` or `DefineFunction` of
- *   it, or a destructuring or `Field` target that has it as a component or
- *   base, at any depth of nesting) makes every write to the symbol in this
- *   body escaping, because the nested literal can outlive the application
- *   and keep the binding alive. The nested literal's own walk reports
- *   `scope` on its own arrow, and this body receives that `scope` where it
- *   applies the nested literal.
- *   `Assume` is never confined. Not provably confined ⇒ `scope`.
- *   Inference-only: the runtime `effectsOf` accounting stays conservative.
- * - **A local function that the body only calls** (CE-2902,
- *   `onlyCalledLocalLiterals()`) cannot outlive the application. Its own
- *   writes are not in the closure-capture set (the writes of the literals
- *   nested in it are), and where the body applies it, the literal is walked
- *   with the names declared before its declaration, less the captured ones,
- *   added to its own frontier: a write of it to one of them is confined.
- * - **Parameters are confined at entry.** A write to the literal's own
- *   parameter is call-local — the binding lives in the call frame and dies
- *   with the application; the caller's variable never changes (verified
- *   empirically: `f(x) := (x := x + 1; x)` returns 6 for `f(5)` and leaves
- *   the caller's `a := 5` untouched). Parameters therefore seed the
- *   dominance frontier. The rule about nested literals applies to
- *   parameters too: a parameter that a nested literal only reads stays
- *   confined, and a parameter that a nested literal writes is not confined.
- *
- * A quotation contributes the effects of its active escapes. A release
- * also demands the quoted code.
- *
- * The literal may arrive in `'raw'` form, so its nodes can be UNBOUND and
- * `operatorDefinition` `undefined` throughout — the lookup by name is the
- * load-bearing path, not a fallback.
+ * See "Inference" and "Scope writes" in docs/EFFECTS-MODEL.md.
  */
 export function inferFunctionLiteralEffects(
   ce: ComputeEngine,
@@ -2845,35 +2673,12 @@ function walkBody(
 }
 
 /**
- * The `Function` literals of the local functions of `body` that the body
- * only calls: a name that one `Declare` or `DefineFunction` statement at the
- * top level of `body` binds to a literal, and whose every other mention is
- * the head of a call (`f(…)` or `Apply(f, …)`) outside every nested literal,
- * with at least as many arguments as the literal has required parameters.
- * Such a function cannot be returned, stored, passed, rebound or partially
- * applied, so it cannot outlive an application of the body.
- *
- * A declaration of the name in a nested block, a branch or a loop excludes
- * it: the walk records local literals in one map for the whole body
- * (`Walker.recordLocalLiteral`), so a call after that block, of a function
- * of an outer scope with the same name, would be read as a call of the
- * local one. A mention of the name inside a nested literal excludes it too:
- * a closure that calls the helper can outlive the application. The
- * mentions inside a nested literal are read by
- * {@link collectLiteralMentions}, which enters the values of dictionaries
- * too: a parameter of the literal with the same name masks them, and the
- * name of an operator applied there is collected.
- *
- * One nested literal is read as the body is: the literal of a local
- * function (CE-3064). A call there of a local function, itself included,
- * runs only while the caller runs, so it keeps the callee when the caller
- * is kept. The result is the largest set closed under this rule: a local
- * function that an excluded one calls is excluded.
- *
- * A literal that a library operator applies only while it runs
- * ({@link appliesOnlyDuringCall}, CE-3208), as in `Count(xs, l ↦ go(l))`,
- * is read as the code that holds it: a call there runs only while that
- * code runs. A mention in its parameter list still excludes the name.
+ * Find local functions whose writes cannot outlive this call.
+ * Require a single top-level definition, no rebinding and only fully
+ * applied uses. {@link collectLiteralMentions} records references in
+ * other literals so we can retain the largest set closed under these
+ * uses. A helper passed as a value may escape, but a call inside a
+ * synchronous callback can qualify (see {@link appliesOnlyDuringCall}).
  */
 function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
   // Without a candidate, there is no need to scan nested literals or
@@ -4529,59 +4334,16 @@ class Walker {
   }
 
   /**
-   * The parts of the target of an `Assign` if it is, or may be, a property
-   * STORE — `undefined` when it is not one.
+   * A store through `Field(receiver, "name")` or
+   * `ProtocolProperty(P, "name", receiver)` can mutate the receiver
+   * without rebinding its name. Use {@link Walker.receiverType} to follow
+   * declared types along the property chain before any call supplies values.
    *
-   * Two target shapes spell the same write: `Field(receiver, "name")` is the
-   * unqualified `p.name = v`, and `ProtocolProperty(P, "name", receiver)` is
-   * the qualified `p.(P.name) = v`. Both keep their shape through
-   * canonicalization, and neither writes a binding.
-   *
-   * For the unqualified shape the receiver's declared type decides: an object
-   * type, or a declaration that establishes nothing about it.
-   *
-   * The UNDECIDED case is a `state` too, and that is the load-bearing half.
-   * After the property rebinding sugar retired, assignment through a `Field`
-   * target is a store and never a binding write, so a receiver nothing is known
-   * about is either a heap store or a runtime error — `state` is the sound
-   * over-approximation of both, and a `scope` label (or none at all) is a claim
-   * about a receiver no one has looked at. Without it,
-   * `function k(x) pure { x.id = "Z" }` was ACCEPTED and mutated its caller's
-   * object behind the `pure` contract: an unannotated parameter yields no type,
-   * the write fell to the `scope` path, and `assignTargets` attributed it to the
-   * parameter `x`, which confinement then exempted.
-   *
-   * A receiver whose declared type IS decided and is not an object is not a
-   * store: `p.name = v` on a record or a tuple is `immutable-value-assignment`,
-   * which changes nothing and needs no label. (One over-approximation remains:
-   * a decided non-object in the MIDDLE of a chain — `r.a.b = v` where `r.a` is
-   * a record — is indistinguishable here from an undecided step, so it takes
-   * the `state` branch. The program faults either way.)
-   *
-   * The FIELD NAME is not consulted, and does not need to be. Assignment
-   * through a `Field` target is a store and never a binding write
-   * (`docs/TYPE_SYSTEM_ROADMAP.md`, Appendix B, "Assigning to a property"), so
-   * on an object receiver it either writes a slot, runs a protocol property's
-   * `set` accessor — which exists only on objects, so it too is a heap write —
-   * or faults on a name the object has neither way. `state` is the sound label
-   * for all three; `scope` would be false for all three.
-   *
-   * The receiver need not be a bare symbol: a field chain (`p.child.age = 3`)
-   * and an indexed element (`xs[i].age = v`) store through to the same heap
-   * cell, and {@link Walker.receiverType} resolves both structurally from the
-   * declared parameter types.
-   *
-   * Those declared types are the only usable evidence here: inside a `Function`
-   * literal the body is not yet in a frame that binds the parameters, so
-   * canonicalizing the receiver and reading its type reports `unknown` and
-   * decides nothing. Everything the declaration does not positively establish —
-   * a parameter with no annotation, a step of the chain whose type is not an
-   * object — answers `false` and takes the conservative `scope` path.
-   *
-   * `isObjectFieldStore()` in `effects-of.ts` decides the same question for the
-   * runtime channel, by the same rule on the evidence available there (a bare
-   * symbol off its definition, anything else off its canonical type). The two
-   * must not disagree about the same assignment.
+   * A known immutable receiver rejects the write without an effect. Count
+   * a possible object write as state, including for unknown receivers and
+   * unions. Otherwise `function k(x) pure { x.id = "Z" }` could mutate the
+   * caller's object. Keep this decision consistent with
+   * `mayStoreIntoReceiverOfType` in effects-of.ts.
    */
   private propertyStoreTarget(
     target: Expression | undefined

@@ -1,149 +1,32 @@
 /**
- * The memo of the evaluations of shared nodes, for one top-level evaluation.
+ * Reuse pure results within one synchronous top-level evaluation.
+ * Nesting `Max(t, t)` 30 times creates 31 distinct nodes but over a
+ * billion paths to the leaf. Reuse keeps the work linear in the depth.
+ * If `t` is `Random()`, each occurrence must still draw independently.
  *
- * An expression can use one node object at several places: `Max(t, t)`
- * nested 30 deep, built with `ce.function()`, has 31 distinct nodes and 2^30
- * paths from the root to its leaf. Without a memo, `evaluate()` evaluates a
- * shared node once per path, so its time is exponential in the depth. With
- * the memo, a node that was evaluated before in the same top-level
- * evaluation, in the same evaluation frame and with no change of state
- * since, gives the value it gave before (ROADMAP CE-601).
+ * Mark the first visit and store only from the second visit onward.
+ * Most nodes occur once. Structural copies may share a key after
+ * `_sameForSharedEvaluation()` checks their bindings and structure.
+ * Local scopes, user calls, errors and lazy callback views require
+ * their own identities.
  *
- * The memo keeps a result only for a node whose effects are pure
- * (`isPure`). A node with an effect (`random`, `scope`, `state`, `console`,
- * `time`, …) is evaluated at each occurrence: `Max(r, r)` with one shared
- * node `r = Random()` draws two numbers.
+ * Reuse requires the same evaluation frame, precision and exact or
+ * numeric request. Check the engine version and the transient settings
+ * in Entry as well. For example, changing the angular unit can change
+ * Sin without creating a frame, and a pure Monte Carlo estimate can
+ * depend on the active seed and entropy handler. Static type queries
+ * can hide bindings in the same frame, so they bypass the memo.
  *
- * A remembered result is used again only when all of these are the same as
- * when it was stored:
+ * An apparently pure expression can evaluate an impure child through
+ * a symbol or host call. Count impure evaluations on entry and exit
+ * to invalidate reads both inside and after the call. Discard results
+ * if the count or persistent version changed during evaluation. Local
+ * loop index writes affect reads within the loop but leave no persistent
+ * change. Host operators must explicitly declare purity to qualify.
  *
- * - the evaluation frame (`engine.context`, the top of the context stack).
- *   A symbol reads the innermost binding of its name in the scope chain of
- *   the frame, and the frames below it on the stack (`bindingInContext`,
- *   `binders.ts`). Each push of a frame makes a new frame object, and the
- *   frames below the top do not change while it is on the stack. So the body
- *   of a recursive call `r(n - 1)`, evaluated in the new frame of the call,
- *   does not use the results of the caller's frame, where `n` has another
- *   value.
- * - the request: an exact evaluation and a numeric approximation (`.N()`)
- *   have separate memos.
- * - the engine's evaluation version (`IComputeEngine._evaluationVersion`):
- *   every value write (the index of a `Sum` or of a loop included, and an
- *   assignment that host code makes from a handler), redefinition, retype,
- *   inference, assumption and configuration change advances it. One
- *   inference does not: the narrowing of a parameter of a function literal
- *   whose binding the canonicalization in progress created, when no
- *   evaluation that keeps its result started since that canonicalization
- *   started (`sharedEvaluationStarts()`). Only a node that holds the binding
- *   can read its type, and each such node was made by that
- *   canonicalization, so no entry holds, and no evaluation in progress will
- *   keep, a result computed with the type before the narrowing. An
- *   element-wise operator over a list (`Abs`, `Power`, `Real`) makes such a
- *   literal at each evaluation (`lazyBroadcastMap`, `collection-utils.ts`),
- *   and the advance made every copy of a node that holds one evaluate again
- *   (CE-882). The deferred half of a narrowing (`inference-settled`, which
- *   retires the types cached on nodes) advances it only when such an
- *   evaluation started after the narrowing (`noteStateEvent`,
- *   `engine-configuration-lifecycle.ts`).
- * - the number of evaluations of impure nodes in this top-level evaluation
- *   (`noteImpureEvaluation`), counted when such a node starts and when it
- *   ends. A node with an effect can change state without a state event: a
- *   `Block` declares its locals, a host handler can keep its own state.
- *   Counting at the start makes a read inside the impure node, after a
- *   change it made before it evaluated its operands, a new read; counting
- *   at the end does the same for a read after the node.
- * - the working precision, the precision that an enclosing `N(x, n)`
- *   requests (`_withTransientPrecision` changes neither without an event),
- *   and whether the assumptions are hidden (`_withoutFacts`). A node keeps
- *   one entry for each working precision (`FrameMemo`), so that the
- *   evaluations of an operand at two precisions, as the guard digits of
- *   `.N()` make them, do not replace each other's entry.
- * - the angular unit: `_withTransientAngularUnit` (the symbolic integrator
- *   works in radians) changes it with no event and no new frame, so a
- *   `Sin(x)` evaluated in degrees must not be used inside the window.
- * - the seed frame of `WithRandomSeed` (`_randomFrame`), by identity. A
- *   Monte Carlo estimate (`NIntegrate`) is pure but reads its substreams
- *   from the seed frame in force, so a shared estimate under two seeds has
- *   two values.
- * - the value shield in force (`hiddenValuesKey()`), by identity: a shield
- *   hides values with no event.
- * - whether a `verify()` runs (`isVerifying`): the comparisons answer with
- *   three values while it runs.
- * - the registry of host capabilities of the evaluation
- *   (`_evaluationEffects`), by identity: `withEffects()` replaces it during a
- *   nested evaluation, and an unseeded Monte Carlo estimate, pure for the
- *   effects model, draws through its `entropy` handler.
- *
- * The memo is neither read nor written inside a type computation
- * (`staticViewDiverges()`, `static-typing-view.ts`). A type handler can
- * evaluate a node there (the `isFinite` handler of `Take` evaluates its
- * count), and it reads the static view of the bindings, where a variable that
- * is not a constant has no value. The frame is the frame of the evaluation in
- * progress, so an entry stored there would serve that value to the
- * evaluation that follows (GitHub issue #507, with a parameter of a call).
- *
- * A node does not keep its result when the impure count moved while it was
- * evaluated. A node can look pure and still run an impure evaluation: `t =
- * r + 1` where `r` holds the unevaluated `Random()` (`isPure` does not
- * follow the value of a symbol), or a call of a host handler. The stamp of
- * an entry is read at the end of the evaluation of its node, so without
- * this rule the node would give the value it computed before the impure
- * evaluation again after it.
- *
- * An operator that the host declared is cached only when the host states
- * `pure: true` (user decision 2026-10-28). An application of a host operator
- * that does not state its purity counts as an impure evaluation
- * (`noteUncachedHostEvaluation`): it is evaluated at each occurrence, and no
- * node that holds it keeps its result. A host operator that states `pure:
- * true` and still changes state would corrupt the results of other nodes:
- *
- * - a node does not keep its result when the persistent evaluation version
- *   (the evaluation version less the ephemeral writes of a loop index, which
- *   a pure node that holds a `Sum` makes) moved while it was evaluated. This
- *   covers a change made by any host code under the node, a collection
- *   handler (`at`, `iterator`) that the library `At` calls included;
- * - a call of its `evaluate` handler during which that version moved counts
- *   as an impure evaluation too (`endHostHandlerCall`), which also stops the
- *   memo of the applications of function literals (`host-handler-changes.ts`).
- *
- * The handlers of the standard libraries are not checked: a pure standard
- * operator changes only state local to it (the index of a `Sum`).
- *
- * A node is kept only from its SECOND evaluation in a top-level evaluation
- * on: the first one marks the node (`BoxedFunction._sharedEvaluationMark`),
- * with no look-up and no allocation. Most nodes of an expression are
- * evaluated once, and for them the memo costs one field write. A node that
- * is evaluated again is evaluated a second time, then kept: over `Max(t, t)`
- * nested d deep, each level is computed twice, which stays linear in d.
- *
- * A COPY of a node is a node with the same structure: the same operators,
- * numbers and strings, and symbols bound to the same definitions. A host
- * that expands its functions in place makes copies: `S(f(N(C)))` with `N`
- * a piecewise expression and `S` and `f` reading their parameter more than
- * once holds the body of `N` six times, as six distinct nodes. A copy uses
- * the entries of the first node of its structure in this top-level
- * evaluation, as if it were that node (`BoxedFunction._sharedEvaluationKey()`):
- * `copies` holds the first node of each structure hash, `copyKeys` the node
- * that each node is read as, and the second copy is evaluated and kept, so
- * six copies cost two evaluations. Two nodes are copies only when nothing
- * that the evaluation reads differs between them
- * (`BoxedFunction._sameForSharedEvaluation()`): a node with a local scope
- * (`Block`, `Function`, `Sum`), a call of a user function, an error and a
- * lazy callback view are copies of no other node. Each pair of nodes is
- * compared at most once in a top-level evaluation, so the comparison of
- * two copies of a graph that shares nodes stays linear in its distinct
- * nodes.
- *
- * The memo is made when a synchronous top-level evaluation starts and is
- * dropped when it ends, so nothing is kept from one evaluation to the next.
- * An asynchronous evaluation does not use it. It is not made while a
- * debugger hook is set (the hook must see each statement that runs) or
- * when the engine has made an object (a result that read a field of a
- * mutable object must not be kept: see `object-deps.ts`).
- *
- * The caller does not store a result when its store guard refuses it
- * (`beginStoreGuard()`, `store-guard.ts`): host code ran, or the result can
- * hold a provisional answer that a later read gives differently.
+ * The caller also checks the store guard and disables reuse for mutable
+ * objects. Debugger hooks must see each statement. Clear entries and
+ * copy records when the top-level evaluation ends.
  */
 import {
   debugStatementHook,
@@ -186,13 +69,9 @@ type PrecisionMemo<T> = {
 };
 
 /**
- * The entries of one frame, by working precision. A node keeps one entry
- * for each precision it was evaluated at: the guard digits of an exact
- * operand under `.N()` (`guardDigitsN()`, `exact-operands-under-n.ts`)
- * evaluate the operand at the working precision, then again at a raised
- * precision. With one entry for each node, each of the two evaluations
- * replaced the entry of the other, a shared node was evaluated again at
- * each path to it, and the time grew with the number of paths (CE-1673).
+ * Keep separate entries per working precision. Guard digits can
+ * evaluate an operand at two precisions. Overwriting one entry with
+ * the other would force a new evaluation on each path to a shared node.
  */
 type FrameMemo<T> = Map<number, PrecisionMemo<T>>;
 

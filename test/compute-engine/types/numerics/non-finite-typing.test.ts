@@ -1,26 +1,14 @@
 /**
- * Non-finite typing under the finite-by-default numeric lattice.
+ * Finite types exclude infinities. The singletons `+oo` and `-oo` form
+ * `signed_infinity`. The wider `infinity` also includes `~oo`. NaN has
+ * its own type, `nan`.
  *
- * The bare numeric names contain only finite values, and the values of
- * infinite magnitude have their own names: the singletons `+oo`, `-oo` and
- * `~oo`, the signed pair `signed_infinity` — the union of the first two — and the
- * tier `infinity` above all three. `nan` names the NaN marker. The rules the
- * type handlers follow:
+ * Only a proven signed infinity justifies folds such as `1/±∞ = 0`.
+ * For uncertain results, preserve the possible finite, infinite and NaN
+ * alternatives. Use `number` when the result cannot be narrowed further.
  *
- * - `signed_infinity` is claimed ONLY when the value is provably a SIGNED
- *   real infinity — it is the guarantee the sign-aware folds (`1/±∞ = 0`)
- *   consume.
- * - When ±∞/`~oo`/NaN is merely POSSIBLE, the claim is the top type `number`
- *   — never a finite type, and never a speculative `signed_infinity`.
- * - A VALUE that is provably infinite carries its own singleton type: `~oo`
- *   for the unsigned infinity, `+oo`/`-oo` for the signed pair.
- *   A mixed directed value such as `∞ + i` has no singleton spelling and
- *   carries the tier `infinity` (ruling L2(a)).
- * - Unknown finiteness is a generic point (finite); zero-ness must be proven.
- *
- * The last block pins the ADMISSION side of the same change: a parameter
- * declared with a bare numeric name now rejects an infinite argument at the
- * signature, before the operator's handler runs.
+ * The admission tests check that signatures requiring finite arguments
+ * reject infinities before the operator runs.
  */
 import { engine as ce } from '../../../utils';
 import { ComputeEngine } from '../../../../src/compute-engine';
@@ -86,22 +74,15 @@ describe('NON-FINITE TYPING CONVENTION', () => {
         'signed_infinity'
       ));
 
-    // A provably non-finite TERM may be visible only in its static type:
-    // `Ln(0)` types `signed_infinity` while its structural `isFinite` stays
-    // `undefined`. The Add/Multiply/Divide handlers must consult the type —
-    // without it, `1 + Ln(0)` widened to `integer` and `2·Ln(0)` claimed
-    // `integer` (unsound; the value is −∞). Fixed 2026-07-31.
+    // Ln(0) has type signed_infinity even when isFinite is undecided.
+    // Arithmetic must consult both sources of information.
     test('a type-only-provable −∞ term: 1 + Ln(0)', () => {
       expect(typeOf(['Add', 1, ['Ln', 0]])).toBe('signed_infinity');
       expect(typeOf(['Add', 1, ['Artanh', 1]])).toBe('signed_infinity');
     });
 
-    // Ruling 2026-08-03: a provably non-finite REAL factor is implicitly
-    // non-zero (`±∞ ≠ 0` is a theorem), so a proven sign is required only of
-    // the FINITE factors. `Ln(0)` has sgn `non-positive` — not a proven
-    // non-zero sign — yet `2·Ln(0) = −∞`. Before the ruling both of these
-    // widened to `number`.
-    test('a provably non-finite real factor is implicitly nonzero (ruling 2026-08-03)', () => {
+    // Ln(0) is nonpositive and infinite, which suffices to rule out zero.
+    test('a provably non-finite real factor is nonzero', () => {
       expect(typeOf(['Multiply', 2, ['Ln', 0]])).toBe('signed_infinity');
       expect(typeOf(['Multiply', 2, ['Artanh', 1]])).toBe('signed_infinity');
       // `Ln(0)/2` canonicalizes to `Multiply(1/2, Ln(0))`, so this is the
@@ -135,9 +116,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       );
       expect(typeOf(['Multiply', 'ImaginaryUnit', ['Ln', 0]])).toBe('number');
       expect(typeOf(['Multiply', 2, 'ComplexInfinity'])).toBe('number');
-      // A possibly-zero FINITE factor still blocks the claim (0 · −∞ = NaN).
-      // Every factor is real, so the product is ±∞ or NaN, never a complex
-      // value (user decision 2026-09-25).
+      // A real factor may be zero, and 0 · ∞ is NaN.
       expect(typeOf(['Multiply', 'x_r', ['Ln', 0]])).toBe(
         'nan | signed_infinity'
       );
@@ -165,7 +144,6 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       ).toBe('number');
     });
 
-    // Ruling 2026-08-03, symmetric case: `finite real / ±∞ = 0`.
     test('a provably finite real numerator over a real ±∞ is exactly 0', () => {
       // The canonical route folds `2/Ln(0)` to the literal `0`; the structural
       // route keeps the Divide head and exercises the type handler.
@@ -204,10 +182,8 @@ describe('NON-FINITE TYPING CONVENTION', () => {
   });
 
   describe('valueOf() projects only a proven direction', () => {
-    // `valueOf()` used to project ANY direction-unproven infinity to `'~oo'`.
-    // `Ln(0)` has sgn `non-positive` — not a proven `negative` — yet it is −∞.
-    // For an infinity, `non-negative` implies `+∞` and `non-positive` implies
-    // `-∞` (an infinity cannot be zero).
+    // For a signed infinity, a nonpositive sign implies −∞ and a
+    // nonnegative sign implies +∞ because infinity cannot be zero.
     test('a type-only-provable ±∞ projects to ±Infinity', () => {
       expect(ce.box(['Ln', 0]).valueOf()).toBe(-Infinity);
       expect(ce.box(['Negate', ['Ln', 0]]).valueOf()).toBe(Infinity);
@@ -225,9 +201,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
 
     test('a direction-unproven REAL infinity does not guess `~oo`', () => {
       ce.declare('nf_u', 'signed_infinity');
-      // `nf_u + 1` is provably infinite and real, but its direction is
-      // unproven: the projection falls through to the AsciiMath form instead
-      // of guessing complex infinity (it used to return `'~oo'`).
+      // Preserve the AsciiMath expression when the sign is unknown.
       const e = ce.box(['Add', 'nf_u', 1]);
       expect(e.isInfinity).toBe(true);
       expect(e.isExtendedReal).toBe(true);
@@ -239,8 +213,6 @@ describe('NON-FINITE TYPING CONVENTION', () => {
 
   describe('possible (or provable) ~oo / NaN → number', () => {
     test('x · ∞ with possibly-zero x (0·∞ = NaN)', () => {
-      // A real `x`: ±∞ or NaN, never a complex value, so not `number`
-      // (user decision 2026-09-25).
       expect(typeOf(['Multiply', 'x_r', 'PositiveInfinity'])).toBe(
         'nan | signed_infinity'
       );
@@ -251,17 +223,8 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('ElementMax/ElementMin/Clamp with a non-finite operand claim the extended real line', () => {
-      // These three left the "widen to number" convention with their
-      // Contract B flip (Phase F batch 11): they declare the extended real
-      // line `(real | signed_infinity, …) -> real | signed_infinity`, so
-      // `±∞` are ordinary values of the carrier rather than a reason to
-      // widen. The slim handler claims the operands' common finite tier
-      // and DECLINES otherwise, and the declared result is what shows
-      // here. (`Max`/`Min`, which reduce collections, keep the wide
-      // carrier and the `number` claim.)
-      // The result lies in the range the operands bound (2026-09-26):
-      // `max(+∞, 5)` is `+∞` (the boxing prints `+oo` as the signed pair),
-      // and `Clamp(x, 0, +∞)` is `max(x, 0)`, finite for a real `x`.
+      // Use the bounds to narrow extended-real results. For finite x,
+      // Clamp(x, 0, +∞) equals max(x, 0) and stays finite.
       expect(typeOf(['ElementMax', 'PositiveInfinity', 5])).toBe(
         'signed_infinity'
       );
@@ -272,20 +235,18 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('poles that evaluate to ~oo claim number, not complex/finite', () => {
-      expect(typeOf(['Csc', 0])).toBe('number'); // was `complex`
-      expect(typeOf(['Tan', ['Divide', 'Pi', 2]])).toBe('number'); // was `real`
-      expect(typeOf(['Sec', ['Divide', 'Pi', 2]])).toBe('number'); // was `real`
-      expect(typeOf(['Gamma', 0])).toBe('number'); // was `real`
+      expect(typeOf(['Csc', 0])).toBe('number');
+      expect(typeOf(['Tan', ['Divide', 'Pi', 2]])).toBe('number');
+      expect(typeOf(['Sec', ['Divide', 'Pi', 2]])).toBe('number');
+      expect(typeOf(['Gamma', 0])).toBe('number');
       expect(typeOf(['Gamma', -2])).toBe('number');
-      expect(typeOf(['Zeta', 1])).toBe('number'); // was `real`
-      expect(typeOf(['Factorial', -2])).toBe('number'); // was `real`
+      expect(typeOf(['Zeta', 1])).toBe('number');
+      expect(typeOf(['Factorial', -2])).toBe('number');
     });
 
     test('√(−∞) = i·∞ = ~oo claims number, not complex', () =>
       expect(typeOf(['Sqrt', 'NegativeInfinity'])).toBe('number'));
 
-    // `~oo` is in the carrier of the rounding family since 2026-10-17:
-    // `Round(~oo)` is `~oo`, as `Round(±∞)` is `±∞`.
     test('Round of ~oo is ~oo, typed infinity', () => {
       expect(ce.box(['Round', 'ComplexInfinity'] as any).isValid).toBe(true);
       expect(typeOf(['Round', 'ComplexInfinity'])).toBe('infinity');
@@ -303,12 +264,8 @@ describe('NON-FINITE TYPING CONVENTION', () => {
   });
 
   describe('the ~oo VALUE carries the ~oo singleton', () => {
-    // The lattice names `~oo` directly now: it is a value-literal type under
-    // the `infinity` tier, disjoint from the signed pair (it has no sign) and
-    // from `complex` (it is not finite). Every route that produces the value
-    // reports the same type, which is what the convention was always after —
-    // two expressions holding the same `~oo` used to type differently
-    // depending on whether the constant survived canonicalization.
+    // The unsigned infinity `~oo` is disjoint from both signed infinities
+    // and finite complex numbers.
     test('ComplexInfinity value/symbol', () => {
       expect(ce.ComplexInfinity.type.toString()).toBe('~oo');
       expect(ce.ComplexInfinity.type.matches('infinity')).toBe(true);
@@ -320,12 +277,8 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('~oo takes no sign from a factor', () => {
-      // The VALUE side of the same convention, and the reason it needs its own
-      // pins: every assertion in this file is a TYPE assertion, and `~oo` and
-      // `±oo` both type `number`, so a wrong VALUE here is invisible to them.
-      // `Multiply` used to read `~oo` as if it were `+oo` and hand it the
-      // coefficient's sign, which contradicted `Negate` — `-2·~oo` answered
-      // `-oo` while `-(2·~oo)` answered `~oo`.
+      // A coefficient cannot give unsigned infinity a sign.
+      // Check that -2·~oo and -(2·~oo) agree.
       const v = (expr: any) => ce.box(expr).evaluate().toString();
       expect(v(['Negate', 'ComplexInfinity'])).toBe('~oo');
       expect(v(['Multiply', 2, 'ComplexInfinity'])).toBe('~oo');
@@ -368,17 +321,12 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('~oo absorbs a sum, including one holding a real infinity', () => {
-      // `Add` recognizes `~oo` by VALUE. It used to select it by asking
-      // whether the term typed `complex`, which stopped selecting anything
-      // once `~oo` moved to `number` — and the signed-infinity counters that
-      // then took over track only real ±∞, so `∞ + ~oo` dropped the `~oo`
-      // term and answered `+oo`.
+      // Add must recognize ~oo by value. Counting only signed infinities
+      // would drop it from ∞ + ~oo.
       const v = (expr: any) => ce.box(expr).evaluate().toString();
       expect(v(['Add', 2, 'ComplexInfinity'])).toBe('~oo');
       expect(v(['Add', 'PositiveInfinity', 'ComplexInfinity'])).toBe('~oo');
       expect(v(['Add', 'NegativeInfinity', 'ComplexInfinity'])).toBe('~oo');
-      // The route that made this reachable from ordinary input: the inner
-      // product is `~oo` now, where it used to be NaN.
       expect(
         v([
           'Add',
@@ -432,23 +380,10 @@ describe('NON-FINITE TYPING CONVENTION', () => {
   });
 
   describe('a non-finite component: ~oo if the IMAGINARY part is infinite', () => {
-    // A finite complex number requires BOTH components finite, so a value
-    // with a non-finite component is never `complex` at all — `complex` is
-    // finite now. Which type it does get follows the engine's own `~oo` test,
-    // `isComplexInfinity` in the numeric-value type getters, which asks
-    // whether the IMAGINARY part is infinite — and that is exactly the set of
-    // values the engine prints as `~oo` (`1 + ∞i` and `0 + ∞i` both render
-    // `~oo`). So an infinite imaginary part carries the `~oo` singleton. An
-    // infinite REAL part paired with a finite imaginary part (`∞ + i`) has
-    // the direction of the real axis: since 2026-10-18 it is boxed as the
-    // real infinity of the sign of its real part and types `+oo` or `-oo`
-    // (it used to keep its `Complex` spelling and type the tier `infinity`,
-    // ruling L2(a)). `imaginary` is reserved for a finite non-zero imaginary
-    // part paired with a zero real part.
-    //
-    // Both numeric-value lanes are exercised: the default engine (precision
-    // 21) uses BigNumericValue; a machine-precision engine uses
-    // MachineNumericValue.
+    // Both precisions use the imaginary component to distinguish
+    // unsigned and signed infinity. An infinite imaginary part gives
+    // `~oo`. With a finite imaginary part, an infinite real part keeps
+    // its sign, so `∞ + i` has type `+oo`.
     let savedPrecision: number;
     let ceMachine: ComputeEngine;
     beforeAll(() => {
@@ -505,12 +440,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('the MathJSON follows the printed form on both lanes', () => {
-      // A value that prints `~oo` serializes as the symbol `ComplexInfinity`
-      // on both numeric-value lanes. The machine lane used to emit
-      // `["Complex", "PositiveInfinity", "PositiveInfinity"]`, so the MathJSON
-      // of the same pole differed between the two precisions, and at machine
-      // precision `N()` of an `Add` holding the pole gave the number spelling
-      // while `evaluate()` gave the symbol (ROADMAP, found 2026-09-23).
+      // Both precisions serialize ~oo as the ComplexInfinity symbol.
       for (const engine of [ce, ceMachine]) {
         expect(engine.box(['Complex', 1, inf]).json).toBe('ComplexInfinity');
         expect(engine.box(['Complex', 0, inf]).json).toBe('ComplexInfinity');
@@ -521,9 +451,6 @@ describe('NON-FINITE TYPING CONVENTION', () => {
         expect(product.evaluate().json).toBe('ComplexInfinity');
         expect(product.N().json).toBe('ComplexInfinity');
       }
-      // An infinite REAL part with a finite imaginary part is not `~oo`: it
-      // is the real infinity on both lanes (it kept its `Complex` spelling
-      // until 2026-10-18).
       for (const engine of [ce, ceMachine]) {
         expect(engine.box(['Complex', inf, 1]).json).toBe('PositiveInfinity');
         expect(engine.box(['Complex', inf, hiPrec]).json).toBe(
@@ -618,9 +545,6 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       expect(ce.box('three_val').isFinite).toBe(true);
     });
 
-    // Regression pins for the three arithmetic type handlers (Add, Multiply,
-    // Divide) that used to carry a `|| x.type.matches('signed_infinity')`
-    // disjunct purely because symbol operands were type-blind.
     test('arithmetic over a `signed_infinity` symbol types soundly', () => {
       // Without a decided `isFinite`, this fell through to the "every operand
       // is finite" tail and claimed `integer` — unsound.
@@ -644,23 +568,11 @@ describe('NON-FINITE TYPING CONVENTION', () => {
   });
 
   describe('a NON-NUMBER operand does not prove its result non-finite', () => {
-    // `isFinite` answers `false` for anything that is not a number at all —
-    // a tuple, a list, a string. That `false` means "not a finite NUMBER",
-    // and the heads that propagate an operand's finiteness structurally
-    // (`Abs`, `Sqrt`) must not read it as "infinite". `Abs` is where this
-    // bites, because over a tuple it is the Euclidean norm: the result is a
-    // number whose OPERAND is not.
+    // A tuple has isFinite === false because it is not a number. That
+    // says nothing about the finiteness of its norm. Treating the norm as
+    // infinite would fold 1/(3·|(1, 2)|) to zero instead of √5/15.
     //
-    // Consequence when it was read as "infinite": `|(1, 2)|` claimed to be
-    // non-finite, so `3·|(1, 2)|` typed `signed_infinity`, and `Divide`
-    // applied the sound `1/±∞ = 0` fold to it. `1/(3·|(1, 2)|)` canonicalized
-    // to a literal `0` — not an error and not a NaN, a silently wrong value
-    // where the answer is √5/15. Reported from a consumer's field use, where
-    // it turned a unit-tangent field into the zero vector.
-    //
-    // Each shape gets a FRESH engine: this collapse was originally mapped on
-    // one shared engine and the accumulated declarations changed which shapes
-    // reproduced, yielding a precondition that was wrong in both directions.
+    // Use fresh engines so declarations from one case cannot affect another.
     const freshType = (expr: any): string =>
       new ComputeEngine().box(expr).type.toString();
     const freshJson = (expr: any): any => new ComputeEngine().box(expr).json;
@@ -669,9 +581,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       const engine = scopedEngine;
       const norm = engine.box(['Abs', ['Tuple', 1, 2]]);
       expect(norm.type.toString()).toBe('real');
-      // Undecided, not `false`. Deciding it `true` would mean walking the
-      // components; `Norm(Tuple(1, 2))`, the sibling that never had the bug,
-      // reports `undefined` here as well.
+      // Deciding finiteness would require inspecting the components.
       expect(norm.isFinite).toBe(undefined);
       expect(engine.box(['Norm', ['Tuple', 1, 2]]).isFinite).toBe(undefined);
     });
@@ -729,13 +639,8 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('Sqrt of a set is an error, and a quotient by it does not fold', () => {
-      // `Sqrt(Set(1, 2))` is admitted at boxing, but its value is an
-      // `incompatible-type` error, and it is typed `error` (CE-2327), as an
-      // operand refused at boxing is. A quotient by it is the same error,
-      // never the `1/±∞ = 0` fold.
-      // A SET is the witness rather than a tuple: `Sqrt` maps over a tuple's
-      // components, so `Sqrt((1, 2))` is a tuple of numbers and not a
-      // non-number operand at all.
+      // Use a set because Sqrt maps over tuples. A set gives a type
+      // error that division must preserve even after canonicalization.
       const engine = scopedEngine;
       expect(engine.box(['Sqrt', ['Set', 1, 2]]).type.toString()).toBe('error');
       expect(engine.box(['Sqrt', ['Set', 1, 2]]).isNumber).toBe(false);
@@ -752,16 +657,8 @@ describe('NON-FINITE TYPING CONVENTION', () => {
   });
 
   describe('a bare-name parameter rejects an infinite argument', () => {
-    // The admission half of the finite-by-default flip. A parameter written
-    // `integer` used to admit `±∞`, so a call such as `NthPrime(∞)` reached
-    // the operator and stayed symbolic. The bare name now means a FINITE
-    // integer, so the same call is rejected at the signature with
-    // `incompatible-type` — an infinity is outside these operators'
-    // mathematical domain, and signature-level rejection is the declared
-    // contract doing its job.
-    //
-    // The rejection is pinned on BOTH routes (box and parse) because the
-    // check runs during canonicalization, which both routes perform.
+    // An integer parameter rejects infinity at canonicalization.
+    // Exercise both boxing and parsing to check the same diagnostic.
     const REJECTED: [name: string, expr: any, latex: string][] = [
       // library/number-theory.ts — `(integer) -> integer`
       [
@@ -786,13 +683,8 @@ describe('NON-FINITE TYPING CONVENTION', () => {
         ['Repeat', 7, { num: '+Infinity' }],
         '\\operatorname{Repeat}(7, \\infty)',
       ],
-      // `Totient` and `Divides` used to declare `(number)` parameters, on the
-      // stated grounds that an `integer` carrier would reject symbolic
-      // operands at rule-boxing time. That is no longer how validation works:
-      // it rejects only what the types PROVE disjoint, so every symbolic
-      // operand is still admitted (see the test below) and only a provably
-      // non-integer literal is refused. Both now take the same carrier as the
-      // other number-theory heads.
+      // Reject a provably noninteger argument while admitting symbols
+      // whose types can still include integers.
       [
         'Totient',
         ['Totient', { num: '+Infinity' }],
@@ -872,10 +764,6 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('a provably NON-INTEGER argument is refused by the same carrier', () => {
-      // The infinities are not the only thing a bare `integer` excludes: the
-      // carrier is finite integers, so a fractional literal is refused too.
-      // `Divides(2.5, 3)` used to stay symbolic, which answered neither the
-      // question nor the type error.
       const engine = scopedEngine;
       for (const expr of [
         ['Totient', 2.5],
@@ -886,11 +774,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('a WIDE-parameter head still admits the infinity', () => {
-      // Not every number-theory head tightened: `GCD`/`LCM` declare `any*`
-      // and `Binomial` declares the Γ-family carrier `complex | infinity`,
-      // which ADMITS the infinities, so nothing about their admission
-      // changed. (`Binomial` now answers `+oo` there rather than staying
-      // symbolic; this row is about admission, not about the value.)
+      // GCD and LCM accept any inputs. Binomial explicitly accepts infinity.
       const engine = scopedEngine;
       for (const head of ['GCD', 'LCM'])
         expect(
@@ -951,10 +835,6 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       expect(packTensor(eng, cvec)?.dtype).toBe('expression');
     });
 
-    // The FINITE integers are classified by value, alongside the non-finite
-    // literals above. Two `case 'integer'` labels used to sit in the same
-    // switch, so the first one won and every integer, of every magnitude,
-    // was classified `float64`.
     test('a finite integer is classified by its magnitude', () => {
       const eng = scopedEngine;
       // The unsigned-byte window is `0..255` inclusive.
@@ -984,13 +864,9 @@ describe('NON-FINITE TYPING CONVENTION', () => {
 });
 
 /**
- * A factor or term that MAY be infinite (`real | signed_infinity`) is neither
- * finite nor provably infinite. A product or sum of extended reals is an
- * extended real or NaN, never a complex value, so it is typed on the extended
- * real line, not `number` (user decision 2026-09-25: a host reads `number` and
- * `infinity` as possibly complex). The `nan` arm appears when one factor may
- * be infinite and a different factor may be zero (`0 · ∞`), or when two terms
- * may be infinite (`∞ − ∞`).
+ * Sums and products of extended reals can include NaN without admitting
+ * complex values. Include NaN when different factors can be zero and
+ * infinite, or two terms can be opposite infinities.
  */
 describe('POSSIBLY INFINITE EXTENDED-REAL OPERANDS', () => {
   const ce = new ComputeEngine();
@@ -1046,11 +922,7 @@ describe('POSSIBLY INFINITE EXTENDED-REAL OPERANDS', () => {
 });
 
 /**
- * Powers, elementary functions, extrema, reductions and literal lists over
- * values on the extended real line are typed there too (user decision
- * 2026-09-25). Before, `y²` and `e^y` claimed finite types (`real<0..>`,
- * `real<0<..>`) the values contradict at `y = ∞`, and the others were
- * `number`.
+ * For extended-real y, both y² and exp(y) can be infinite at y = +∞.
  */
 describe('EXTENDED-REAL POWERS, FUNCTIONS AND REDUCTIONS', () => {
   const ce = new ComputeEngine();
@@ -1095,9 +967,6 @@ describe('EXTENDED-REAL POWERS, FUNCTIONS AND REDUCTIONS', () => {
   });
 });
 
-/**
- * Cases found by the review of the extended-real narrowing (2026-09-26).
- */
 describe('EXTENDED-REAL NARROWING: POLES, INFINITE RANGES, MATRICES', () => {
   const ce = new ComputeEngine();
   ce.declare('y', 'real | signed_infinity');
@@ -1152,10 +1021,6 @@ describe('EXTENDED-REAL NARROWING: POLES, INFINITE RANGES, MATRICES', () => {
   });
 });
 
-/**
- * Accurate return types (user decision 2026-09-26: the host gives the types
- * of what it constructs, CE gives narrow types for the values it returns).
- */
 describe('NARROW RETURN TYPES', () => {
   const ce = new ComputeEngine();
   ce.declare('x', 'real');
@@ -1235,12 +1100,6 @@ describe('NARROW RETURN TYPES', () => {
   });
 });
 
-/**
- * Accurate return types, second round (2026-09-26): a result that may be
- * complex is typed so, a tuple argument at a scalar parameter types the
- * call from the body, and a symbol that holds a pole value is not typed off
- * the pole.
- */
 describe('NARROW RETURN TYPES — COMPLEX RESULTS, TUPLE CALLS, POLE SYMBOLS', () => {
   test.each([
     [['Arccos', 'y'], 'complex | nan'],

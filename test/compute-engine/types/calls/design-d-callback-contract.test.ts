@@ -1,7 +1,5 @@
-// This suite observes what INFERENCE wrote into a callback literal, so it
-// serializes with `inferredAnnotations: true`; by default an inferred
-// annotation is left out of `.json` and `.latex` (ruled 2026-09-05, see
-// `typed-lambda-inferred-annotations.test.ts`).
+// Use `inferredAnnotations: true` to inspect callback parameter types.
+// Default MathJSON and LaTeX omit inferred annotations.
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../../../src/epsil/parse-epsil';
@@ -25,38 +23,15 @@ beforeEach(() => ce.pushScope());
 afterEach(() => ce.popScope());
 
 /**
- * # The converted-callback family — behavioral contract under Design E
+ * Collection callback contracts (docs/TYPE-SYSTEM.md).
  *
- * `docs/TYPE-SYSTEM.md`. Design E
- * retired the `callback<S>` type constructor: a callback slot is now written
- * as the plain, effect-top arrow it always meant (`predicate: (T) any ->
- * boolean`), an operand is ADMITTED at such a slot unless it is provably
- * unusable there (§3's compatibility relation, not contravariant subtyping),
- * and the R-D5 display projection is gone — every operator now prints the
- * honest polytype it declares (§8).
+ * A callback slot declares an arrow with `any` effects. Canonicalization
+ * rejects provably incompatible operands and leaves uncertain cases for
+ * each application. Inline literals can inherit parameter types from
+ * the source when the element type and arity are known.
  *
- * What this file pins for the whole converted family — `CountIf`, `Filter`,
- * `Find`, `IndexWhere`, `Position`, `Any`, `All`, `TakeWhile`, `DropWhile`,
- * `FlatMap`, `Reduce`, `Scan`, `Fold`, `Partition`, `Map`:
- *
- * - **admission** — a named narrower-than-slot callback, a wildcard
- *   `function`-typed symbol and an inline literal with an undeclared head all
- *   enter and stay dynamic per element, while a provably-disjoint operand is
- *   rejected at canonicalization (§3 rules 1/3/4);
- * - **contextual stamping** — the slot's solved parameter type is written
- *   onto an inline `Function` literal, with the union-source, arity and
- *   unprovable-source declines unchanged (§10 keeps the stamp and its gates);
- * - **route parity** — box, Epsil and LaTeX produce byte-identical canonical
- *   forms, since the gate and the stamp both run at canonicalization;
- * - **display** — the declared signature IS the displayed signature, on
- *   `.type`, the `Signature` operator, `toJSON()` and the scope listing;
- * - **the constructor's retirement** — the `callback<…>` spelling no longer
- *   parses, and says so with a migration hint.
- *
- * The suites that pin what must NOT change are elsewhere and stay untouched:
- * `collection-callback-signatures.test.ts` (the admission contract),
- * `design-e-compatibility.test.ts` (the relation itself) and
- * `lambda-param-element-inference.test.ts` (the stamps and their evaluation).
+ * Boxing, Epsil and LaTeX should infer the same annotations. All display
+ * surfaces should show the declared signature.
  */
 
 /** The signature actually DECLARED for an operator, so these can't drift. */
@@ -66,13 +41,7 @@ function declaredSignature(ce: ComputeEngine, op: string): Type {
 }
 
 /**
- * Does an operator definition carry the RETIRED `callbackElementOf` metadata?
- *
- * Phase 3 deleted the mechanism outright with its last consumer (`Map`), so
- * this is now `false` STRUCTURALLY — the property does not exist on the
- * definition at all, rather than existing and being `undefined`. Written as an
- * `in` test for exactly that reason: a `toBeUndefined()` assertion would pass
- * vacuously and stop pinning anything.
+ * Use `in` to distinguish an absent property from one set to undefined.
  */
 function hasCallbackMetadata(ce: ComputeEngine, op: string): boolean {
   const def = (ce.lookupDefinition(op) as any).operator;
@@ -87,21 +56,8 @@ function declaredParam(ce: ComputeEngine, op: string, index: number): Type {
 
 const XS = ['List', 1, 2, 3, 4] as const;
 
-//
-// ── The retired constructor, and the plain-arrow trigger that replaced it ────
-//
-
-describe('the `callback<…>` constructor is RETIRED (Design E §7)', () => {
-  // Design D's five-clause contract dissolved with the constructor
-  // (`docs/TYPE-SYSTEM.md`): admission
-  // is the compatibility relation of §3, contextual typing triggers on plain
-  // arrow slots, and there is nothing left to erase. What this block pins is
-  // the DELETION itself.
+describe('`callback<…>` diagnostics', () => {
   it('the spelling no longer parses, and the message carries the migration hint', () => {
-    // The constructor is gone from the grammar, on the bare `parseType` route
-    // and through a declaration alike. Both spell the replacement in the
-    // message, so a user reading the error can rewrite the signature without
-    // opening the design doc.
     expect(() => parseType('callback<(T) -> boolean>')).toThrow(
       /retired: write the arrow directly/
     );
@@ -114,11 +70,7 @@ describe('the `callback<…>` constructor is RETIRED (Design E §7)', () => {
   });
 
   it('a user type NAMED `callback` is unaffected in its bare spelling', () => {
-    // Only the CONSTRUCTOR spelling `callback<…>` was hijacked by the grammar
-    // and is now a parse error; the bare identifier is an ordinary type name a
-    // user may still claim. A transparent alias displays by its own NAME here
-    // — that is how every alias prints, not something specific to this one —
-    // and resolves to its definition for matching.
+    // A bare alias keeps its name for display and resolves for matching.
     const ce = new ComputeEngine();
     ce.declareType('callback', 'integer', { alias: true });
     ce.declare('n', 'callback');
@@ -127,7 +79,7 @@ describe('the `callback<…>` constructor is RETIRED (Design E §7)', () => {
   });
 });
 
-describe('the contextual solve plans PLAIN-ARROW slots (Design E §6b)', () => {
+describe('Contextual typing for arrow parameters', () => {
   const ARM = parseType(
     '(collection<T>, (T) any -> boolean) -> integer where T'
   ) as FunctionSignature;
@@ -157,11 +109,8 @@ describe('the contextual solve plans PLAIN-ARROW slots (Design E §6b)', () => {
   });
 });
 
-describe('phase 0: `CountIf` converts to the contextual signature', () => {
+describe('`CountIf` callback signature', () => {
   it('declares the contextual slot and NO metadata', () => {
-    // Design E phase E1: the slot is an honest, effect-top arrow — the
-    // `callback<S>` constructor is retired from converted signatures
-    // (`docs/TYPE-SYSTEM.md`).
     expect(ce.type(declaredSignature(ce, 'CountIf')).toString()).toBe(
       '(xs: collection<T>, predicate: (T) any -> boolean) -> integer where T'
     );
@@ -234,23 +183,14 @@ describe('phase 0: `CountIf` converts to the contextual signature', () => {
   });
 });
 
-//
-// ── §10 acceptance — phase 0b (`Filter`, lazy) ───────────────────────────────
-//
-
-describe('phase 0b: `Filter` converts, on the LAZY path', () => {
-  it('declares the contextual slot, keeps its result typing, drops the metadata', () => {
-    // Design E phase E2: honest, effect-top arrow (the constructor is gone).
+describe('`Filter` on the lazy evaluation path', () => {
+  it('declares a contextual predicate and preserves indexed access', () => {
     expect(ce.type(declaredSignature(ce, 'Filter')).toString()).toBe(
       '(xs: collection<T>, predicate: (T) any -> boolean) -> collection where T'
     );
     expect(hasCallbackMetadata(ce, 'Filter')).toBe(false);
-    // §7 rule 1: the result stays with the `type:` handler — the source's
-    // indexedness, which the signature cannot express. Since the per-kind
-    // result rule (`docs/STRING_ROADMAP.md`, Phase 0b) that handler yields
-    // `list<T>` for an indexed source rather than echoing the source's own
-    // type: filtering changes the length, so the former `vector<3>` claim for
-    // a filtered 3-vector was a lie.
+    // Filtering can change length. The result handler preserves
+    // indexed access without promising the original vector dimensions.
     expect(
       ce.box(['Filter', ['List', 1, 2, 3], 'IsPrime']).type.toString()
     ).toBe('list<integer>');
@@ -311,10 +251,7 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
     ).toBe('[(0, 0)]');
   });
 
-  it('the union flagship is unchanged by `Map`’s own conversion', () => {
-    // "banana" is the `incompatible-type` error of `Sqrt`, not `NaN`:
-    // the lowered lambda route now keeps an Error result as the cell's
-    // value, as the general route has since 2026-09-03.
+  it('`Map` keeps a type error in the offending cell', () => {
     expect(
       ce
         .box([
@@ -329,7 +266,7 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
     );
   });
 
-  it('a UNION source declines the stamp (the permanent union ruling)', () => {
+  it('a union source leaves the parameter unannotated', () => {
     executeEpsil(ce, 'let mixed: list<integer|string> = [1,"a",2]');
     expect(
       ce
@@ -339,9 +276,7 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
   });
 
   it('a union source with a NARROWER NAMED predicate keeps per-element dynamics', () => {
-    // The review's F1 probe (§10). A plain generic arrow would reject this at
-    // the call boundary; the callback slot admits it and the errors stay
-    // per-element values, which is the published Epsil behavior.
+    // Only the elements outside the callback's domain produce errors.
     executeEpsil(ce, 'let mixed: list<integer|string> = [1,"a",2]');
     executeEpsil(ce, 'let isbig = (n: integer) => n > 1');
     const e = ce.box(['Filter', 'mixed', 'isbig']);
@@ -356,11 +291,6 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
     expect(out).toContain('2');
   });
 
-  // Was "the lazy slot stays inert for a non-function operand": a
-  // parameterless operand is now rejected at every callback slot, lazy and
-  // eager alike (ruled 2026-08-09 — see `canonicalCallbackOperand`). Admission
-  // through `callback<S>` is unchanged; what changed is that the operand never
-  // reaches it, having been replaced by the declared slot's own diagnostic.
   it('the lazy slot rejects a non-function operand', () => {
     const e = ce.box(['Filter', XS, 5]);
     expect(e.isValid).toBe(false);
@@ -370,19 +300,7 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
   });
 });
 
-//
-// ── §8 phase 1 — the single-CLAUSE single-collection family ──────────────────
-//
-// `Find`, `IndexWhere`, `Position`, `Any`, `All`, `TakeWhile`, `DropWhile`,
-// `FlatMap`. Each conversion carries a contract audit (§7's F4 rules): the
-// contextual slot moves into the signature, the RESULT stays wherever it
-// already was — a `type:` handler for the four operators whose precise result
-// the type language cannot express — and the metadata entry is deleted in the
-// same edit.
-//
-
-describe('phase 1: the single-clause single-collection family converts', () => {
-  /** op, declared signature — which under Design E is also what it DISPLAYS. */
+describe('Single-collection callback signatures', () => {
   const CONVERTED: ReadonlyArray<[string, string]> = [
     [
       'Find',
@@ -427,12 +345,8 @@ describe('phase 1: the single-clause single-collection family converts', () => {
   );
 
   it.each(CONVERTED)(
-    '%s displays its honest declared signature',
+    '%s displays its declared signature',
     (op, declared) => {
-      // Design E §8 (`docs/TYPE-SYSTEM.md`)
-      // voided R-D5's premise: the arrow now STATES the (compatibility) contract,
-      // so printing it claims no narrowing and there is nothing left to ground.
-      // Declaration and display are one string, on all three surfaces.
       expect(ce.box(op).type.toString()).toBe(declared);
       expect(ce.function('Signature', [ce.symbol(op)]).evaluate().string).toBe(
         declared
@@ -443,16 +357,8 @@ describe('phase 1: the single-clause single-collection family converts', () => {
     }
   );
 
-  // ROADMAP cleanup (2026-08-09): `Signature` is `lazy` with no `canonical`
-  // handler, so its operand arrived UNBOUND on the box and parse routes and
-  // `.operatorDefinition` read `undefined` there — EVERY operator answered
-  // `Nothing` unless the caller went through `ce.function`, which boxes its
-  // arguments first. The name is now resolved by LOOKUP, which also keeps the
-  // route free of the scope side effect `.canonical` would have had (it
-  // DECLARES an unknown symbol).
-  // The answer itself is now the honest declared signature (Design E §8,
-  // `docs/TYPE-SYSTEM.md`); what this
-  // test is about — that all three routes agree on it — is unchanged.
+  // Signature receives an unbound name on the box and parse routes.
+  // Looking it up avoids declaring an unknown symbol during canonicalization.
   it.each(CONVERTED)(
     '%s answers on the box and parse routes',
     (op, declared) => {
@@ -497,11 +403,7 @@ describe('phase 1: the single-clause single-collection family converts', () => {
   );
 
   it.each(CONVERTED)('%s admits a NAMED, narrower callback', (op) => {
-    // Design E §3 (`docs/TYPE-SYSTEM.md`):
-    // admission asks whether the operand is provably UNUSABLE, not whether it
-    // is a subtype of the slot. `IsPrime: (number) -> boolean` overlaps the
-    // solved `(integer) any -> boolean` at every position, so it enters
-    // every converted slot and is never rebuilt.
+    // IsPrime accepts every integer, so it can fill the predicate slot.
     const e = ce.box([op, XS, 'IsPrime'] as any);
     expect(e.isValid).toBe(true);
     expect(e.toMathJson({ inferredAnnotations: true })).toEqual([
@@ -512,7 +414,7 @@ describe('phase 1: the single-clause single-collection family converts', () => {
   });
 });
 
-describe('phase 1: `Any` / `All` — the OPTIONAL callback slot', () => {
+describe('Optional predicates in `Any` and `All`', () => {
   const ARM = parseType(
     '(collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T'
   ) as FunctionSignature;
@@ -525,11 +427,7 @@ describe('phase 1: `Any` / `All` — the OPTIONAL callback slot', () => {
     const plan = contextualCallbackPlan(ARM, 2)!;
     expect(plan.callbacks.map((c) => c.index)).toEqual([1]);
     expect(plan.sources).toEqual([0]);
-    // Design E §5: the converted slot is spelled effect-TOP, and instantiation
-    // preserves the effect specifier — so the solved slot reads
-    // `(integer) any -> boolean`, not the pure `(integer) -> boolean` the
-    // `callback<S>` spelling used to carry
-    // (`docs/TYPE-SYSTEM.md`).
+    // Solving the element type must preserve the slot's `any` effects.
     expect(
       typeToString(
         instantiateCallbackSlots(ARM, plan, [
@@ -563,7 +461,6 @@ describe('phase 1: `Any` / `All` — the OPTIONAL callback slot', () => {
         .evaluate()
         .toString()
     ).toBe('True');
-    // Vacuously true on an empty collection, as before.
     expect(
       ce
         .box(['All', ['List']])
@@ -586,7 +483,7 @@ describe('phase 1: `Any` / `All` — the OPTIONAL callback slot', () => {
   });
 });
 
-describe('phase 1: `FlatMap` — R-D2′ result inference', () => {
+describe('`FlatMap` result inference', () => {
   it('an INLINE literal’s result reaches the application type', () => {
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const e = ce.box(['FlatMap', 'cs', ['Function', ['List', 'n', 'n'], 'n']]);
@@ -596,35 +493,28 @@ describe('phase 1: `FlatMap` — R-D2′ result inference', () => {
   });
 
   it('a NAMED callback declared `(integer) -> string` reports `list<string>`', () => {
-    // R-D2′ ruled BOTH contribute. The named case needs the result-side read to
-    // reach past the lazy hold — `FlatMap` holds its callback structurally, so
-    // an unbound symbol reports `unknown` until it is canonicalized.
+    // FlatMap holds its callback. Look up a named callback's definition
+    // to infer the result without canonicalizing the held symbol.
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     ce.declare('tostr', '(integer) -> string');
     expect(ce.box(['FlatMap', 'cs', 'tostr']).type.toString()).toBe(
       'list<string>'
     );
-    // A collection-valued result is FLATTENED one level, as before.
+    // Flatten a collection result by one level.
     ce.declare('tolist', '(integer) -> list<string>');
     expect(ce.box(['FlatMap', 'cs', 'tolist']).type.toString()).toBe(
       'list<string>'
     );
   });
 
-  it('a SCALAR callback result is still singleton-lifted (§7 rule 2)', () => {
-    // The slot is `(T) any -> U`, not `callback<(T) -> collection<U>>`:
-    // `S` describes the stamp, never the operator's tolerance.
+  it('a scalar callback result becomes a singleton', () => {
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const e = ce.box([
       'FlatMap',
       'cs',
       ['Function', ['Multiply', 2, 'n'], 'n'],
     ]);
-    // The element type is the callback's own result. `n` is inferred
-    // `integer` from `cs: list<integer>`, and since the finite-by-default
-    // flip that annotation PROVES the argument finite, so the body keeps its
-    // exact `integer` claim instead of being widened to `number`
-    // against a parameter that might have bound `∞`.
+    // The inferred integer parameter guarantees a finite operand.
     expect(e.type.toString()).toBe('list<integer>');
     expect(e.evaluate().toString()).toBe('[2,4,6]');
   });
@@ -641,7 +531,7 @@ describe('phase 1: `FlatMap` — R-D2′ result inference', () => {
   });
 });
 
-describe('phase 1: route parity (box / Epsil / LaTeX)', () => {
+describe('Single-collection callbacks across box, Epsil and LaTeX', () => {
   const parityJson = (
     build: (ce: ComputeEngine) => any,
     setup = 'let points: list<tuple<number, number>> = [(0,0),(1,2)]'
@@ -715,39 +605,11 @@ describe('phase 1: route parity (box / Epsil / LaTeX)', () => {
   });
 });
 
-//
-// ── §8 phase 2 — the multi-arm operators: Reduce / Scan / Fold / Partition ───
-//
-// The R-D4 (resolve-then-stamp, ruled 2026-08-09) phase. Two granularities,
-// both implemented and both exercised below:
-//
-// - ARM — `resolveContextualArm` (overload.ts) picks the single arity-viable
-//   arm of an overload set that declares a contextual slot. This is what
-//   `Map`'s two clauses will resolve with in phase 3, and the `Pipe` consumer
-//   after it; a set no arm of which declares a slot (every user-defined
-//   overload set) resolves to nothing and keeps its ratified conservative skip.
-// - SLOT — `contextualSlotCallback` (generic-instantiation.ts) picks the
-//   callback arm of a UNION slot.
-//
-// `Partition` — the phase's genuine two-arm shape — takes the SLOT form: its
-// predicate and SIZE arms stay ONE union, so admission, validation,
-// diagnostics, result typing and the DISPLAYED signature are byte-identical to
-// the pre-conversion spelling, where an intersection would have changed all
-// five (and R-D5's projection does not reach inside one).
-//
-// AUDIT (§7's two F4 rules), per operator:
-//
-// - `Reduce` / `Scan` / `Fold` — the RESULT stays with the `type:` handler
-//   (`Reduce`: the reducer's own result; `Scan`: the source's shape with that
-//   result as its elements) or with the pre-conversion ground spelling
-//   (`Fold`'s `value`). `S` stamps the ELEMENT parameter ONLY: the
-//   accumulator is spelled `unknown`, which the stamp gate declines.
-// - `Partition` — result unchanged (`list<list<T>>`, off the same `T` as
-//   before); the SIZE arm unchanged.
-//
+// Resolve the overload by arity, then select the callback arm within
+// a union slot. Partition also accepts a size in that slot. For Reduce,
+// Scan and Fold only the element parameter inherits the source type.
 
-describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
-  /** op, declared signature — which under Design E is also what it DISPLAYS. */
+describe('Reducer signatures for `Reduce`, `Scan` and `Fold`', () => {
   const CONVERTED: ReadonlyArray<[string, string]> = [
     [
       'Reduce',
@@ -772,11 +634,8 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
   );
 
   it.each(CONVERTED)(
-    '%s displays its honest declared signature',
+    '%s displays its declared signature',
     (op, declared) => {
-      // Design E §8 (`docs/TYPE-SYSTEM.md`):
-      // the R-D5 projection is gone, so the `unknown` accumulator and the `where`
-      // clause are printed as declared on all three display surfaces.
       expect(ce.box(op).type.toString()).toBe(declared);
       expect(ce.function('Signature', [ce.symbol(op)]).evaluate().string).toBe(
         declared
@@ -820,14 +679,9 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
   });
 
   it('the ACCUMULATOR stays bare, and that is what preserves the fold tolerance', () => {
-    // §7 rule 2 — `S` describes the STAMP, not the operator's tolerance. The
-    // rule is stated there for the SEEDLESS fold; it holds just as hard for
-    // the seeded one, which is why the accumulator is `unknown` in `S` rather
-    // than a `U` solved from the initial value. A fold's accumulator may
-    // CHANGE TYPE mid-fold, and the narrow annotation `U` would produce
-    // rejects it at apply time — the two probes below are the same program,
-    // once stamped and once hand-annotated the way `(U, T) -> U` with `U`
-    // from the initial value would have stamped it.
+    // The accumulator can change type even with a seed. Compare the
+    // inferred callback with one annotated by hand to require the seed's
+    // type throughout the fold.
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     expectTypeBetween(ce.box(1), { atMost: 'integer' });
 
@@ -885,8 +739,7 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
         .evaluate()
         .toString()
     ).toBe('[1,3,6]');
-    // §7 rule 1: the `type:` handler still computes the source's shape with
-    // the fold's result as its elements.
+    // Scan keeps the source shape and uses the reducer's result type.
     expect(
       ce
         .box([
@@ -948,7 +801,7 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
     expect(e.toMathJson({ inferredAnnotations: true })).toEqual(expected);
   });
 
-  it('the seedless-fold rulings are untouched', () => {
+  it('seedless Reduce folds left and handles empty and singleton lists', () => {
     const r = (xs: any, f: any) =>
       ce.box(['Reduce', xs, f]).evaluate().toString();
     expect(
@@ -960,20 +813,16 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
   });
 });
 
-describe('phase 2: `Partition` — R-D4 resolve-then-stamp at SLOT granularity', () => {
+describe('`Partition` selects between a predicate and a size', () => {
   // The arrow arm has to be PARENTHESIZED inside the union: written bare, the
   // arrow's result would swallow the `| integer` and the slot would parse as
   // `(T) any -> (boolean | integer)`.
   const DECLARED =
     '(xs: indexed_collection<T>, count: ((T) any -> boolean) | integer, step: integer?) -> list<list<T>> where T: any';
 
-  it('declares the union slot, displays it honestly, and drops the metadata', () => {
+  it('declares and displays the union without callback metadata', () => {
     expect(typeToString(declaredSignature(ce, 'Partition'))).toBe(DECLARED);
     expect(hasCallbackMetadata(ce, 'Partition')).toBe(false);
-    // Design E §9 item 4 kept the UNION spelling (compatibility applies to the
-    // arrow arm), and §8 retired the R-D5 projection — so the display is now
-    // the declared union verbatim rather than the grounded `function | integer`
-    // (`docs/TYPE-SYSTEM.md`).
     expect(ce.box('Partition').type.toString()).toBe(DECLARED);
     expect(
       ce.function('Signature', [ce.symbol('Partition')]).evaluate().string
@@ -1010,7 +859,7 @@ describe('phase 2: `Partition` — R-D4 resolve-then-stamp at SLOT granularity',
     expect(ce.box(['Partition', 'cs', 'k']).evaluate().toString()).toBe(
       '[[1,2],[3,1]]'
     );
-    // The result type comes off the same `T` as before, on both arms.
+    // Both forms preserve the element type.
     expect(ce.box(['Partition', 'cs', 2]).type.toString()).toBe(
       'list<list<integer>>'
     );
@@ -1028,18 +877,13 @@ describe('phase 2: `Partition` — R-D4 resolve-then-stamp at SLOT granularity',
         .toMathJson({ inferredAnnotations: true })
     ).toEqual(['Partition', 'cs', 'IsPrime']);
     expect(ce.box(['Partition', 'cs', 'p']).isValid).toBe(true);
-    // A non-function, non-integer operand is rejected as before; what changed
-    // is that the diagnostic now names the INSTANTIATED union rather than the
-    // erased `function | integer` (Design E §12b item 3,
-    // `docs/TYPE-SYSTEM.md`) — strictly
-    // more informative, since it says which element type the predicate arm
-    // would have been applied to.
+    // The diagnostic should include the predicate's inferred element type.
     expect(ce.box(['Partition', 'cs', { str: 'banana' }]).toString()).toBe(
       'Partition("cs", Error(ErrorCode("incompatible-type", "((integer) any -> boolean) | integer", "string"), "banana"))'
     );
   });
 
-  it('a UNION source declines the stamp (the permanent union ruling)', () => {
+  it('a union source leaves the parameter unannotated', () => {
     executeEpsil(ce, 'let mixed: list<integer|string> = [1,"a"]');
     expect(
       ce
@@ -1049,9 +893,7 @@ describe('phase 2: `Partition` — R-D4 resolve-then-stamp at SLOT granularity',
   });
 
   it('the planner reads the callback out of the UNION slot', () => {
-    // The instantiated slot is the ARROW ARM alone — the union resolves before
-    // the solve — and it keeps the effect-top specifier the Design E respelling
-    // gave it (§5, `docs/TYPE-SYSTEM.md`).
+    // Select the arrow before solving its type variables.
     const ARM = parseType(DECLARED) as FunctionSignature;
     const plan = contextualCallbackPlan(ARM, 2)!;
     expect(plan.callbacks.map((c) => c.index)).toEqual([1]);
@@ -1067,41 +909,20 @@ describe('phase 2: `Partition` — R-D4 resolve-then-stamp at SLOT granularity',
   });
 });
 
-describe('phase 3: `Map` — the callback-first signature', () => {
-  // Since the 2026-08-14 argument-order flip, `Map` has ONE honest positional
-  // spelling: the mapping first, then a one-or-more variadic of sources.
-  // (The retired §6-rev-4 two-clause encoding existed because the historical
-  // collection-first order could not put a callback-LAST variadic into the
-  // required→optional→variadic type language.) The callback slot is
-  // contextual at every arity; the zip form's n-ary callback stays unstamped
-  // via the R-D6 arity gate against the unary `(T) -> U`.
+describe('`Map` takes the callback first', () => {
+  // The mapping comes first at every arity. A zip callback takes more
+  // parameters than the unary slot can annotate.
   const DECLARED =
     '(mapping: (T) any -> U, collection<T>+) -> indexed_collection where T, U';
-  // Design E phase E2 (§8): the display IS the honest declared polytype.
   const DISPLAY =
     '(mapping: (T) any -> U, collection<T>+) -> indexed_collection where T, U';
 
-  it('declares the two clauses in one signature and drops the metadata', () => {
+  it('declares one signature for one or more sources', () => {
     expect(typeToString(declaredSignature(ce, 'Map'))).toBe(DECLARED);
-    // The metadata channel no longer exists at all (phase 3 deleted it with
-    // its last consumer) — not merely undeclared here.
     expect(hasCallbackMetadata(ce, 'Map')).toBe(false);
   });
 
-  it('displays the GROUND form (R-D5), with the §13 arity delta', () => {
-    // The ground form is the DECLARED signature with its callback type
-    // erased to the bare `function` primitive and its type variables
-    // dropped. Operand 0 is the mapping in both, which is what `Map(f, xs)`
-    // passes there.
-    //
-    // Before the argument-order flip these two disagreed: the signature
-    // declared `(collection+, mapping: function)` while the parser HOISTED
-    // the mapping into display position 0 — the drift the artifact §2
-    // recorded as "declares but does not apply". Callback-first removed the
-    // hoist, so declaration and display now agree on operand order and the
-    // erasure is the only difference between them. Still no narrowing
-    // claim: every slot reads `function`/`collection`, and the tail keeps
-    // the multi-collection form admitted.
+  it('displays the declared polymorphic signature', () => {
     expect(ce.box('Map').type.toString()).toBe(DISPLAY);
     expect(ce.function('Signature', [ce.symbol('Map')]).evaluate().string).toBe(
       DISPLAY
@@ -1111,7 +932,7 @@ describe('phase 3: `Map` — the callback-first signature', () => {
     ).toBe(DISPLAY);
   });
 
-  it('the UNARY clause stamps, byte-identical to the metadata result', () => {
+  it('infers the parameter type for a single source', () => {
     executeEpsil(
       ce,
       'let points: list<tuple<number, number>> = [(0,0),(1,2),(3,4)]'
@@ -1127,7 +948,7 @@ describe('phase 3: `Map` — the callback-first signature', () => {
     expect(e.evaluate().toString()).toBe('[True,False,False]');
   });
 
-  it('the VARIADIC clause never stamps — evaluation parity throughout', () => {
+  it('zip callbacks evaluate without inferred annotations', () => {
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     executeEpsil(ce, 'let ss: list<string> = ["a","bb","ccc"]');
 
@@ -1177,11 +998,8 @@ describe('phase 3: `Map` — the callback-first signature', () => {
         .toString()
     ).toBe('[9,12]');
 
-    // Arity-mismatched callback: the diagnostic VALUE, verbatim. Since the
-    // static callback-arity check (2026-08-15) this is settled at
-    // CANONICALIZATION — a unary literal cannot be applied to one element of
-    // each of two sources — instead of at application time, where it used to
-    // surface as a thrown `Too many arguments`.
+    // Map passes one element from each source, so canonicalization
+    // can reject a unary callback with two sources.
     expect(
       ce
         .box([
@@ -1196,7 +1014,6 @@ describe('phase 3: `Map` — the callback-first signature', () => {
       'Map calls its callback with 2 arguments (one element from each of the 2 collections); `(a) => a + 1` declares 1 parameter'
     );
 
-    // A named callback is shared, never rebuilt — on both clauses.
     executeEpsil(ce, 'let pair = (n, s) => (n, s)');
     expect(
       ce
@@ -1220,11 +1037,6 @@ describe('phase 3: `Map` — the callback-first signature', () => {
     expect(ce.box(['Map', 'p', 'cs']).evaluate().toString()).toBe(
       '[p(1),p(2),p(3)]'
     );
-    // A non-function operand: the canonical handler replaces it with the
-    // declared slot's diagnostic, the same one the EAGER siblings report
-    // through `validateArguments` (ruled 2026-08-09 — before that, `Map` alone
-    // stayed inert here because its canonical handler ran instead of argument
-    // validation).
     expect(
       ce
         .box(['Map', { str: 'banana' }, 'cs'])
@@ -1243,12 +1055,8 @@ describe('phase 3: `Map` — the callback-first signature', () => {
   });
 
   it('the callback slot is contextual at every arity (callback-first)', () => {
-    // Under the 2026-08-14 callback-first signature there is ONE clause: the
-    // mapping is operand 0 at every arity, and every following operand is a
-    // `collection<T>` source contributing to the solve (their JOIN — a union
-    // join declines the stamp, and an arity-mismatched literal is admitted
-    // unstamped under R-D6, which is what keeps the zip form's SUCCESS path
-    // exactly as it was under the retired two-clause spelling of §6 rev 4).
+    // All sources contribute to T. Skip annotation when their join
+    // is a union or the literal has the wrong arity for the slot.
     const ARM = parseType(DECLARED) as FunctionSignature;
     for (const count of [2, 3, 4]) {
       const plan = contextualCallbackPlan(ARM, count)!;
@@ -1262,17 +1070,12 @@ describe('phase 3: `Map` — the callback-first signature', () => {
   });
 });
 
-describe('R-D4: the resolve-then-stamp helpers', () => {
+describe('Resolving overloads and callback slots', () => {
   const CB = '(integer) any -> boolean';
 
   it('SLOT granularity: a union resolves to its single callback arm', () => {
-    // Design E §6 replaced `contextualSlotCallback` with
-    // `contextualSlotSignature`: the trigger is now the PLAIN ARROW rather than
-    // the retired `callback<S>` spelling, and the forced-resolution rule for a
-    // union slot is carried over unchanged
-    // (`docs/TYPE-SYSTEM.md`). An arrow
-    // arm inside a union must be parenthesized, or its result swallows the
-    // sibling arms.
+    // Parenthesize an arrow in a union so the other arms stay outside
+    // its result type.
     const cb = (spec: string) =>
       contextualSlotSignature(parseType(spec)) === undefined
         ? undefined
@@ -1308,10 +1111,8 @@ describe('R-D4: the resolve-then-stamp helpers', () => {
     const variadic = sig('(function, collection+) -> integer');
     const arms = [unary, variadic];
 
-    // `Map`'s phase-3 shape in miniature: at arity 2 the contextual arm is the
-    // only candidate; at arity 3 the arity filter leaves only the variadic
-    // arm, which declares no slot — the re-ruled "the variadic form is NOT
-    // stamped" falls out.
+    // Only the variadic arm accepts three arguments. It has no
+    // contextual slot.
     expect(resolveContextualArm(arms, 2)).toBe(unary);
     expect(resolveContextualArm(arms, 3)).toBeUndefined();
     // A set no arm of which declares a slot: every user-defined overload set.
@@ -1376,10 +1177,8 @@ describe('R-D4: the resolve-then-stamp helpers', () => {
   });
 
   it('a user overload set with ONE resolvable arrow arm stamps like its standalone twin', () => {
-    // Design E: the uniform trigger reaches user overload sets — the arm
-    // resolution (one arrow-slot arm, the competitor provably unable to take
-    // a function) is the same R-D4 machinery the library uses, and the
-    // resolved arm stamps exactly as the standalone signature always did.
+    // The competing overload cannot take a function, so the arrow
+    // determines the callback's parameter type.
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     ce.declare(
       'two',
@@ -1413,7 +1212,7 @@ describe('R-D4: the resolve-then-stamp helpers', () => {
   });
 });
 
-describe('phase 2: route parity (box / Epsil / LaTeX)', () => {
+describe('`Partition` and `Reduce` across box, Epsil and LaTeX', () => {
   const parityJson = (build: (ce: ComputeEngine) => any): string => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
@@ -1461,32 +1260,13 @@ describe('phase 2: route parity (box / Epsil / LaTeX)', () => {
   });
 });
 
-//
-// ── Adversarial-review round (2026-08-09) ────────────────────────────────────
-//
-// Coverage the first implementation pass left open. The three erasure blocks
-// this round originally added went out with the constructor: Design E deleted
-// `callback<S>`, so there is no longer a spelling for the subtype layer, the
-// argument-validation diagnostics or the dedup key to erase
-// (`docs/TYPE-SYSTEM.md`).
-//
-
-describe('runtime signature display is the HONEST declared polytype', () => {
-  // R-D5 (ruled 2026-08-09) grounded every displayed signature that carried a
-  // `callback<S>`, because printing the constructor's inner arrow would have
-  // claimed a contravariant narrowing that admission did not perform. Design E
-  // §8 (`docs/TYPE-SYSTEM.md`) voided
-  // that premise — the arrow now STATES the compatibility contract — and
-  // deleted the projection outright, so declaration and display are one string
-  // everywhere: `.type`, the `Signature` operator, `toJSON()`, the scope
-  // listing, and the VALUE-definition surface for a user's own signature.
+describe('Polymorphic signatures at run time', () => {
   const COUNT_IF_E =
     '(xs: collection<T>, predicate: (T) any -> boolean) -> integer where T';
-  // Design E phase E2: `Filter` converted — honest polytype display (§8).
   const FILTER =
     '(xs: collection<T>, predicate: (T) any -> boolean) -> collection where T';
 
-  it('a boxed operator NAME reports the signature honestly', () => {
+  it('a boxed operator name reports its declared signature', () => {
     expect(ce.box('CountIf').type.toString()).toBe(COUNT_IF_E);
     expect(ce.box('Filter').type.toString()).toBe(FILTER);
   });
@@ -1528,40 +1308,25 @@ describe('runtime signature display is the HONEST declared polytype', () => {
     expect(countIfLine).toBe(`CountIf: ${COUNT_IF_E}`);
   });
 
-  it('an operator with no callback slot is untouched; the comparators converted', () => {
+  it('displays the variadic Add and overloaded Sort signatures', () => {
     expect(ce.box('Add').type.toString()).toBe('(value+) -> value');
-    // `Sort`'s comparator slots were ruled INTO the sweep (Design E §9 item 6,
-    // `docs/TYPE-SYSTEM.md`) with the
-    // union spelling chosen for dual-mode slots — a unary key extractor or a
-    // binary comparator — so both arms now print their honest slot type where
-    // they used to print the bare `function`. `Sort` gained the leading
-    // string-preserving arm with Strings Phase 1 (a reordering of a string's
-    // characters is a string); both arms still display their `where` clause.
+    // Sort accepts a unary key or a binary comparator. Sorting the
+    // characters of a string preserves the string type.
     expect(ce.box('Sort').type.toString()).toBe(
       '((T, order: (((character) any -> unknown) | ((character, character) any -> boolean | number))?) -> T where T: string) & ((indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> boolean | number))?) -> list<T> where T: any) & ((T, order: expression<By>) -> T where T: string) & ((indexed_collection<T>, order: expression<By>) -> list<T> where T: any)'
     );
   });
 
-  it('definition and display COINCIDE for a Design E operator', () => {
-    // Under Design E there is no projection seam left for `CountIf`: the
-    // declared arrow is the displayed arrow.
+  it('displays the declared CountIf signature', () => {
     expect(typeToString(declaredSignature(ce, 'CountIf'))).toBe(COUNT_IF_E);
   });
 
-  // `.type` was always the FAITHFUL type — semantics byte-identical to the
-  // definition — and under Design E its printed form is faithful too.
   it('the boxed type is FAITHFUL: polymorphic, and it matches its declaration', () => {
     const t = ce.box('CountIf').type;
     expect(t.toString()).toBe(COUNT_IF_E);
-    // Dropping the `where` clause on the `.type` object flipped this, and with it
-    // every `Ground <: Poly` answer (which is unconditionally false).
     expect(t.isPolymorphic).toBe(true);
     expect(t.matches(COUNT_IF_E)).toBe(true);
 
-    // …and the same for a user's own callback-bearing polytype, on the VALUE
-    // definition surface: it now prints what its author wrote, where R-D5 used
-    // to project it to `(collection, p: function) -> integer` (Design E §8,
-    // `docs/TYPE-SYSTEM.md`).
     const MY_COUNT =
       '(collection<T>, p: (T) any -> boolean) -> integer where T';
     ce.declare('myCount', MY_COUNT);
@@ -1639,7 +1404,7 @@ describe('contextual stamping: shapes the first pass did not cover', () => {
     ]);
   });
 
-  it('a VARIADIC `S` is admitted but declines the stamp (R-D6, retired)', () => {
+  it('a variadic `S` is accepted without inferred annotations', () => {
     ce.declare('vz', '(collection<T>, (T+) any -> U) -> list<U> where T, U');
     const e = ce.box([
       'vz',
@@ -1647,10 +1412,7 @@ describe('contextual stamping: shapes the first pass did not cover', () => {
       ['Function', ['Greater', 'a', 1], 'a'],
     ]);
     expect(e.isValid).toBe(true);
-    // Admitted, parameter left BARE — pairing one parameter with N sources
-    // was R-D6, RETIRED with the §6 rev-4 re-ruling (the variadic `Map` clause
-    // it existed for declares no contextual slot at all). No converted
-    // signature spells a variadic `S`; one that did declines outright.
+    // A variadic callback signature leaves the literal unannotated.
     expect(e.ops[1].toMathJson({ inferredAnnotations: true })).toEqual([
       'Function',
       ['Less', 1, 'a'],
@@ -1678,7 +1440,7 @@ describe('contextual stamping: shapes the first pass did not cover', () => {
     ]);
   });
 
-  it('an OPERATOR NAME at a converted slot is admitted and never rebuilt', () => {
+  it('preserves a named operator passed as a callback', () => {
     const e = ce.box(['CountIf', ['List', 1, 2, 3, 4], 'IsEven']);
     expect(e.isValid).toBe(true);
     expect(e.toMathJson({ inferredAnnotations: true })).toEqual([
@@ -1731,24 +1493,10 @@ describe('contextual stamping: shapes the first pass did not cover', () => {
   });
 });
 
-//
-// ── Adversarial-review round 2 (2026-08-09) ─────────────────────────────────
-//
-// Conformance the first review round found missing: the effects marker at a
-// converted slot, and route parity for the remaining shapes. The two blocks
-// this round added for the `callback<S>` spelling itself — its ground stamp
-// and its display cache's re-grounding — went out with the constructor and
-// its display projection (Design E §7/§8,
-// `docs/TYPE-SYSTEM.md`).
-//
-
-describe('effects: an undeclared symbol at a converted slot reads `any`', () => {
-  // Ruling (v5): an unresolved named head infers `{any}` — sound, at the cost
-  // of caching for forward references. A `type:` handler that reaches for the
-  // callback's result type must not defeat it: reading `.type` here used to
-  // canonicalize the held operand, which DECLARES the name into the literal's
-  // scope, and the walker then saw a resolved head and reported the whole
-  // literal PURE. Every converted operator must agree.
+describe('An undeclared callback has `any` effects', () => {
+  // Reading the callback's result type must leave an unresolved name
+  // unbound. Declaring it during lookup can make the effect walker
+  // mistake the literal for a pure function.
   for (const op of ['FlatMap', 'Map', 'Filter', 'CountIf', 'Scan'] as const) {
     it(`${op} keeps the \`any\` marker`, () => {
       const t = ce.box([
@@ -1763,8 +1511,6 @@ describe('effects: an undeclared symbol at a converted slot reads `any`', () => 
   }
 
   it('`FlatMap` still sharpens its result from a DECLARED named callback', () => {
-    // R-D2′ precision survives the side-effect-free lookup: a declared name is
-    // read from its DEFINITION, not by canonicalizing the held operand.
     ce.declare('tostr', '(integer) -> string');
     expect(ce.box(['FlatMap', ['List', 1, 2], 'tostr']).type.toString()).toBe(
       'list<string>'
@@ -1773,16 +1519,8 @@ describe('effects: an undeclared symbol at a converted slot reads `any`', () => 
 });
 
 describe('the stamp declines on an ARITY mismatch', () => {
-  // The stamp pairs the literal's parameters with `S`'s POSITIONALLY, so a
-  // two-parameter literal at a unary slot used to take a PARTIAL stamp (the
-  // first parameter annotated, the second bare). The whole stamp declines
-  // instead; evaluation is identical either way — the arity error dominates.
   it('a binary literal at a unary slot is rejected, never half-stamped', () => {
-    // Since the static callback-arity check (2026-08-15) the arity error
-    // dominates at CANONICALIZATION: `Filter` applies its predicate to one
-    // element, so a binary literal can never be applied and the slot holds the
-    // diagnostic. The stamp still never runs — which is what this test is
-    // about — and there is no half-annotated literal to be found anywhere.
+    // Filter rejects the arity at canonicalization, before annotation.
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const e = ce.box([
       'Filter',
@@ -1816,7 +1554,7 @@ describe('a user polytype displays its declared contract', () => {
   });
 });
 
-describe('phase 2/3: route parity for the remaining shapes', () => {
+describe('`Fold`, `Scan` and `Any` across box, Epsil and LaTeX', () => {
   const parityJson = (build: (ce: ComputeEngine) => any): string => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
@@ -1894,19 +1632,18 @@ describe('phase 2/3: route parity for the remaining shapes', () => {
 });
 
 describe('`FlatMap` declares its finiteness facet', () => {
-  // Without it every finite-guarded consumer was inert over a `FlatMap`, even
-  // over a list literal — which stranded phase 1's R-D2′ result typing.
+  // Reduce needs to know that the flattened stream is finite.
   const FM = [
     'FlatMap',
     ['List', 1, 2],
     ['Function', ['List', 'n', ['Multiply', 'n', 10]], 'n'],
   ];
 
-  it('a finite source makes the flattened stream finite', () => {
+  it('a finite source and finite callback results give a finite stream', () => {
     expect(ce.box(FM).isFiniteCollection).toBe(true);
   });
 
-  it('a finite-guarded consumer now runs over it', () => {
+  it('Reduce consumes the finite stream', () => {
     expect(
       ce
         .box(['Reduce', FM, ['Function', ['Add', 'a', 'x'], 'a', 'x'], 0])
