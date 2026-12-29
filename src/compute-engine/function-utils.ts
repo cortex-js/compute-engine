@@ -9980,7 +9980,7 @@ function callScopeOf(scope: Scope): Scope | undefined {
  * name is the variable of a calculus operator that calls it
  * (`docs/SCOPING-MODEL.md`, "The arguments of a call"), and must not rename it. */
 function freeNamesOfArgument(value: Expression): ReadonlySet<string> {
-  return freeNamesOf(value, true, false, undefined, valueBinderNames);
+  return freeNamesOf(value, true, undefined, valueBinderNames);
 }
 
 /** The free names of the value of `sub`. */
@@ -10397,16 +10397,15 @@ const SUBSTITUTES = { substitutes: true };
  * its name is then counted as free too. That can only cause a rename that is
  * not necessary, never a capture.
  *
- * With `pointVariables` set, a variable of a `D`, `Series` or indefinite
- * `Integrate` node (`pointVariableNames()`) that no binder above the node
- * binds is free too, as `subs()` reads it: the value of the node is a
- * function of the variable. The occurrences of the variable in the operands
+ * A variable of a `D`, `Series` or indefinite `Integrate` node
+ * (`pointVariableNames()`) that no binder above the node binds is free too, as
+ * `subs()` reads it: the value of the node is a function of the variable. The
+ * occurrences of the variable in the operands
  * of the node are still bound by the node.
  */
 function freeNamesOf(
   expr: Expression,
   operators = true,
-  pointVariables = false,
   onFree?: (sym: Expression & { symbol: string }) => void,
   bindsNames?: typeof valueBinderNames
 ): ReadonlySet<string> {
@@ -10438,13 +10437,11 @@ function freeNamesOf(
         names.add(app.operator);
       return undefined;
     },
-    pointVariables
-      ? (node, shadowed) => {
-          for (const name of pointVariableNames(node) ?? [])
-            if (shadowed?.has(name) !== true) names.add(name);
-          return undefined;
-        }
-      : undefined,
+    (node, shadowed) => {
+      for (const name of pointVariableNames(node) ?? [])
+        if (shadowed?.has(name) !== true) names.add(name);
+      return undefined;
+    },
     bindsNames
   );
   return names;
@@ -11087,7 +11084,7 @@ export function keepWrittenFormulas(
     // The free symbols of the node have the bindings that the rewrite replaces.
     const values = new Map<string, Expression>();
     if (waiting.size > 0)
-      freeNamesOf(node, false, false, (sym) => {
+      freeNamesOf(node, false, (sym) => {
         if (!waiting.has(sym.symbol)) return;
         const value = valueOf(sym);
         if (value !== undefined) values.set(sym.symbol, value);
@@ -12270,7 +12267,7 @@ export function freeNamesForSubs(
   operators = true,
   onFree?: (sym: Expression & { symbol: string }) => void
 ): ReadonlySet<string> {
-  return freeNamesOf(expr, operators, true, onFree);
+  return freeNamesOf(expr, operators, onFree);
 }
 
 /**
@@ -12347,7 +12344,7 @@ export function namesReadIn(
   expr: Expression,
   onFree?: (sym: Expression & { symbol: string }) => void
 ): ReadonlySet<string> {
-  return freeNamesOf(expr, false, true, onFree, valueBinderNames);
+  return freeNamesOf(expr, false, onFree, valueBinderNames);
 }
 
 /**

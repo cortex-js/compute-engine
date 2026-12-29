@@ -189,8 +189,6 @@ import {
   solverApartFromCallees,
   withWrittenScope,
   viewOverSavedValues,
-  atPoint,
-  receivesFormula,
   type ApplyOptions,
   type SavedView,
 } from '../function-utils.js';
@@ -229,7 +227,6 @@ import {
   freeAnonymousSlots,
   functionLiteralArity,
   functionLiteralDeclaredEffects,
-  functionLiteralParameterNames,
   optionalParameterDefault,
   isListReceivingParameter,
   isUnknownParameterType,
@@ -444,12 +441,10 @@ import {
   readsActivationHalf,
   replacedProgramConstant,
   programBindings,
-  rewriteWithBinders,
   withBorrowedBinding,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
 import {
-  resultVariableNames,
   scopeForRebuild,
 } from '../boxed-expression/binding-sites.js';
 import { isTensorProductOperand } from '../boxed-expression/order.js';
@@ -723,149 +718,15 @@ const ABSENCE_MARKERS: ReadonlySet<string> = new Set(['Nothing', 'Missing']);
 const MODULE_OPERATOR = 'Module';
 
 /**
- * The variables of `expr` when it is a `D`, a `Series`, an indefinite
- * `Integrate` or a `JacobianMatrix`: a node whose value is a function of its
- * variables. Empty for any other node.
- */
-function pointVariablesOf(expr: Expression): string[] {
-  if (!isFunction(expr)) return [];
-  if (expr.operator === 'JacobianMatrix')
-    return [...(resultVariableNames(expr) ?? [])];
-  const variables =
-    expr.operator === 'D'
-      ? expr.ops.slice(1)
-      : expr.operator === 'Series'
-        ? expr.ops.slice(1, 2)
-        : expr.operator === 'Integrate'
-          ? expr.ops
-              .slice(1)
-              .map((op) =>
-                isFunction(op, 'Limits') &&
-                isSymbol(op.ops[1], 'Nothing') &&
-                isSymbol(op.ops[2], 'Nothing')
-                  ? op.op1
-                  : op
-              )
-          : [];
-  return variables.flatMap((v) => (isSymbol(v) ? [v.symbol] : []));
-}
-
-/**
- * Whether `expr` contains a node of `pointVariablesOf()` on one of `names`.
- * A function literal in `expr` is a value with its own parameters, and is
- * not read: `x ↦ (x ↦ D(x^2, x))` at `3` is the inner literal.
- *
- * A node that is the same as one of `fromPoints` (and the nodes inside it)
- * is not read: it is a `D`, a `Series` or an `Integrate` that the caller
- * passed in a point, not a node of the body of the function.
- */
-function hasPointNodeOf(
-  expr: Expression,
-  names: ReadonlySet<string>,
-  fromPoints: ReadonlyArray<Expression> = [],
-  visited: Set<Expression> = new Set()
-): boolean {
-  if (names.size === 0) return false;
-  if (!isFunction(expr) || expr.operator === 'Function') return false;
-  // A node shared by several parents (a value made by repeated
-  // substitution is a DAG) is read once, and written-out data (a list of
-  // numbers, a list stored as numbers) holds no `D`, `Series` or `Integrate`.
-  if (visited.has(expr) || expr._isLiteralData()) return false;
-  visited.add(expr);
-  if (fromPoints.some((x) => x.isSame(expr))) return false;
-  if (pointVariablesOf(expr).some((v) => names.has(v))) return true;
-  return expr.ops.some((op) => hasPointNodeOf(op, names, fromPoints, visited));
-}
-
-/**
  * The `D`, `Series`, `Integrate` and `JacobianMatrix` nodes of the points
  * `points`. A value of a function at these points can contain them, and they do
- * not come from the body of the function (see `hasPointNodeOf()`).
+ * not come from the body of the function.
  */
 function pointNodesOf(points: ReadonlyArray<Expression>): Expression[] {
   return points.flatMap((p) =>
     ['D', 'Series', 'Integrate', 'JacobianMatrix'].flatMap((h) => [
       ...p.getSubexpressions(h),
     ])
-  );
-}
-
-/**
- * Whether a part of `body` outside its `D`, `Series` and `Integrate` nodes can
- * give one of these nodes on a name of `names`: a variable whose value holds one,
- * or a call of a function of the program. That node is an expression in the
- * variable of the caller. With
- * `function k(x, y) { EvaluateAt(t => integrate(x, t) + y, 5) }`, the `t` of
- * `integrate(q(t), t)` given for `y` is not 5.
- */
-function bringsPointNode(
-  body: Expression,
-  names: ReadonlySet<string>,
-  visited: Set<Expression> = new Set()
-): boolean {
-  if (visited.has(body)) return false;
-  visited.add(body);
-  if (isSymbol(body)) {
-    const value = body.value;
-    return value !== undefined && hasPointNodeOf(value, names);
-  }
-  if (!isFunction(body) || body._isLiteralData()) return false;
-  if (pointVariablesOf(body).some((v) => names.has(v))) return false;
-  return (
-    body.valueDefinition !== undefined ||
-    body.operatorDefinition?.lambda !== undefined ||
-    body.ops.some((op) => bringsPointNode(op, names, visited))
-  );
-}
-
-/**
- * `value`, the value at `points` of a literal with the parameters `names`, with
- * each `D`, `Series` or `Integrate` of a parameter that is left in it taken at the
- * points. `undefined` when a node of the body `body` does not receive a formula
- * from a parameter around the literal (the value of a parameter can be in the
- * body: the `y` of `y => (x => EvaluateAt(t => integrate(x, t) + y, 5))`), or when
- * a node of `value` can come from the caller: from a variable or a call in the
- * body (`bringsPointNode()`), or from a point.
- *
- * With `function f(x) { EvaluateAt(t => integrate(x, t), 5) }`, `f(q(t))` is
- * `EvaluateAt(t ↦ Integrate(q(t), t), 5)`. The literal as written names `x`, which
- * has no value after the call.
- */
-function receivedFormulasAt(
-  value: Expression,
-  body: Expression,
-  names: ReadonlyArray<string>,
-  points: ReadonlyArray<Expression>
-): Expression | undefined {
-  const nodes = pointNodesOf([body]);
-  if (
-    nodes.length === 0 ||
-    !nodes.every(receivesFormula) ||
-    bringsPointNode(body, new Set(names)) ||
-    points.some((point) => hasPointNodeOf(point, new Set(names)))
-  )
-    return undefined;
-  return rewriteWithBinders(
-    value,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    (app, ops, shadowed) => {
-      if (!isFunction(app)) return undefined;
-      const variables = [...new Set(pointVariablesOf(app))].filter(
-        (v) => names.includes(v) && shadowed?.has(v) !== true
-      );
-      if (variables.length === 0) return undefined;
-      const node = ops.every((op, i) => op === app.ops[i])
-        ? app
-        : app.engine._fn(app.operator, [...ops], { scope: app.localScope });
-      return atPoint(
-        node,
-        variables,
-        variables.map((v) => points[names.indexOf(v)])
-      );
-    }
   );
 }
 
@@ -13641,11 +13502,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           lazyCallee || !options.numericApproximation
             ? value
             : evaluateInOwnBindings(ce, value, options);
-        // The names that the parameters of `f` bind, when `f` is a function
-        // literal or a user function defined by one: an annotated parameter
-        // (`x: number`) and the names of a destructuring one included. They
-        // are read only to keep the form when the value still has a `D`, a
-        // `Series` or an `Integrate` of a parameter (see `valueAtPoint`).
         const literal = isFunction(f, 'Function')
           ? f
           : isSymbol(f)
@@ -13654,15 +13510,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                   { _lambdaLiteral?: Expression } | undefined
               )?._lambdaLiteral
             : undefined;
-        const params = new Set(
-          isFunction(literal, 'Function')
-            ? literal.ops
-                .slice(1)
-                .flatMap((p) => functionLiteralParameterNames(p))
-            : []
-        );
-        // The body of the literal, when it is known: only the body can hold
-        // a node that drops the point (see `valueAtPoint`).
+        // The body of the literal, when it is known.
         const body = isFunction(literal, 'Function')
           ? literal.ops[0]
           : undefined;
@@ -13677,15 +13525,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // The application is the one of `Apply`, with the same value: a
         // point that contains the name of a parameter is not renamed.
         //
-        // When the value still has a `D`, a `Series` or an `Integrate` of a
-        // parameter that comes from the body (no closed form:
-        // `Series(e^(1/x), x, 0, 3)`, or an antiderivative that stays an
-        // `Integrate`), the value would drop the point. Only the body can
-        // drop a point: a body with no such node of a parameter is not
-        // checked, and a node of the value that is a node of a point (and
-        // not of the body) is not a reason to keep the form. The identity
-        // `x ↦ x` at `Series(e^(1/x), x, 0, 3)` is that series, whatever the
-        // name of the parameter.
+        // A `D`, a `Series` or an `Integrate` of the body with no closed form
+        // gives a form that keeps its own point (`withOperatorsAt()` in
+        // `named-variable-evaluation.ts`).
         const valueAtPoint = (
           points: ReadonlyArray<Expression>
         ): Expression | undefined => {
@@ -13702,8 +13544,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // operand, `p(Random())` is `Random()`, and the draw is not made.
           if (lazyCallee) return result;
           // An unresolved derivative can return this same literal at this
-          // same point. The derivative is inside the literal, which
-          // hasPointNodeOf skips. A numeric request would apply it again.
+          // same point. A numeric request would apply it again.
           if (
             isFunction(result, 'EvaluateAt') &&
             result.nops === 2 &&
@@ -13713,37 +13554,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             result.op1.isSame(f)
           )
             return result;
-          const bodyNodes = body !== undefined ? pointNodesOf([body]) : [];
-          let fromPoints = pointNodesOf(points).filter(
-            (x) => !bodyNodes.some((y) => y.isSame(x))
-          );
-          // A node of the body that receives a formula can have the value of a
-          // node of a point: `integrate(x, t)` with the value `q(t)` for `x`,
-          // at the point `integrate(q(t), t)`.
-          // With a number in place of each such point, the value has only the
-          // nodes of the body.
-          if (
-            fromPoints.length > 0 &&
-            body?.isPure &&
-            bodyNodes.some(receivesFormula)
-          ) {
-            const elsewhere = application(
-              points.map((x) => (pointNodesOf([x]).length > 0 ? ce.One : x))
-            );
-            const received = elsewhere ? pointNodesOf([elsewhere]) : [];
-            fromPoints = fromPoints.filter(
-              (x) => !received.some((y) => y.isSame(x))
-            );
-          }
-          if (
-            hasIntegrateNotFrom(result, fromPoints) ||
-            (body !== undefined &&
-              hasPointNodeOf(body, params) &&
-              hasPointNodeOf(result, params, fromPoints))
-          )
-            return body !== undefined && params.size === points.length
-              ? receivedFormulasAt(result, body, [...params], points)
-              : undefined;
           // See `requested` above.
           return requested(result);
         };

@@ -497,7 +497,7 @@ print(v(integrate(q(t), t))(t))
 function f(t) { x => integrate(x, t) }
 print(f(integrate(q(t), t))(t))`)
     ).toEqual([
-      '((t) => int(q(t) dt))|_(5) + int(q(t) dt)',
+      'int(q(t) dt) + ((t) => int(q(t) dt))|_(5)',
       'int(q(t) dt) + 25/2',
       '((t) => int(q(t) dt))|_(int(q(t) dt))',
       '1/2 * int(q(t) dt)^2',

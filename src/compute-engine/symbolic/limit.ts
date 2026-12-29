@@ -2145,7 +2145,8 @@ function replaceExactZerosWalk(
   if (isUnfoldedZero(e.subs({ [x]: a }).evaluate())) return ce.Zero;
   const ops = e.ops.map((op) => replaceExactZerosWalk(op, x, a, ce));
   if (ops.every((op, i) => op === e.ops[i])) return e;
-  return ce.function(e.operator, ops);
+  // The canonical form of `0/x` is 0, but its value at 0 is not.
+  return ce._fn(e.operator, ops);
 }
 
 /**

@@ -12,6 +12,7 @@
  */
 import type {
   Expression,
+  FunctionInterface,
   IComputeEngine as ComputeEngine,
   Scope,
 } from '../global-types.js';
@@ -726,12 +727,18 @@ function* namedVariableSteps(
       x.subs(
         Object.fromEntries(names.map((n, i) => [codeNames.get(n)!, values[i]]))
       );
-    // The operators in `x` that have no other form are taken at the points.
-    const atPoints = (x: Expression, free: string[], points: Expression[]) =>
+    // `x` at `values`, where the operators in it that have no other form are taken at
+    // `points`.
+    const withPoints = (
+      x: Expression,
+      points: Expression[],
+      values: Expression[]
+    ) =>
       withOperatorsAt(
         x,
         free.map((n) => codeNames.get(n)!),
-        points
+        points,
+        values
       );
     // A solution in another unknown: `[(3 - k, k)]`.
     const unknowns = isSolverHead(head)
@@ -757,7 +764,7 @@ function* namedVariableSteps(
     if (isFunction(value, head)) {
       const points = symbols.map((x, i) => valueOf(x) ?? names[i]);
       if (symbols.some((x) => x.value !== undefined))
-        return at(atPoints(value, free, points), free, points);
+        return withPoints(value, points, points);
       if (hasOwnNames) return undefined;
       if (names.some((x, i) => x !== symbols[i])) return at(value, free, names);
       // A stored list holds the call in a scope that gives its variables: the `t` of
@@ -796,9 +803,7 @@ function* namedVariableSteps(
         atEachElement(value, points, (x, values) =>
           at(x, free, values).evaluate({ numericApproximation })
         )) ||
-      at(atPoints(value, free, points), free, names).evaluate({
-        numericApproximation,
-      })
+      withPoints(value, points, names).evaluate({ numericApproximation })
     );
   });
 }
@@ -1066,34 +1071,54 @@ function withFractions(
   );
 }
 
-/** `e`, a formula in `names`, with each operator in it that has no other form taken at
- * `points`. An operator at a list is the list of its values, unless its formula reads
- * the whole list: `D(mean(t), t)`. */
+/** `e`, a formula in `names`, at `values`, with each operator in it that has no other
+ * form taken at `points`. An operator at a list is the list of its values, unless its
+ * formula reads the whole list: `D(mean(t), t)`. */
 function withOperatorsAt(
   e: Expression,
   names: ReadonlyArray<string>,
-  points: ReadonlyArray<Expression>
+  points: ReadonlyArray<Expression>,
+  values: ReadonlyArray<Expression>
 ): Expression {
-  if (!isFunction(e) || !names.some((n) => e.has(n))) return e;
   const ce = e.engine;
-  const at = (values: ReadonlyArray<Expression>) =>
-    e.subs(Object.fromEntries(names.map((n, i) => [n, values[i]])));
-  if (GIVES_FORMULA.has(e.operator)) {
-    if (readsListWhole(e.op1, new Set(names))) return at(points);
-    const lists = points.map((x, i) =>
-      e.has(names[i]) ? elementsOf(x) : undefined
+  // The operators get a name while the values are put in the rest of `e`: a point can
+  // hold one of `names`, which is the `t` of the caller in `g(t + 1)`.
+  const operators = new Map<string, Expression>();
+  const operatorAt = (x: Expression & FunctionInterface): Expression => {
+    const at = (values: ReadonlyArray<Expression>) =>
+      x.subs(Object.fromEntries(names.map((n, i) => [n, values[i]])));
+    if (readsListWhole(x.op1, new Set(names))) return at(points);
+    const lists = points.map((p, i) =>
+      x.has(names[i]) ? elementsOf(p) : undefined
     );
-    const count = lists.find((x) => x !== undefined)?.length;
-    if (!count || lists.some((x) => x && x.length !== count)) return at(points);
+    const count = lists.find((l) => l !== undefined)?.length;
+    if (!count || lists.some((l) => l && l.length !== count)) return at(points);
     return ce.function(
       'List',
       Array.from({ length: count }, (_, k) =>
-        at(points.map((x, i) => lists[i]?.[k] ?? x))
+        at(points.map((p, i) => lists[i]?.[k] ?? p))
       )
     );
-  }
-  const ops = e.ops.map((x) => withOperatorsAt(x, names, points));
-  return ops.every((x, i) => x === e.ops[i]) ? e : ce.function(e.operator, ops);
+  };
+  const visit = (x: Expression): Expression => {
+    if (!isFunction(x) || !names.some((n) => x.has(n))) return x;
+    if (GIVES_FORMULA.has(x.operator)) {
+      const name = ce.temporaryName(`operator_${operators.size}`, e);
+      operators.set(name, operatorAt(x));
+      return ce.symbol(name);
+    }
+    const ops = x.ops.map(visit);
+    return ops.every((op, i) => op === x.ops[i])
+      ? x
+      : ce.function(x.operator, ops);
+  };
+  const named = visit(e);
+  return named.subs(
+    Object.fromEntries([
+      ...names.map((n, i) => [n, values[i]]),
+      ...operators.entries(),
+    ])
+  );
 }
 
 function isFunctionValue(x: Expression, names: ReadonlyArray<string>): boolean {

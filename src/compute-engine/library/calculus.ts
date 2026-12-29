@@ -6895,11 +6895,12 @@ function readsNameWithNoValue(e: Expression): boolean {
   const parameters = isFunction(f, 'Function')
     ? f.ops.slice(1).map((x) => functionLiteralParameterName(x))
     : [];
-  const names = [...f.symbols, ...namesReadByCalledFunctions(f)].filter(
+  const names = [...f.freeVariables, ...namesReadByCalledFunctions(f)].filter(
     (name) => !parameters.includes(name)
   );
   return names.some((name) => {
     const x = e.engine.symbol(name);
+    if (x.isConstant) return false;
     if (x.value === undefined) return !x.type.matches('function');
     // A name that holds a formula in a name with no value.
     return x.value.unknowns.some((n) => e.engine.symbol(n).value === undefined);
