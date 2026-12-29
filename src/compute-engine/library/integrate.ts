@@ -3758,6 +3758,7 @@ const INTEGRAL_STEPS: ReadonlyArray<(call: IntegralCall) => IntegralAnswer> = [
   integralWithNoValue,
   integralOfEachElement,
   integralOverEqualBounds,
+  integralWithShadowedCalls,
   // The methods.
   integralOverRegion,
   integralByResidues,
@@ -4017,6 +4018,15 @@ function integralOverEqualBounds(call: IntegralCall): IntegralAnswer {
   )
     ? call.ce.Zero
     : undefined;
+}
+
+/** The methods select a function by its name, and would integrate the library
+ * function in place of one of the program with its name (`Sin`). The numeric route
+ * calls the function of the program. */
+function integralWithShadowedCalls(call: IntegralCall): IntegralAnswer {
+  return call.shadowedCalls === 'none' || call.numeric
+    ? undefined
+    : 'unevaluated';
 }
 
 /**
