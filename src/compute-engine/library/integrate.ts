@@ -29,7 +29,6 @@ import {
   isValueDef,
   callsImpureHostOperator,
   formulaSymbols,
-  withAppliedBodiesReadingVariables,
   valueDefinitionOfOccurrence,
 } from '../boxed-expression/utils.js';
 import {
@@ -806,6 +805,16 @@ function integrateLongLists(
   ) => splitLongLists(ce, e, points, variables, constantList, splitAtPoints);
   const valueOf = (e: Expression) =>
     numericApproximation ? e.N() : e.evaluate();
+
+  // Each element of a list has an integral of its own, over all the bounds.
+  if (
+    isFunction(formula, 'List') &&
+    limits.some((l) => isFunction(l) && l.ops.slice(1).some(isListBound))
+  )
+    return ce.function(
+      'List',
+      formula.ops.map((e) => valueOf(componentIntegral(ce, e, limits)))
+    );
 
   const isWritten = isFunction(formula, 'List') || isFunction(formula, 'Tuple');
   const holdsNoLongList = isWritten
@@ -5446,13 +5455,8 @@ function integralInItsOwnVariable(call: IntegralCall): IntegralAnswer {
  * parameter. Other names in the formula stay literal.
  */
 function integralWithParameterCalls(call: IntegralCall): IntegralAnswer {
-  const inlined = withAppliedBodiesReadingVariables(
-    call.lifted,
-    integrationVariableNames(call.ops)
-  );
-  if (inlined === undefined) return 'unevaluated';
   const replaced = new Set<string>();
-  const applied = withParameterCalls(call.ce, inlined, replaced, true);
+  const applied = withParameterCalls(call.ce, call.lifted, replaced, true);
   return applied === call.lifted
     ? undefined
     : withOperandBindings(call.ce, applied, replaced, () =>

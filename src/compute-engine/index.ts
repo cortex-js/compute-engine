@@ -1,3 +1,7 @@
+import {
+  hasRunningVariable,
+  runningVariable,
+} from './boxed-expression/hidden-values.js';
 import { Complex } from 'complex.js';
 import type { AsyncEvaluation } from './boxed-expression/evaluation-epoch.js';
 import { BigDecimal } from '../big-decimal/index.js';
@@ -5724,7 +5728,17 @@ export class ComputeEngine implements IComputeEngine {
       autoDeclare?: boolean;
     }
   ): Expression {
-    return createSymbolExpression(this, this._commonSymbols, name, options);
+    const symbol = createSymbolExpression(
+      this,
+      this._commonSymbols,
+      name,
+      options
+    );
+    // Code that builds an expression by the names of another one, such as `Expand`,
+    // reads the variable of the operator whose formula is evaluated.
+    if (options?.canonical === false || !hasRunningVariable()) return symbol;
+    const variable = runningVariable(name, symbol.valueDefinition);
+    return (variable as Expression | undefined) ?? symbol;
   }
 
   /**

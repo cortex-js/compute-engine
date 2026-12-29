@@ -208,6 +208,7 @@ import {
   activationRecordOf,
   markValueFreeScope,
   scopeActivationTemplate,
+  isClosedSymbol,
 } from '../boxed-expression/ambient-chain.js';
 import {
   isNumericFrame,
@@ -10784,6 +10785,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                 ) ?? ce._fn('Apply', args)
               );
           }
+          // A function that a call put in a formula has a scope of its own
+          // (`closedSymbol()`), where a call by name cannot find it.
+          if (isClosedSymbol(callee)) return ce._fn('Apply', args);
           // The callee keeps the constant that a later program declared again,
           // and a function value keeps its function: the name can be the one
           // that the statement declares (`let f = wrap(f)`).

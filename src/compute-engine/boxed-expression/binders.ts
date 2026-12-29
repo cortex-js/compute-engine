@@ -60,7 +60,10 @@ import {
   setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
-import { isInvalidNonCollection } from './error-value.js';
+import {
+  defersErrorAbsorption,
+  isInvalidNonCollection,
+} from './error-value.js';
 import {
   readHeldArgument,
   readHeldArgumentAsync,
@@ -1580,7 +1583,12 @@ export function rewriteWithBinders(
       // not prevent the rebuild in the node's own form below. A raw rebuild
       // would leave the node unbound, so `[1, err, 3] |> Map(f, _)` stayed an
       // inert `Map` that a loop could not iterate.
-      if (!next.every((x) => x.isValid || !isInvalidNonCollection(x))) {
+      // The same holds for an operator that selects its operands: an error in
+      // a branch that is not taken is not an error of the `If`.
+      if (
+        !defersErrorAbsorption(expr) &&
+        !next.every((x) => x.isValid || !isInvalidNonCollection(x))
+      ) {
         // An operand that holds an `Error` node must not be canonicalized
         // again (canonicalization short-circuits on an invalid expression),
         // so the node is rebuilt without canonical transforms. A node that

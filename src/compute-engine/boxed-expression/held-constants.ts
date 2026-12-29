@@ -25,6 +25,7 @@ import {
   programBindings,
   withBorrowedBinding,
 } from './binders.js';
+import { isClosedSymbol } from './ambient-chain.js';
 import { isValueDef } from './definition-guards.js';
 import { evaluationInProgress } from './macro.js';
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
@@ -217,7 +218,10 @@ function copyRaw(
 ): Expression {
   const ce = x.engine;
   const metadata = { latex: x.verbatimLatex, sourceOffsets: x.sourceOffsets };
-  if (isSymbol(x)) return ce.symbol(x.symbol, { canonical: false, metadata });
+  if (isSymbol(x))
+    return isClosedSymbol(x)
+      ? x
+      : ce.symbol(x.symbol, { canonical: false, metadata });
   if (isFunction(x)) {
     const result = ce._fn(
       x.operator,
@@ -226,8 +230,9 @@ function copyRaw(
     );
     // A substituted function argument is a saved value. Preserve it when
     // copying a raw call inside a held operand.
-    (result as { _keepFunctionValueOf?: (call: Expression) => void })
-      ._keepFunctionValueOf?.(x);
+    (
+      result as { _keepFunctionValueOf?: (call: Expression) => void }
+    )._keepFunctionValueOf?.(x);
     return result;
   }
   if (isDictionary(x)) {

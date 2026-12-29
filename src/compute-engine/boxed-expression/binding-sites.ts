@@ -1692,9 +1692,22 @@ export function nameIntegralLimits(
   if (!limits.some((l) => isAbsent(l.index))) return ops;
   const ce = f.engine;
   const symbol = (name: string) => ce.symbol(name, { canonical: false });
-  const names = parametersNoLimitNames(f, limits);
+  const parameters = parametersNoLimitNames(f, limits);
+  // A bound is an argument, so the `x` in it is not the parameter `x` of the function:
+  // the parameter has another name in `Integrate((x, y) => x*y, (0, 1), (0, x))`.
+  // Only the variable of an earlier limit is visible in a bound.
+  const unnamed = limits.flatMap((l, i) => (isAbsent(l.index) ? [i] : []));
+  const taken = parameters.filter((name, k) =>
+    limits
+      .slice((unnamed[k] ?? limits.length) + 1)
+      .some((l) => l.lower?.has(name) || l.upper?.has(name))
+  );
+  const fresh = new Map(
+    taken.map((name) => [name, ce.temporaryName(name, ...ops)])
+  );
+  const names = parameters.map((name) => fresh.get(name) ?? name);
   return [
-    ops[0],
+    fresh.size === 0 ? ops[0] : withParametersRenamed(f, fresh),
     ...limits.flatMap((l, i) => {
       const name = isAbsent(l.index) ? names.shift() : undefined;
       if (name === undefined) return written[i];
@@ -1709,6 +1722,22 @@ export function nameIntegralLimits(
       );
     }),
   ];
+}
+
+/** The function literal `f` with its parameters `names` renamed. */
+function withParametersRenamed(
+  f: Expression & FunctionInterface,
+  names: ReadonlyMap<string, string>
+): Expression {
+  const symbols = Object.fromEntries(
+    [...names].map(([from, to]) => [
+      from,
+      f.engine.symbol(to, { canonical: false }),
+    ])
+  );
+  const ops = f.ops.map((x) => x.subs(symbols, { canonical: false }));
+  const renamed = f.engine._fn('Function', ops, { canonical: false });
+  return f.isCanonical ? renamed.canonical : renamed;
 }
 
 /** The names of the parameters of the function literal `f` that none of the

@@ -17,7 +17,11 @@ import type {
 } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { isWalkableFiniteCollection } from '../collection-utils.js';
-import { savedVariable, scopeActivationTemplate } from './ambient-chain.js';
+import {
+  savedVariable,
+  scopeActivationTemplate,
+  scopeAroundWritten,
+} from './ambient-chain.js';
 import { inOrdinaryCall, runningVariable } from './hidden-values.js';
 import { readingNames } from './computed-name.js';
 import { copyContextStack, nameReadingStack } from './evaluation-epoch.js';
@@ -34,8 +38,15 @@ import {
   variableNamesOf,
   variableParts,
 } from './named-variable.js';
-import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isNumber,
+  isString,
+  isSymbol,
+} from './type-guards.js';
 import { awaitedOperandOptions, withValueShield } from './utils.js';
+import { callsRecursiveFunction } from '../symbolic/derivative.js';
 
 type Operands = ReadonlyArray<Expression>;
 type Handler = (
@@ -186,7 +197,11 @@ function evaluateFormula(
     [...variables.keys()],
     () => {
       let value = valueOf(withNames(e, variables).canonical);
-      const written = withHeldFormulas(value, variables);
+      const written = withHeldFormulas(
+        value,
+        variables,
+        head === 'D' || head === 'JacobianMatrix'
+      );
       if (written !== value) value = valueOf(written);
       // A range is not a list of equations: the solver reports it.
       return isSolver ? value : asWrittenList(value);
@@ -197,8 +212,10 @@ function evaluateFormula(
   );
 }
 
-/** The constants that are not a symbol in a canonical expression that holds them. */
+/** The constants that a rule of evaluation reads by their name (`ln(e)` is 1), or that
+ * are not a symbol in a canonical expression that holds them. */
 const FOLDED_CONSTANTS: ReadonlySet<string> = new Set([
+  'ExponentialE',
   'ImaginaryUnit',
   'NaN',
   'PositiveInfinity',
@@ -208,11 +225,13 @@ const FOLDED_CONSTANTS: ReadonlySet<string> = new Set([
 
 /** A part of a value that is not decided, such as a sum or a branch, keeps the names
  * that it reads. The rules of the operator need the value of a name that holds the
- * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`) or a list. The name of a local
+ * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`), and a derivative the one of a
+ * list, whose derivative is a list too (`withLists`). The name of a local
  * can also be a name of the caller, so each symbol is read by its own binding. */
 function withHeldFormulas(
   e: Expression,
-  variables: ReadonlyMap<string, Expression>
+  variables: ReadonlyMap<string, Expression>,
+  withLists: boolean
 ): Expression {
   const ce = e.engine;
   const names = [...variables.values()].map((x) =>
@@ -229,7 +248,8 @@ function withHeldFormulas(
         : inOrdinaryCall(() => x.value && x.evaluate());
     if (!x.value) return undefined;
     const formula = x.evaluate();
-    return isFunction(formula, 'List') || names.some((n) => formula.has(n))
+    return (withLists && isFunction(formula, 'List')) ||
+      names.some((n) => formula.has(n))
       ? formula
       : undefined;
   };
@@ -240,6 +260,19 @@ function withHeldFormulas(
       const name = ce.temporaryName(x.symbol, e);
       formulas.set(name, formula);
       return ce.symbol(name);
+    }
+    if (isDictionary(x)) {
+      // The value of a declaration: `let w = x*c`.
+      const values = x.keys.map((key) => x.get(key)!);
+      const marked = values.map(mark);
+      return marked.every((value, i) => value === values[i])
+        ? x
+        : ce.function(
+            'Dictionary',
+            x.keys.map((key, i) =>
+              ce._fn('KeyValuePair', [ce.string(key), marked[i]])
+            )
+          );
     }
     if (!isFunction(x) || lazyViewActivationOf(x) !== undefined) return x;
     const ops = x.ops.map(mark);
@@ -372,7 +405,15 @@ function* namedVariableSteps(
   let formula = isNameOfFunction
     ? written
     : outside(() => evaluateFormula(ce, head, written, variables, hidden));
-  if (isError(formula)) return formula;
+  // The formula stays as it is written, and its value is computed at each point, when
+  // a statement in it waits for the variable (`if x < 1 { c = 2 }`), or when the rules
+  // of the operator would take shared parts again and again. The value of a call that
+  // waits for an argument (`p(k)`, with `p(n) = if n <= 0 { 1 } else { x*p(n - 1) }`)
+  // is one more step of the recursion each time.
+  const waits = isUndecidedCondition(formula, variables);
+  if (isError(formula) && !waits) return formula;
+  if (waits || isMostlyRepeated(formula) || callsRecursiveFunction(formula))
+    formula = outside(() => withNames(written, variables));
   // An equation that has no value while its unknown has none can have one later.
   if (isSolverHead(head) && holdsNaN(formula)) return undefined;
   // A branch that is not decided can still compute a name.
@@ -406,11 +447,11 @@ function* namedVariableSteps(
       specs.push((rename) => ce._fn('List', [rename(spec.op1), order]));
     } else if (isFunction(spec, 'Limits')) {
       // The first limit is the outermost integral: a bound of a later one is a
-      // formula in the variables before it.
+      // formula in the variables before it, also through a stored formula or a call.
       const [variable, ...bounds] = spec.ops;
       const values: { value: Expression; names: string[] }[] = [];
       for (const bound of bounds) {
-        const names = earlier.filter((n) => bound.has(n));
+        const names = isNumber(bound) ? [] : [...earlier];
         const value = isSymbol(bound, 'Nothing')
           ? bound
           : names.length === 0
@@ -440,7 +481,7 @@ function* namedVariableSteps(
       const written: Rename = (x) => withNames(x, symbols);
       const args = specs.map((spec) => spec(written));
       if (head === 'Limit') args.unshift(symbols.get(names[0])!);
-      return forEachElement(written(formula), args, make);
+      return forEachElement(head, written(formula), args);
     });
 
   // The code of the operator runs on the names as written, except the name of a
@@ -499,7 +540,8 @@ function* namedVariableSteps(
           ? [operands[0], point!, ...operands.slice(2)]
           : operands;
     const call = make([formula, ...args]);
-    if (!call.isValid) return call;
+    // An error in a branch that is not taken is not an error of the operator.
+    if (!call.isValid && formula.isValid) return call;
     evaluated.add(call);
     const result = call.evaluate({ numericApproximation });
     return isExact || result.operator === head ? result : result.N();
@@ -510,31 +552,31 @@ function* namedVariableSteps(
       : head === 'Series'
         ? operands[1]
         : undefined;
-  // `[1, 2]*x` at `x = [3, 4]` is `[3, 8]`, but the elements of the list `[x, x^2]`
-  // are formulas of their own.
-  const isPaired = !isFunction(written, 'List');
   const value = outside(() =>
     withValueShield(
       ce,
       [...codeNames.values()],
-      () =>
-        (isPaired &&
-          point &&
-          atEachElement(formula, [point], (x, [p]) => valueAt(x, p))) ||
-        valueAt(formula, point),
+      () => valueAt(formula, point),
       'variable',
       hidden
     )
   );
   if (!value.isValid) return value;
   // The value of `D(e, x)` is a formula in the variable, which has its value here.
-  // An `x` in the value of another operator comes from an argument.
+  // An `x` in the value of another operator comes from an argument. Where the value is
+  // a list, each element is a formula of its own, taken at the whole value of `x`.
   const open = openNames(head, operands, codeNames);
   return outside(() => {
     const at = (x: Expression, names: string[], values: Expression[]) =>
       x.subs(
         Object.fromEntries(names.map((n, i) => [codeNames.get(n)!, values[i]]))
       );
+    // A solution in another unknown: `[(3 - i, i)]`.
+    const unknowns = isSolverHead(head)
+      ? [...codeNames.keys()].filter((n) => value.has(codeNames.get(n)!))
+      : [];
+    if (unknowns.length > 0 && !isFunction(value, head))
+      return at(value, unknowns, unknowns.map(symbolOf));
     const free = open.filter((n) => value.has(codeNames.get(n)!));
     // A parameter `x` of the current call can hold the `x` of the caller.
     const symbols = free.map(symbolOf).map((x) => {
@@ -571,9 +613,12 @@ function* namedVariableSteps(
         )._resolutionScope?.();
         return home && ce._inScope(home, () => make(value.ops));
       }
-      return expression?.isSame(value) ? undefined : make(value.ops);
+      // The call itself keeps the scope where it was written.
+      return expression?.isSame(value) ? expression : make(value.ops);
     }
-    const points = symbols.map((x, i) => x.value ?? names[i]);
+    const points = symbols.map((x, i) =>
+      names[i] === x ? (x.value ?? x) : names[i]
+    );
     // A formula in another name, which has no value, is evaluated already, unless it
     // holds that name too: `2t*x` at `t = x` is `2x^2`.
     if (
@@ -585,21 +630,15 @@ function* namedVariableSteps(
       )
     )
       return free.length > 0 ? at(value, free, points) : value;
-    return (
-      (isPaired &&
-        atEachElement(value, points, (x, values) =>
-          at(x, free, values).evaluate({ numericApproximation })
-        )) ||
-      at(
-        withListPoints(
-          value,
-          free.map((n) => codeNames.get(n)!),
-          points
-        ),
-        free,
-        symbols
-      ).evaluate({ numericApproximation })
-    );
+    return at(
+      withListPoints(
+        value,
+        free.map((n) => codeNames.get(n)!),
+        points
+      ),
+      free,
+      names
+    ).evaluate({ numericApproximation });
   });
 }
 
@@ -664,11 +703,11 @@ const isLongList = (x: Expression): boolean =>
 
 /** The value of an operator on a list that is not written out: the lazy list of its
  * values on each element. An argument that is a list of the same length gives its
- * elements too. `make` gives the operator on its operands. */
+ * elements too. */
 function forEachElement(
+  head: string,
   formula: Expression,
-  args: Operands,
-  make: (args: Operands) => Expression
+  args: Operands
 ): Expression {
   const ce = formula.engine;
   const k = ce.symbol(freeName(ce, 'k', [formula, ...args]), {
@@ -683,7 +722,12 @@ function forEachElement(
   return ce
     .function('Map', [
       ce.function('Function', [
-        make([ce.function('At', [formula, k]), ...args.map(at)]),
+        // Canonical in the scope of the literal, whose parameter it reads.
+        ce.function(
+          head,
+          [ce.function('At', [formula, k], { form: 'raw' }), ...args.map(at)],
+          { form: 'raw' }
+        ),
         k,
       ]),
       ce.function('Range', [ce.One, ce.number(formula.count!)]),
@@ -691,14 +735,50 @@ function forEachElement(
     .evaluate();
 }
 
+/** Whether `e` is the error of a condition that a variable decides. */
+function isUndecidedCondition(
+  e: Expression,
+  variables: ReadonlyMap<string, Expression>
+): boolean {
+  if (!isFunction(e, 'Error') || !isFunction(e.op1, 'ErrorCode')) return false;
+  const [code, type] = e.op1.ops;
+  return (
+    isString(code) &&
+    code.string === 'incompatible-type' &&
+    isString(type) &&
+    type.string === 'boolean' &&
+    [...variables.values()].some((x) => isSymbol(x) && e.has(x.symbol))
+  );
+}
+
+/** Whether `e` holds the same parts many times, as the value of a function that
+ * repeats `c = c*c + x` does: its size doubles at each step. */
+function isMostlyRepeated(e: Expression): boolean {
+  const parts = new Set<Expression>();
+  let size = 0;
+  const visit = (x: Expression): boolean => {
+    size += 1;
+    parts.add(x);
+    if (size > 100 * parts.size) return true;
+    return isFunction(x) && x.ops.some(visit);
+  };
+  return visit(e) || (size > 100 && size > 3 * parts.size);
+}
+
 function holdsNaN(e: Expression): boolean {
   return isNumber(e) ? e.isNaN === true : isFunction(e) && e.ops.some(holdsNaN);
 }
 
-/** The elements of the value `x`, when it is a finite list. */
+/** The elements of the value `x`, when it is a finite list. A branch that is not
+ * decided is not one: `if x > 1 { [x, x^2] }` can have no value. */
 function elementsOf(x: Expression): ReadonlyArray<Expression> | undefined {
   if (isFunction(x, 'List')) return x.ops;
-  if (!isFunction(x) || x.operator === 'Tuple' || !x.isIndexedCollection)
+  if (
+    !isFunction(x) ||
+    x.operator === 'Tuple' ||
+    x.operatorDefinition?.selectsOperands === true ||
+    !x.isIndexedCollection
+  )
     return undefined;
   return isWalkableFiniteCollection(x) && x.count! <= MAX_WRITTEN_ELEMENTS
     ? [...x.each()]
@@ -710,36 +790,6 @@ function elementsOf(x: Expression): ReadonlyArray<Expression> | undefined {
 function asWrittenList(x: Expression): Expression {
   const elements = isFunction(x, 'List') ? undefined : elementsOf(x);
   return elements ? x.engine._fn('List', elements) : x;
-}
-
-/**
- * The list of `compute` on each element of the list `formula` and the element of
- * `values` at the same position: with `p = [1, 2]`, the value of `p*x` at
- * `x = [3, 4]` is `[3, 8]`, for a limit and for a derivative too. `undefined` when
- * `formula`, or each of `values`, is not a list.
- */
-function atEachElement(
-  formula: Expression,
-  values: ReadonlyArray<Expression>,
-  compute: (formula: Expression, values: Expression[]) => Expression
-): Expression | undefined {
-  if (!isFunction(formula, 'List')) return undefined;
-  const lists = values.map(elementsOf);
-  if (lists.every((x) => x === undefined)) return undefined;
-  const ce = formula.engine;
-  const count = formula.nops;
-  const other = lists.find((x) => x !== undefined && x.length !== count);
-  if (other)
-    return ce.error('incompatible-dimensions', `${count} vs ${other.length}`);
-  return ce.function(
-    'List',
-    formula.ops.map((x, i) =>
-      compute(
-        x,
-        values.map((v, k) => lists[k]?.[i] ?? v)
-      )
-    )
-  );
 }
 
 /** A number that `e` holds as a decimal, as a fraction: `0.1` is `1/10`. The terms of
@@ -855,7 +905,10 @@ export function withNamedVariable(
     // definition, on top of the frame.
     let own = ce.context.lexicalScope;
     while (isBorrowedBindingScope(own) && own.parent) own = own.parent;
-    const scope = own.parent ?? undefined;
+    const scope = scopeAroundWritten(
+      own.parent ?? undefined,
+      expression.localScope.parent
+    );
     return {
       outside: (run) => ce._inScope(scope, run),
       symbolOf: (name) =>
