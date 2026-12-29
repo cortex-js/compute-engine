@@ -113,8 +113,9 @@ export function variableParts(
       if (!isFunction(spec) || isRequest(spec)) parts.push(spec);
       else if (CLAUSES.has(spec.operator) || spec.operator === 'Element')
         parts.push(spec.op1);
+      else if (head === 'D' && ['List', 'Set'].includes(spec.operator))
+        parts.push(spec.op1);
       else if (spec.operator !== 'List') parts.push(spec);
-      else if (head === 'D') parts.push(spec.op1);
       else
         parts.push(
           ...spec.ops.map((x) => (isFunction(x, 'Element') ? x.op1 : x))

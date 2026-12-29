@@ -202,6 +202,18 @@ describe('evaluate(e) is replaced by its value first', () => {
 
 describe('A named variable of a numerical operator', () => {
   check([
+    // The variable is the operator's own, and the bounds are read around it.
+    [
+      'function g(x) { [round(6*nIntegrate(x^2, (x, 0, 1))) for k in 1..2] }\ng(5)',
+      '[2,2]',
+    ],
+    ['map(x => round(nIntegrate(x^2, (x, 0, x))), [3, 6])', '[9,72]'],
+    ['function g(x) { round(nd(x^2, x, x)) }\ng(5)', '10'],
+    ['function g(x) { nLimit(x^2, x, 3) }\ng(5)', '9'],
+    [
+      'function g(p, x) { [round(6*nIntegrate(p, (x, 0, 1))) for k in 1..2] }\ng(x^2, 5)',
+      '[2,2]',
+    ],
     ['let k = 2\nnIntegrate(k*x, (x, 0, 1))', '1'],
     ['let x = 7\nnIntegrate(2*x, (x, 0, 1))', '1'],
     ['let G = x\nnIntegrate(2*G, (x, 0, 1))', '1'],

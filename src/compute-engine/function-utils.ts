@@ -10054,7 +10054,7 @@ function captureAvoidingBinderVisitor(
     // The names that a formula brings into `D(e, x)` are its variable too. A
     // function keeps its names, so an operator that binds its variable, as an
     // integral with bounds, takes another name.
-    if (calculus && namesItsVariable(node)) {
+    if (namesItsVariable(node) && isLibraryOperator(node, node.operator)) {
       if (isFunction(node) && isFunction(node.op1, 'Function'))
         named.add(node.op1);
       named.add(node);
