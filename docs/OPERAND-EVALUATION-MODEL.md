@@ -242,7 +242,7 @@ quotation constructs the inner one and calls `tick` once.
   of `max(2, sin(x*w))`. A `D` or a `Series` with no variable written is a
   function of the names written in it.
   A pipe supplies its topic as a value in the formula slot, when a required argument is
-  missing: `x^3 |> D(x)` is a complete call, and a type error. Polynomial operations resolve a requested
+  missing: `x^3 |> D(x)` applies `D(x)`, the derivative of a function named `x`, to `x^3`. Polynomial operations resolve a requested
   variable before shielding it. A constant result warrants no warning.
 - **Units (CE-3090).** A literal unit is excluded from variable reads,
   substitution, storage and scope exit. A computed unit is a read until

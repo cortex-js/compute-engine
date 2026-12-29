@@ -350,7 +350,6 @@ function: `D(x^2)` is `D(x => x^2)`. An expression with `evaluate(e)` is held in
 
 Known limitations (crafted, each with the result by the rule, then the result now):
 
-- `N(integrate(if t < 1 { [10,100]*t } else { t }, (t, 0, 2)))`: `[6.5, 51.5]`; `NaN`.
 - `g(x) = sum([x for x in [x, 1] if x > 1]); limit(t => g(t), 5)`: 5; 0. The filter leaves
   out an element whose condition is not decided.
 - `function h(c) { let L = map(j => sum(D(c^2*s, c, s), (s, 1, 3)), 1..oo); c = 9; L[1] }`,
@@ -361,8 +360,10 @@ Known limitations (crafted, each with the result by the rule, then the result no
   error.
 - A derivative of a product of more than 24 different factors that hold the variable: the
   product rule; unevaluated.
-- `g(f, n) = if n == 0 { solve(f(x) == 3, x) } else { g(z => f(z) + 1, n - 1) }`,
-  `g(z => z + x, 2)`: `[1/2]`; `[1 - x]`. The function applied in itself stays a call.
+- `D(sum(sin(k*x), (k, 1, 30000)), x)`: the derivative; unevaluated.
+- `map(evaluate(random())*x, [1, 1, 1])`: one value of `evaluate(…)` for the call; one for each
+  element.
+- `P = g(2) + x` with `g(a) = a*P`, a variable defined by itself: `D(g(2), x)` has no meaning; 2.
 - (asynchronous) `D(0*evaluate(f()), x)` with a host function `f` that has only an
   asynchronous handler: `f` runs; it does not. The value 0 is right.
 - (MathJSON) `Return` in an `If` that is not decided, in the function given to `Limit` or

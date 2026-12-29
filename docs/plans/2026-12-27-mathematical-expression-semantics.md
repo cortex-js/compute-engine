@@ -631,4 +631,15 @@ follow the rule. The gaps that remain are listed there.
   CE-5183 and CE-5347. The other witnesses give the value of the rule, or have no value
   or an error by the rule. CE-5445 is also solved.
 
-<!-- PARENT: numbers of the removal of the old code (lines removed, functions of section 6 removed or kept). -->
+- **Removal of the old code.** Against `65a893b3d835a1bdcdc728b6ddb30e8b7cfeb8c2`, the
+  TypeScript of `src/` has 5,665 lines added and 16,027 removed, and the tests 7,527 added and
+  11,677 removed. The largest reductions are in `quotation.ts`, `calculus-formulas.ts`,
+  `integrate.ts`, `calculus.ts`, `function-utils.ts` and `prepare-quotation.ts`. The
+  functions to remove were found with the coverage of 217 test files of calculus. What is
+  left of the quotation code serves `hold` functions, macros, rules and `Hold`.
+- **Review.** Three reviewers who did not write the code ran about 1,200 programs on the old
+  and on the new engine. They found wrong or lost values that no test showed (a name in a
+  branch that is not decided, the limit of a list, a binder of a `bind` parameter, a function
+  held by a parameter). Each fix has a test in
+  `test/epsil/operators-that-expect-a-function.test.ts` or
+  `test/epsil/operators-in-calls.test.ts`.
