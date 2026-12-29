@@ -54,6 +54,21 @@ a formula argument right or wrong, and before you change a substitution.
 The cases, with examples and the functions that implement them, are in
 [docs/SCOPING-MODEL.md](docs/SCOPING-MODEL.md), "The arguments of a call".
 
+## What a type says
+
+**A type describes successful values.** Any expression can also give an error or
+an absent value, whatever its type, and no type needs to say so. `list<number>`
+means that each element that has a value is a number.
+
+1. A check of a value against a declared type tests its good parts. Do not refuse a
+   value because one of its parts is an error or `Missing`.
+2. An error spreads when an operation needs the value, not when the value is stored
+   or passed on. With `p = (2, err)`, `p[1]` is 2, and `p + (1, 1)` is the error.
+
+The rules are in [docs/TYPE-SYSTEM.md](docs/TYPE-SYSTEM.md), "What a type says", and
+[docs/ERROR-MODEL.md](docs/ERROR-MODEL.md), §3, which also lists where the engine
+does not follow them yet.
+
 ## An example with an unclear answer
 
 An unclear answer to an example means that a rule is unclear. Fix the rule, not

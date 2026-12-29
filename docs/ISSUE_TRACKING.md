@@ -397,6 +397,9 @@ fix and the control that must keep working. For example, see the
 [family comparisons](plans/2026-12-27-family-dispositions.md). Keep
 independent issues eligible even when they touch the same function.
 
+- Derive the answer from the recorded rules first. When they give one, write it in the
+  issue with the name of the rule and leave the issue `open`. Two possible results of
+  one program are not a question for the board.
 - Use `needs-decision` when a general rule must change, and state the rule. Issues
   that question the same rule are one question: one issue asks it and the others
   link to it.
