@@ -18,16 +18,25 @@ describe.each(['sync', 'async'])('Series quotation (%s)', (mode) => {
     return result.value?.json;
   }
 
-  test('a stored formula supplies the series', async () => {
+  test('a stored formula and a variable that is named', async () => {
     const run = (body: string) => epsil('let p=x^2\n' + body);
-    expect(await run('series(p)')).toEqual(['Power', 'x', 2]);
+    // `p` alone is the name of a function, and its value is not one.
+    expect(((await run('series(p)')) as unknown[])[0]).toBe('Error');
     expect(await run('series(p,x,0,1)')).toEqual(['BigO', ['Power', 'x', 2]]);
-    expect(await run('series(evaluate(p))')).toEqual(['Power', 'x', 2]);
+    expect(await run('series(evaluate(p))')).toEqual([
+      'Function',
+      ['Block', ['Power', 'x', 2]],
+      'x',
+    ]);
     expect(await run('series(evaluate(p),x,0,1)')).toEqual([
       'BigO',
       ['Power', 'x', 2],
     ]);
-    expect(await run('series(2*p,x)')).toEqual(['Multiply', 2, 'p']);
+    expect(await run('series(2*p,x)')).toEqual([
+      'Multiply',
+      2,
+      ['Power', 'x', 2],
+    ]);
   });
 
   test('a held formula and name can both be spliced', async () => {
@@ -36,33 +45,37 @@ describe.each(['sync', 'async'])('Series quotation (%s)', (mode) => {
         'let p=Hold(x^2)\nlet u=Hold(x)\nlet x=3\n' +
           'series(ReleaseHold(p),ReleaseHold(u),0,1)'
       )
-    ).toEqual(['BigO', ['Power', 'x', 2]]);
-    expect(await epsil('let u=x\nseries(x^2,u,0,1)')).toEqual(['Power', 'x', 2]);
+    ).toEqual(['BigO', 9]);
+    expect(await epsil('let u=x\nseries(x^2,u,0,1)')).toEqual([
+      'Power',
+      'x',
+      2,
+    ]);
     expect(await epsil('let u=x\nseries(x^2,evaluate(u),0,1)')).toEqual([
       'BigO',
       ['Power', 'x', 2],
     ]);
   });
 
-  test('a coefficient stays literal even when it supplies the point', async () => {
+  test('a name can give a coefficient and the point', async () => {
     expect(await epsil('let a=2\nseries(a*x^2,x,a,1)')).toEqual([
       'Add',
-      ['Multiply', 4, 'a', ['Add', 'x', -2]],
-      ['Multiply', 4, 'a'],
+      ['Multiply', 8, ['Add', 'x', -2]],
       ['BigO', ['Power', ['Add', 'x', -2], 2]],
+      8,
     ]);
   });
 
-  test('only the formula binds the variable', async () => {
+  test('the point and the order are ordinary arguments', async () => {
     const ce = new ComputeEngine();
     ce.assign('x', 2);
     const run = async (point: Expression) =>
-      (await evaluate(ce.box(['Series', ['Sin', 'x'], 'x', point, point]))).json;
+      (await evaluate(ce.box(['Series', ['Sin', 'x'], 'x', point, point])))
+        .json;
     expect(await run(ce.symbol('x'))).toEqual(await run(ce.number(2)));
     expect(await run(ce.box(['Add', 'x', 1]))).toEqual(await run(ce.number(3)));
-    expect(await epsil('let x=2\nseries(x^2,x,x,x)')).toEqual(
-      await epsil('series(x^2,x,2,2)')
-    );
+    // The series of `x^2` at 2, taken at `x = 2`.
+    expect(await epsil('let x=2\nseries(x^2,x,x,x)')).toBe(4);
     expect(await epsil('function f(x) { series(x^3,x,x-1,x) }\nf(2)')).toEqual([
       'Add',
       7,
@@ -77,7 +90,7 @@ describe.each(['sync', 'async'])('Series quotation (%s)', (mode) => {
     expect(await run('evaluate(t)*x')).toEqual(['Hold', ['Multiply', 3, 'x']]);
   });
 
-  test('the formula request, point and order run once, in order', async () => {
+  test('the formula, the point and the order run once, in order', async () => {
     const ce = new ComputeEngine();
     const calls: number[] = [];
     const tick = ([arg]: readonly Expression[]) => {
@@ -91,18 +104,22 @@ describe.each(['sync', 'async'])('Series quotation (%s)', (mode) => {
         ? { evaluateAsync: async (args: readonly Expression[]) => tick(args) }
         : { evaluate: tick }),
     });
-    const inert = ce.box(['Series', ['Multiply', ['Tick', 2], 'x'], 'x']);
-    expect((await evaluate(inert)).operator).toBe('Series');
-    const active = ce.box([
-      'Series',
-      ['Multiply', ['Evaluate', ['Tick', 2]], 'x'],
-      'x',
-      ['Tick', 0],
-      ['Tick', 3],
-    ]);
-    expect(calls).toEqual([]);
-    expect((await evaluate(active)).json).toEqual(['Multiply', 2, 'x']);
-    expect(calls).toEqual([2, 0, 3]);
+    for (const tick of [
+      ['Tick', 2],
+      ['Evaluate', ['Tick', 2]],
+    ] as never[]) {
+      calls.length = 0;
+      const series = ce.box([
+        'Series',
+        ['Multiply', tick, 'x'],
+        'x',
+        ['Tick', 0],
+        ['Tick', 3],
+      ]);
+      expect(calls).toEqual([]);
+      expect((await evaluate(series)).json).toEqual(['Multiply', 2, 'x']);
+      expect(calls).toEqual([2, 0, 3]);
+    }
     const invalid = ce.box([
       'Series',
       'x',

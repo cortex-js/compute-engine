@@ -199,8 +199,9 @@ describe('the derivative of a caller-library operator', () => {
 });
 
 // A lazy operator holds its operands: they are statements, conditions or
-// binders. `D` must not run its `evaluate` handler on fabricated wildcard
-// operands to find a body: the handler can run statements, throw, or loop.
+// binders. `Derivative` must not run its `evaluate` handler on fabricated wildcard
+// operands to find a body: the handler can run statements, throw, or loop. `D`
+// evaluates its formula, so it runs the handler on the operands as written.
 describe('the derivative of a lazy caller-library operator', () => {
   const calls: string[] = [];
   const HELD_LIBRARY: LibraryDefinition = {
@@ -227,15 +228,13 @@ describe('the derivative of a lazy caller-library operator', () => {
 
   test('does not run the evaluate handler and stays symbolic', () => {
     calls.length = 0;
-    const d = ce.box(['D', ['Held', ['Power', 'x', 2]], 'x']).evaluate();
-    expect(d.toString()).toBe('D(Held(x^2), x)');
     expect(ce.box(['Derivative', 'Held']).evaluate().operator).toBe(
       'Derivative'
     );
     expect(calls).toEqual([]);
   });
 
-  test('of a declared lazy operator does not run the evaluate handler', () => {
+  test('of a call runs the evaluate handler once, on the operands as written', () => {
     const declared = new ComputeEngine();
     const declaredCalls: string[] = [];
     declared.declare('Held', {
@@ -243,12 +242,12 @@ describe('the derivative of a lazy caller-library operator', () => {
       signature: '(any) -> number',
       evaluate: (ops) => {
         declaredCalls.push(ops.map((op) => op.toString()).join(', '));
-        throw new Error('Held evaluated');
+        return ops[0].engine.box(['Multiply', 3, ops[0]]);
       },
     });
     const d = declared.box(['D', ['Held', ['Power', 'x', 2]], 'x']).evaluate();
-    expect(d.toString()).toBe('D(Held(x^2), x)');
-    expect(declaredCalls).toEqual([]);
+    expect(d.toString()).toBe('6x');
+    expect(declaredCalls).toEqual(['x^2']);
   });
 
   test('with a function-literal handler differentiates the literal', () => {
@@ -296,14 +295,13 @@ describe('the derivative of a lazy caller-library operator', () => {
         .evaluate()
         .toString()
     ).toBe('2x');
-    // A block of several statements has the value of the last one, which
-    // can read a local variable assigned before it: stay symbolic. Before,
-    // the first statement was differentiated, and the result was 3.
+    // A block of several statements has the value of the last one.
     expect(
       ce
         .box(['D', ['Block', ['Multiply', 3, 'x'], ['Power', 'x', 2]], 'x'])
-        .evaluate().operator
-    ).toBe('D');
+        .evaluate()
+        .toString()
+    ).toBe('2x');
   });
 });
 

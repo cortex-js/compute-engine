@@ -236,8 +236,9 @@ describe('CE-3573: a symbol made from a computed name in a formula', () => {
 });
 
 // The evaluation of a `Symbol` call that computes its name gives the value of
-// the symbol, as the name written out does. A formula operator reads the call
-// by its name: the value of the symbol does not apply in the formula.
+// the symbol, as the name written out does. In the formula of an operator that
+// names its variable, the symbol of that variable has no value; a result that is a
+// formula in the variable is taken at its value.
 describe('CE-3669: the value of a symbol whose name the program computes', () => {
   test('CE-3837: a numeric argument that supplies its own name runs once', async () => {
     const ce = new ComputeEngine();
@@ -267,14 +268,14 @@ describe('CE-3669: the value of a symbol whose name the program computes', () =>
     const pending = d.evaluateAsync();
     expect(ce.expr(power).evaluate().json).toBe(25);
     expect((await ce.expr(power).evaluateAsync()).json).toBe(25);
-    expect((await pending).json).toEqual(['Multiply', 2, 'x']);
-    expect(d.evaluate().json).toEqual(['Multiply', 2, 'x']);
+    expect((await pending).json).toBe(10);
+    expect(d.evaluate().json).toBe(10);
   });
 
   test.each([
-    ['D(evaluate(symbol(nm)^2), x)', '2x'],
+    ['D(evaluate(symbol(nm)^2), x)', '10'],
     ['D(evaluate(2 * std::symbol(nm)), x)', '2'],
-    ['D(evaluate(x^2), x)', '0'],
+    ['D(evaluate(x^2), x)', '10'],
     ['integrate(evaluate(symbol(nm)^2), (x, 0, 1))', '1/3'],
     ['solve(evaluate(symbol(nm)^2) = 4, x)', '[2,-2]'],
   ])('CE-3839: %s gives %s', (source, expected) => {
@@ -322,22 +323,22 @@ describe('CE-3669: the value of a symbol whose name the program computes', () =>
   });
 
   // The value of `x` does not apply in the formula: the derivative would be
-  // 0 and the integral 25.
+  // 0 and the integral 25. It applies to the derivative `2x`.
   test.each([
-    ['D(symbol(nm)^2, x)', '2x'],
-    ['D(std::symbol(nm)^2, x)', '2x'],
-    ['D(symbol(nm)^2, symbol(nm))', '2x'],
-    ['D(symbol(nm)^2 + 3 * symbol(nm), x)', '2x + 3'],
-    ['jacobianMatrix([symbol(nm)^2, y], [x, y])', '[[2x,0],[0,1]]'],
+    ['D(symbol(nm)^2, x)', '10'],
+    ['D(std::symbol(nm)^2, x)', '10'],
+    ['D(symbol(nm)^2, symbol(nm))', '10'],
+    ['D(symbol(nm)^2 + 3 * symbol(nm), x)', '13'],
+    ['jacobianMatrix([symbol(nm)^2, y], [x, y])', '[[10,0],[0,1]]'],
     ['integrate(symbol(nm)^2, (x, 0, 1))', '1/3'],
     ['integrate(symbol(nm)^2, (symbol(nm), 0, 1))', '1/3'],
     ['limit(symbol(nm) + 1, x, 2)', '3'],
     ['limit(symbol(nm) + 1, symbol(nm), 2)', '3'],
     ['solve(symbol(nm)^2 = 4, x)', '[2,-2]'],
     ['solve(symbol(nm)^2 = 4, [symbol(nm)])', '[2,-2]'],
-    ['series(exp(symbol(nm)), x, 0, 2)', '1 + x + 1/2 * x^2 + BigO(x^3)'],
-    ['D(sum(symbol(nm)^k, k in 1..2), x)', '2x + 1'],
-    ['f(nm: string) = D(symbol(nm)^2, x)\nf("x")', '2x'],
+    ['series(exp(symbol(nm)), x, 0, 2)', '37/2 + BigO(125)'],
+    ['D(sum(symbol(nm)^k, k in 1..2), x)', '11'],
+    ['f(nm: string) = D(symbol(nm)^2, x)\nf("x")', '10'],
   ])('with `x = 5` and `nm = "x"`, %s is %s', (source, expected) => {
     expect(run(`let x = 5\nlet nm = "x"\n${source}`)).toBe(expected);
   });
@@ -347,23 +348,19 @@ describe('CE-3669: the value of a symbol whose name the program computes', () =>
     ce.assign('nm', ce.string('x'));
     ce.assign('x', 5);
     const derivative = ce.expr(['D', ['Power', ['Symbol', 'nm'], 2], 'x']);
-    expect(derivative.evaluate().json).toEqual(['Multiply', 2, 'x']);
-    expect((await derivative.evaluateAsync()).json).toEqual([
-      'Multiply',
-      2,
-      'x',
-    ]);
+    expect(derivative.evaluate().json).toBe(10);
+    expect((await derivative.evaluateAsync()).json).toBe(10);
   });
 
   // The request has the form `Evaluate(Symbol(nm))`, which a copy keeps: an
   // escape that the program writes is the same request.
   test('an `evaluate` written in the formula gives the name', () => {
     expect(run('let x = 5\nlet nm = "x"\nD(evaluate(symbol(nm))^2, x)')).toBe(
-      '2x'
+      '10'
     );
     expect(
       run('let x = 5\nlet nm = "x"\nD(symbol(nm)^2, evaluate(symbol(nm)))')
-    ).toBe('2x');
+    ).toBe('10');
   });
 
   test('a copy of the formula reads the name', () => {
@@ -375,15 +372,11 @@ describe('CE-3669: the value of a symbol whose name the program computes', () =>
       ['Multiply', 'a', ['Power', ['Symbol', 'nm'], 2]],
       'x',
     ]);
-    const expected = ['Multiply', 2, 'a', 'x'];
+    const expected = ['Multiply', 10, 'a'];
     expect(derivative.evaluate().json).toEqual(expected);
     expect(derivative.structural.evaluate().json).toEqual(expected);
     expect(ce.box(derivative.json).evaluate().json).toEqual(expected);
-    expect(derivative.subs({ a: 3 }).evaluate().json).toEqual([
-      'Multiply',
-      6,
-      'x',
-    ]);
+    expect(derivative.subs({ a: 3 }).evaluate().json).toBe(30);
     const solve = ce.expr([
       'Solve',
       ['Equal', ['Multiply', 'a', ['Power', ['Symbol', 'nm'], 2]], 4],
@@ -397,21 +390,17 @@ describe('CE-3669: the value of a symbol whose name the program computes', () =>
     ce.assign('nm', ce.string('x'));
     ce.assign('x', 5);
     const call = ce.expr(['Symbol', 'nm']);
-    expect(ce.expr(['D', ['Power', call, 2], 'x']).evaluate().json).toEqual([
-      'Multiply',
-      2,
-      'x',
-    ]);
+    expect(ce.expr(['D', ['Power', call, 2], 'x']).evaluate().json).toBe(10);
     expect(ce.expr(['Hold', ['Evaluate', call]]).evaluate().json).toEqual([
       'Hold',
       5,
     ]);
   });
 
-  test('a coefficient of the formula stays a symbol', () => {
+  test('a coefficient of the formula has its value', () => {
     expect(
       run('let a = 3\nlet nm = "a"\nD(evaluate(symbol(nm)) * x^2, x)')
-    ).toBe('2a * x');
+    ).toBe('6x');
   });
 
   test.each([
@@ -419,7 +408,7 @@ describe('CE-3669: the value of a symbol whose name the program computes', () =>
     ['let x = 5\nlet nm = "x"\nsolve(x^2 = 4, [...[symbol(nm)]])', '[2,-2]'],
     [
       'let x = 5\nlet nm = "x"\njacobianMatrix([x^2], ...[symbol(nm)])',
-      '[[2x]]',
+      '[[10]]',
     ],
   ])(
     'a spread list of variables holds the symbols: %s is %s',
@@ -461,13 +450,14 @@ describe('CE-3669: the value of a symbol whose name the program computes', () =>
 
   test('a name that reads an index of a sum that is written out', () => {
     expect(run('let x1 = 5\nD(sum(symbol("x{k}")^2, k in 1..3), x1)')).toBe(
-      '2 * "x1"'
+      '10'
     );
   });
 });
 
-// A formula operator stays unevaluated while its formula holds a `Symbol`
-// call that computes its name: its rules would read the call as a constant.
+// The formula is evaluated before the operator looks for its variable, so a name
+// that a function, a block or a sum computes is known. An operator stays
+// unevaluated when a computed name is left in the formula.
 describe('CE-3671: a formula that gets a variable from a computed name', () => {
   /** The operator of the value of `source`, which has no diagnostic. */
   const operatorOf = (source: string): string => {
@@ -477,28 +467,9 @@ describe('CE-3671: a formula that gets a variable from a computed name', () => {
   };
 
   test.each([
-    // The name comes through a function of the program.
-    ['v(k) = symbol("x{k}")\nD(v(1)^2 + v(2), x1)', 'D'],
-    ['v(k) = symbol("x{k}")\nintegrate(v(1)^2, (x1, 0, 1))', 'Integrate'],
-    ['v(k) = symbol("x{k}")\nlimit(v(1) + 1, x1, 2)', 'Limit'],
-    ['v(k) = symbol("x{k}")\nsolve(v(1)^2 = 4, x1)', 'Solve'],
-    // The call is in a block of several statements.
-    ['let nm = "x"\nD(do { let w = 2; symbol(nm)^w }, x)', 'D'],
-    [
-      'let nm = "x"\nintegrate(do { let w = 2; symbol(nm)^w }, (x, 0, 1))',
-      'Integrate',
-    ],
-    // An operator that binds an index by name, and `Residue`.
-    ['let k = 1\nlimit(table(symbol("x{k}") + 1, (k, 1, 2)), x1, 3)', 'Limit'],
     ['let nm = "z"\nresidue(1 / symbol(nm), z, 0)', 'Residue'],
-    // A name that reads the index of a sum whose bounds are not integer
-    // literals, or that has more terms than are written out (CE-3667).
-    ['let n = 3\nD(sum(symbol("x{k}")^2, k in 1..n), x1)', 'D'],
+    // A sum of more than 1000 terms is not written out (CE-3667).
     ['D(sum(symbol("x{k}")^2, k in 1..1001), x1)', 'D'],
-    // Nested sums share the limit of 1000 terms.
-    ['D(sum(sum(symbol("x{k}{j}"), k in 1..200), j in 1..200), x11)', 'D'],
-    // The index is the first part of the name, which gives its own name.
-    ['D(sum(symbol(k, "x")^2, k in 1..2), kx)', 'D'],
     // The operator form of the derivative, and the numeric operators.
     ['v(k) = symbol("x{k}")\ng(x1) = v(1)^2\nDerivative(g)(3)', 'Apply'],
     ['let nm = "x"\nDerivative((x) => symbol(nm)^2)(3)', 'Apply'],
@@ -508,28 +479,53 @@ describe('CE-3671: a formula that gets a variable from a computed name', () => {
     expect(operatorOf(source)).toBe(operator);
   });
 
-  // A block of one statement is that statement, so the name is known before the
-  // operator binds its variable (CE-4535).
+  test.each([
+    // The name comes through a function of the program.
+    ['v(k) = symbol("x{k}")\nD(v(1)^2 + v(2), x1)', '2 * "x1"'],
+    ['v(k) = symbol("x{k}")\nintegrate(v(1)^2, (x1, 0, 1))', '1/3'],
+    ['v(k) = symbol("x{k}")\nlimit(v(1) + 1, x1, 2)', '3'],
+    ['v(k) = symbol("x{k}")\nsolve(v(1)^2 = 4, x1)', '[2,-2]'],
+    // The call is in a block of several statements.
+    ['let nm = "x"\nD(do { let w = 2; symbol(nm)^w }, x)', '2x'],
+    [
+      'let nm = "x"\nintegrate(do { let w = 2; symbol(nm)^w }, (x, 0, 1))',
+      '1/3',
+    ],
+    // An operator that binds an index by name.
+    [
+      'let k = 1\nlimit(table(symbol("x{k}") + 1, (k, 1, 2)), x1, 3)',
+      '[4,"x2" + 1]',
+    ],
+    // The bound of the sum has a value.
+    ['let n = 3\nD(sum(symbol("x{k}")^2, k in 1..n), x1)', '2 * "x1"'],
+    ['D(sum(sum(symbol("x{k}{j}"), k in 1..200), j in 1..200), x11)', '1'],
+  ])('%s is %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  // `later` is the value when `x` is 5.
   test.each([
     [
       'D(if a > 0 { symbol(nm)^2 } else { symbol(nm)^3 }, x)',
       'If(0 < a, 2x, 3x^2)',
+      'If(0 < a, 2x, 3x^2)',
     ],
-    ['D(do { symbol(nm)^2 }, x)', '2x'],
-    ['integrate(do { symbol(nm)^2 }, (x, 0, 1))', '1/3'],
+    ['D(do { symbol(nm)^2 }, x)', '2x', '10'],
+    ['integrate(do { symbol(nm)^2 }, (x, 0, 1))', '1/3', '1/3'],
     [
       'series(do { exp(symbol(nm)) }, x, 0, 2)',
       '1 + x + 1/2 * x^2 + BigO(x^3)',
+      '37/2 + BigO(125)',
     ],
-    ['jacobianMatrix([do { symbol(nm)^2 }], [x])', '[[2x]]'],
+    ['jacobianMatrix([do { symbol(nm)^2 }], [x])', '[[2x]]', '[[10]]'],
     // The name reads the index of a sum that is written out.
-    ['D(sum(do { symbol("x{k}")^2 }, k in 1..2), x1)', '2 * "x1"'],
-  ])('in a block of one statement, %s is %s', (source, expected) => {
+    ['D(sum(do { symbol("x{k}")^2 }, k in 1..2), x1)', '2 * "x1"', '2 * "x1"'],
+  ])('in a block of one statement, %s is %s', (source, expected, later) => {
     expect(run(`let nm = "x"\n${source}`)).toBe(expected);
-    expect(run(`let x = 5\nlet nm = "x"\n${source}`)).toBe(expected);
+    expect(run(`let x = 5\nlet nm = "x"\n${source}`)).toBe(later);
   });
 
-  test('the asynchronous evaluation stays unevaluated too', async () => {
+  test('the asynchronous evaluation reads the name in a block', async () => {
     const ce = new ComputeEngine();
     ce.assign('nm', ce.string('x'));
     const derivative = ce.expr([
@@ -541,8 +537,9 @@ describe('CE-3671: a formula that gets a variable from a computed name', () => {
       ],
       'x',
     ]);
-    expect(derivative.evaluate().operator).toBe('D');
-    expect((await derivative.evaluateAsync()).operator).toBe('D');
+    const expected = ['Multiply', 2, 'x'];
+    expect(derivative.evaluate().json).toEqual(expected);
+    expect((await derivative.evaluateAsync()).json).toEqual(expected);
   });
 
   test('a derivative of order 0 is the function', () => {
@@ -591,8 +588,6 @@ describe('CE-3667: a sum of variables whose names the program computes', () => {
     // Two indices, and an inner sum that binds the index of the outer one.
     ['D(sum(symbol("x{k}")^2, k in 1..2, j in 1..3), x1)', '6 * "x1"'],
     ['D(sum(sum(symbol("x{k}"), k in 1..2), k in 1..2), x1)', '2'],
-    // The variable of the derivative is not the value of the caller.
-    ['let x1 = 5\nD(sum(symbol("x{k}")^2, k in 1..3), x1)', '2 * "x1"'],
   ])('%s is %s', (source, expected) => {
     expect(run(source)).toBe(expected);
   });

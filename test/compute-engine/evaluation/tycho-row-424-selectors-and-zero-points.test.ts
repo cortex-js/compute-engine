@@ -378,11 +378,8 @@ describe('the derivative of an element selector is the selector of the derivativ
   });
 
   test('At of a dictionary or a record by a key is not a selection by position', () => {
-    // `At` of a dictionary with a constant key read the dictionary as a
-    // constant (its `has()` tests a key, not a symbol) and gave `0`, where
-    // the value is `u²`. The rules of a selection decline, and the
-    // entry can be requested explicitly (CE-2386). `Record` is not
-    // an operator, so a read of it has no entry: the derivative declines.
+    // The formula is evaluated: `At` of a dictionary is the entry `u²`. `Record`
+    // is not an operator, so a read of it has no entry: the derivative declines.
     const ce = engine();
     const dict = [
       'Dictionary',
@@ -396,14 +393,9 @@ describe('the derivative of an element selector is the selector of the derivativ
     ];
     const d = (container: unknown, key: string) =>
       ce.box(['D', ['At', container, { str: key }], 'u'] as never).evaluate();
-    expect(d(dict, 'b').operator).toBe('D');
-    const read = (key: string) =>
-      ce.box(['D', ['Evaluate', ['At', dict, { str: key }]], 'u'] as never)
-        .evaluate().json;
-    expect(read('b')).toEqual(['Multiply', 2, 'u']);
+    expect(d(dict, 'b').json).toEqual(['Multiply', 2, 'u']);
     // A key that the dictionary does not have
-    expect(d(dict, 'c').operator).toBe('D');
-    expect(read('c')).toBe('NaN');
+    expect(d(dict, 'c').json).toBe('NaN');
     expect(d(record, 'b').operator).toBe('D');
     // A constant dictionary
     expect(

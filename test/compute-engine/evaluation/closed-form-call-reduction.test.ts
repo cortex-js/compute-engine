@@ -73,14 +73,10 @@ describe('A determinant in a held operand (MathJSON)', () => {
     ]);
   });
 
-  test('an assigned value of the variable is not substituted', () => {
+  test('the derivative is taken at the value of the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
-    expect(evaluate(ce, ['D', DET, 'x'])).toEqual([
-      'Add',
-      ['Multiply', 2, 'x'],
-      -4,
-    ]);
+    expect(evaluate(ce, ['D', DET, 'x'])).toEqual(6);
     expect(evaluate(ce, ['Solve', ['Equal', DET, 0], 'x'])).toEqual([
       'List',
       3,
@@ -109,7 +105,7 @@ describe('A call with no closed form stays as it is', () => {
     ).toEqual(['Add', ['Multiply', 'y', ['Max', 'y', 1]], ['Max', 'y', 1]]);
   });
 
-  test('D does not differentiate the closed form of Norm', () => {
+  test('D does not differentiate the Abs of a complex element of a Norm', () => {
     // The closed form holds `Abs` of each element, and the rule of `Abs`
     // takes its argument as real: for `sin(x) + i` it would give `i` at 0,
     // where the derivative is 0.
@@ -118,14 +114,14 @@ describe('A call with no closed form stays as it is', () => {
       ['List', ['Add', ['Sin', 'x'], 'ImaginaryUnit'], 2],
       1,
     ];
-    expect(ce.expr(['D', norm, 'x'] as never).evaluate().operator).toBe('D');
-    // A Norm inside a Sum is evaluated with the Sum: the guard reads the
-    // closed form, not the operator of the call.
-    expect(
-      ce.expr(['D', ['Sum', ['List', norm, 'x']], 'x'] as never).evaluate()
-        .operator
-    ).toBe('D');
-    // An Abs of the call does not let the Abs of the closed form through.
+    const text = (expr: unknown) =>
+      ce
+        .expr(['D', expr, 'x'] as never)
+        .evaluate()
+        .toString();
+    expect(text(norm)).toBe('D(|sin(x) + i|, x)');
+    expect(text(['Sum', ['List', norm, 'x']])).toBe('D(|sin(x) + i|, x) + 1');
+    // The other part is differentiated.
     const mixed = [
       'Norm',
       [
@@ -135,7 +131,7 @@ describe('A call with no closed form stays as it is', () => {
       ],
       1,
     ];
-    expect(ce.expr(['D', mixed, 'x'] as never).evaluate().operator).toBe('D');
+    expect(text(mixed)).toBe('Sign(x + 1) + D(|sin(x) + i|, x)');
   });
 
   test('Mean of symbols', () => {
@@ -266,14 +262,10 @@ describe('A cell that is the bare variable of D', () => {
     ]);
   });
 
-  test('an assigned value of the variable is not substituted', () => {
+  test('the derivative is taken at the value of the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
-    expect(evaluate(ce, ['D', ['Determinant', X_MATRIX], 'x'])).toEqual([
-      'Multiply',
-      2,
-      'x',
-    ]);
+    expect(evaluate(ce, ['D', ['Determinant', X_MATRIX], 'x'])).toEqual(10);
   });
 
   test('a name of the scalar variable that the call uses is not taken', () => {

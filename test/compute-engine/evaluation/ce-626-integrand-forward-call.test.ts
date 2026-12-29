@@ -85,9 +85,7 @@ describe('CE-626: a call in an integrand made before its function exists', () =>
     const ce = new ComputeEngine();
     const F = ce.parse('x \\mapsto q(x)');
     ce.parse('q(t) \\coloneq 10t').evaluate();
-    expect(ce.function('Apply', [F, ce.number(2)]).evaluate().json).toEqual(
-      20
-    );
+    expect(ce.function('Apply', [F, ce.number(2)]).evaluate().json).toEqual(20);
   });
 
   for (const route of ['parse', 'box'] as const) {
@@ -157,10 +155,7 @@ describe('CE-626: a call in an integrand made before its function exists', () =>
     ce.pushScope();
     ce.declare('g', 'function');
     ce.assign('g', ce.expr(['Function', 100, 't']));
-    const interpreted = ce
-      .function('Apply', [F, ce.number(0.5)])
-      .evaluate()
-      .re;
+    const interpreted = ce.function('Apply', [F, ce.number(0.5)]).evaluate().re;
     expect(interpreted).toBeCloseTo(1, 12);
     const compiled = implicitCompile(ce, F, 'test');
     if (compiled?.success)
@@ -172,16 +167,14 @@ describe('CE-626: a call in an integrand made before its function exists', () =>
     ce.popScope();
   });
 
-  test('an unknown data symbol of the integrand keeps its behavior', () => {
+  test('a data symbol of the integrand has its value', () => {
     // `a` is a free coefficient: it is declared in the scope the integral is
-    // written in. A symbolic integral keeps it, while quadrature reads it.
+    // written in.
     const ce = new ComputeEngine();
     const I = ce.parse('\\int_0^1 a x\\,dx');
     expect(I.evaluate().json).toEqual(['Multiply', ['Rational', 1, 2], 'a']);
     ce.assign('a', 3);
-    expect(I.evaluate().json).toEqual(['Multiply', ['Rational', 1, 2], 'a']);
-    expect(ce.parse('\\int_0^1 \\operatorname{Evaluate}(a) x\\,dx').evaluate().json)
-      .toEqual(['Rational', 3, 2]);
+    expect(I.evaluate().json).toEqual(['Rational', 3, 2]);
     expect(I.N().re).toBeCloseTo(1.5, 12);
   });
 });

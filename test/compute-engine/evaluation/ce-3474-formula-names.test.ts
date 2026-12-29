@@ -78,7 +78,7 @@ describe('CE-3474: an unsolved equation takes the values of its scope', () => {
     [
       'a Jacobian',
       `function f(a) { ${branch('JacobianMatrix([a*x, y], [x, y])')} }\nf(2)`,
-      'If(0 < u, {JacobianMatrix([Evaluate(2) * x,y], [x,y])}, {0})',
+      'If(0 < u, {JacobianMatrix([2x,y], [x,y])}, {0})',
     ],
   ])('%s', (_, source, expected) => {
     expect(printed(source)).toBe(expected);
@@ -157,15 +157,47 @@ describe('CE-3478: a subscript reads the index of the sum around a formula', () 
 
 describe('CE-3482: a formula with a pending request takes the values', () => {
   test.each([
-    ['a symbolic order', `function f(a, n) { ${branch('D(a*x^5, [x, n])')} }\nf(2, 3)`, 120],
-    ['the variable is a parameter', `function f(x, n) { ${branch('D(x^5, [x, n])')} }\nf(2, 3)`, 240],
-    ['the argument holds the variable', `function f(a, n) { ${branch('D(a*x^5, [x, n])')} }\nf(x, 3)`, 120],
-    ['an inner derivative', `function f(a, n) { ${branch('D(D(a*x^5, x), [x, n])')} }\nf(2, 2)`, 120],
-    ['a variable that a request supplies', `function f(a, v) { ${branch('D(a*x^5, evaluate(v))')} }\nf(2, x)`, 10],
-    ['an integral', `function f(a, b) { ${branch('integrate(max(a, evaluate(b)*sin(x)), (x, 0, 1))')} }\nf(4, 3)`, 4],
+    [
+      'a symbolic order',
+      `function f(a, n) { ${branch('D(a*x^5, [x, n])')} }\nf(2, 3)`,
+      120,
+    ],
+    [
+      'the variable is a parameter',
+      `function f(x, n) { ${branch('D(x^5, [x, n])')} }\nf(2, 3)`,
+      240,
+    ],
+    [
+      'the argument holds the variable',
+      `function f(a, n) { ${branch('D(a*x^5, [x, n])')} }\nf(x, 3)`,
+      120,
+    ],
+    [
+      'an inner derivative',
+      `function f(a, n) { ${branch('D(D(a*x^5, x), [x, n])')} }\nf(2, 2)`,
+      120,
+    ],
+    [
+      'a variable that a request supplies',
+      `function f(a, v) { ${branch('D(a*x^5, evaluate(v))')} }\nf(2, x)`,
+      10,
+    ],
+    [
+      'an integral',
+      `function f(a, b) { ${branch('integrate(max(a, evaluate(b)*sin(x)), (x, 0, 1))')} }\nf(4, 3)`,
+      4,
+    ],
     ['a sum', `sum(${branch('D(m*x^5, [x, m])')}, (m, 1, 2))`, 45],
-    ['a comprehension', `[${branch('D(m*x^5, [x, m])')} for m in [1, 2]][2]`, 40],
-    ['a stored local', `do { let k = 2; let n = 3; let r = ${branch('D(k*x^5, [x, n])')}; k = 7; n = 1; r }`, 120],
+    [
+      'a comprehension',
+      `[${branch('D(m*x^5, [x, m])')} for m in [1, 2]][2]`,
+      40,
+    ],
+    [
+      'a stored local',
+      `do { let k = 2; let n = 3; let r = ${branch('D(k*x^5, [x, n])')}; k = 7; n = 1; r }`,
+      120,
+    ],
     [
       'a called parameter',
       `function f(g, n) { ${branch('D(g(x)*x, [x, n])')} }\nf(t => t*x, 1)`,
@@ -192,10 +224,13 @@ describe('CE-3482: a formula with a pending request takes the values', () => {
     ['D(a*D(x^5, [x, 2]), [x, n])', 640],
     ['D(a*integrate(x^2, x), [x, n])', 32 / 3],
     ['D(a*integrate(x^2, (x, 0, x)), [x, n])', 32 / 3],
-  ])('an inserted variable in the nested formula of %s', (formula, expected) => {
-    const source = `function f(a, n) { ${branch(formula)} }\nf(x, 1)`;
-    expect(later(source, { x: 2 }).re).toBeCloseTo(expected, 8);
-  });
+  ])(
+    'an inserted variable in the nested formula of %s',
+    (formula, expected) => {
+      const source = `function f(a, n) { ${branch(formula)} }\nf(x, 1)`;
+      expect(later(source, { x: 2 }).re).toBeCloseTo(expected, 8);
+    }
+  );
 
   test('the unknown of a nested solver is not a parameter', () => {
     const source = `function f(x, n) { ${branch('D(solve(x^2 == t, x)[1], [t, n])')} }\nf(3, 1)`;
@@ -241,7 +276,10 @@ describe('CE-3484: a formula that is one local', () => {
 describe('CE-3476: an assignment in a loop stores the loop variable', () => {
   test.each([
     ['a for loop', `for m in [1, 2] { r = [...r, ${I('m')}] }`],
-    ['a nested loop', `for m in [1, 2] { for n in [0] { r = [...r, ${I('m + n')}] } }`],
+    [
+      'a nested loop',
+      `for m in [1, 2] { for n in [0] { r = [...r, ${I('m + n')}] } }`,
+    ],
   ])('%s', (_, loop) => {
     const { ce, value } = run(`let r = []\n${loop}\nr`);
     ce.assign('w', 1);
@@ -257,13 +295,14 @@ describe('CE-3476: an assignment in a loop stores the loop variable', () => {
   });
 });
 
-describe('CE-3486: a function passed as an argument keeps its x', () => {
+// The function is called when `x` has no value: an `x` in its value is the variable.
+describe('CE-3486: a function passed as an argument is called in the formula', () => {
   test.each([
-    [I('g(x)'), 5.5],
-    ['integrate(g(x), (x, 0, 1))', 5.5],
-    ['integrate(g(x), x)', 37.5],
-    ['D(g(x)*x, x)', 15],
-    ['limit(g(x) + 1, x, 0)', 6],
+    [I('g(x)'), 1],
+    ['integrate(g(x), (x, 0, 1))', 1],
+    ['integrate(g(x), x)', 25],
+    ['D(g(x)*x, x)', 20],
+    ['limit(g(x) + 1, x, 0)', 1],
   ])('%s', (formula, expected) => {
     const source = `function f(g) { ${formula} }\nf(t => t + x)`;
     expect(later(source, { x: 5, w: 1 }).re).toBeCloseTo(expected, 8);

@@ -2,15 +2,12 @@ import { ComputeEngine, factorDetailed } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil';
 import type { OperatorDefinition } from '../../../src/compute-engine/global-types';
 
-// CE-2728. `Solve`, `NSolve`, `Integrate` and `Limit` hold their operand and
-// have no rule for an operator that the host declares with a JavaScript
-// `evaluate` handler: the expression that such a call stands for is known
-// only to the handler. A notebook declares `Out(n)` as "the value of cell
-// n". These operators read the value of such a call before they work, as
-// they read the value of a symbol (`p := 3x^2 - 2x - 4`, then
-// `Solve(p, x)`), when the call is pure and has no symbol in its operands
-// (`reduceHostCall()` in boxed-expression/utils.ts). Every other call of a
-// host operator stays as it is: the second and third groups give the cases.
+// CE-2728. `Solve`, `Integrate`, `Limit`, `D` and `Series` evaluate a formula with
+// no value for the variable that they name, before they work on it
+// (`docs/SCOPING-MODEL.md`, "Operators that expect a function"). A call of an
+// operator that the host declares with a JavaScript `evaluate` handler is a part
+// of the formula: its handler runs once. A notebook declares `Out(n)` as "the
+// value of cell n".
 
 const ROOTS = [
   'List',
@@ -142,25 +139,36 @@ describe('a call of a host operator with no symbol in its operands', () => {
   });
 });
 
-describe('a call of a host operator with a symbol in its operands stays as it is', () => {
-  // `Halve(x)` evaluates to `NaN`: `Solve` of that value is `[]`, and the
-  // integral is `NaN`.
-  test('a handler that gives NaN for a symbol', () => {
+describe('a call of a host operator with a symbol in its operands', () => {
+  // `Halve(x)` evaluates to `NaN`, and the value `[]` of `Solve` would state that
+  // the equation has no solution.
+  test('Solve of a handler that gives NaN for a symbol stays as it is', () => {
     const ce = numericEngine();
     const solve = ['Solve', ['Equal', ['Halve', 'x'], 1], 'x'];
     expect(ce.box(solve as never).evaluate().json).toEqual(solve);
-    expect(ce.box(['Integrate', ['Halve', 'x'], 'x']).evaluate().operator).toBe(
-      'Integrate'
-    );
-    expect(ce.box(['Limit', ['Halve', 'x'], 'x', 4]).evaluate().json).toEqual(
-      2
-    );
   });
 
   test('a handler that accepts a symbol', () => {
     const ce = numericEngine();
     const solve = ['Solve', ['Equal', ['Twice', 'x'], 4], 'x'];
-    expect(ce.box(solve as never).evaluate().json).toEqual(solve);
+    expect(ce.box(solve as never).evaluate().json).toEqual(['List', 2]);
+  });
+
+  // A function is sampled at numbers.
+  test.each([
+    ['Limit', ['Limit', ['Function', ['Halve', 'x'], 'x'], 4], 2],
+    ['Integrate', ['Integrate', ['Function', ['Halve', 'x'], 'x'], 0, 1], 0.25],
+    [
+      'NIntegrate',
+      ['NIntegrate', ['Function', ['Halve', 'x'], 'x'], 0, 1],
+      0.25,
+    ],
+  ])('%s of a function that calls a numeric handler', (_, expr, expected) => {
+    const value = numericEngine()
+      .box(expr as never)
+      .N();
+    const number = value.operator === 'Measurement' ? value.op1.re : value.re;
+    expect(number).toBeCloseTo(expected as number, 10);
   });
 
   // The index `k` has a value only while the sum is evaluated.
@@ -182,13 +190,18 @@ describe('a call of a host operator with a symbol in its operands stays as it is
       ['Twice', 'a'],
     ];
     expect(
-      ce.box(['Integrate', ['Multiply', 'x', ['Evaluate', block]], 'x'] as never).evaluate()
-        .json
+      ce
+        .box([
+          'Integrate',
+          ['Multiply', 'x', ['Evaluate', block]],
+          'x',
+        ] as never)
+        .evaluate().json
     ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
   });
 });
 
-describe('a call of a host operator that stays as it is for another reason', () => {
+describe('a call of a host operator with an error, a NaN or an effect', () => {
   test('a handler that gives NaN', () => {
     const ce = new ComputeEngine();
     ce.declare('Undefined', {
@@ -205,9 +218,8 @@ describe('a call of a host operator that stays as it is for another reason', () 
       signature: '(number) -> number',
       evaluate: (_ops, { engine }) => engine.error('incompatible-type'),
     });
-    const solve = ['Solve', ['Equal', ['Bad', 1], 4], 'x'];
-    expect(ce.box(solve as never).evaluate().json).toEqual(solve);
-    // An error in a coefficient is not proof of no solution (CE-2768).
+    // An error in a coefficient is not proof of no solution (CE-2768): it is the
+    // value of the call.
     const equation = ce.box(['Equal', ['Add', 'x', ['Bad', 1]], 4]);
     expect(equation.solve('x')).toBeNull();
     expect(
@@ -218,56 +230,63 @@ describe('a call of a host operator that stays as it is for another reason', () 
       ce.box(['Solve', ['Equal', ['Multiply', 'x', ['Bad', 1]], 4], 'x']),
       ce.parse('\\operatorname{Solve}(x + \\operatorname{Bad}(1) = 4, x)'),
     ]) {
-      expect(expr.evaluate().operator).toBe('Solve');
+      expect(expr.evaluate().operator).toBe('Error');
     }
-    expect(ce.box(['Integrate', ['Bad', 1], 'x']).evaluate().json).toEqual([
-      'Multiply',
-      'x',
-      ['Bad', 1],
-    ]);
+    expect(ce.box(['Integrate', ['Bad', 1], 'x']).evaluate().operator).toBe(
+      'Error'
+    );
   });
 
-  test('an operator that is not pure', () => {
-    const pure = engine();
-    const impure = engine({ pure: false });
-    const solve = ['Solve', ['Out', 2], 'x'];
-    expect(pure.ce.box(solve as never).evaluate().json).toEqual(ROOTS);
-    expect(impure.ce.box(solve as never).evaluate().json).toEqual(solve);
-  });
-
-  // CE-3001. `D`, `Integrate`, `Solve` and `Limit` stay unevaluated when
-  // their operand calls an operator that is not pure, and do not run its
-  // handler, as `Expand` does.
+  // CE-3001. The formula is evaluated once.
+  const CUBIC = [
+    'Add',
+    ['Multiply', 9, ['Power', 'x', 2]],
+    ['Multiply', -4, 'x'],
+    -4,
+  ];
   test.each([
-    [['D', ['Multiply', 'x', ['Out', 2]], 'x']],
-    [['Integrate', ['Multiply', ['Out', 2], 'x'], 'x']],
-    [['Integrate', ['Out', 2], ['Limits', 'x', 0, 1]]],
-    [['Solve', ['Add', ['Out', 2], -4], 'x']],
-    [['Limit', ['Function', ['Add', ['Out', 2], 'x'], 'x'], 0]],
-  ])('an operator that is not pure in %j', (expr) => {
-    const { ce, calls } = engine({ pure: false });
-    // An unsolved `Solve` holds its equation in canonical form.
-    const boxed = ce.box(expr as never);
-    const unevaluated = ce.function(boxed.operator, [
-      boxed.op1.canonical,
-      ...boxed.ops!.slice(1),
-    ]).json;
-    expect(boxed.evaluate().json).toEqual(unevaluated);
-    expect(boxed.N().json).toEqual(unevaluated);
-    expect(calls.n).toBe(0);
-  });
-
-  test('a user function that calls an operator that is not pure', () => {
+    [['Solve', ['Out', 2], 'x'], ROOTS],
+    [
+      ['Solve', ['Add', ['Out', 2], -4], 'x'],
+      ['List', 2, ['Rational', -4, 3]],
+    ],
+    [['D', ['Multiply', 'x', ['Out', 2]], 'x'], CUBIC],
+    [['Integrate', ['Out', 2], ['Limits', 'x', 0, 1]], -4],
+    [['Limit', ['Out', 2], 'x', 1], -3],
+    [
+      ['Solve', ['Simplify', ['Add', 'x', ['Out', 2]]], 'x'],
+      ['List', ['Rational', 4, 3], -1],
+    ],
+    // Through a user function, the value of a symbol and a dictionary.
+    [['D', ['h', 'x'], 'x'], CUBIC],
+    [['D', 'G', 'x'], CUBIC],
+    [
+      [
+        'D',
+        [
+          'Field',
+          ['Dictionary', ['Tuple', "'value'", ['Multiply', 'x', ['Out', 2]]]],
+          "'value'",
+        ],
+        'x',
+      ],
+      CUBIC,
+    ],
+  ])('an operator that is not pure in %j', (expr, expected) => {
     const { ce, calls } = engine({ pure: false });
     ce.assign('h', ce.box(['Function', ['Multiply', 't', ['Out', 2]], 't']));
-    for (const expr of [
-      ['D', ['h', 'x'], 'x'],
-      ['Integrate', ['h', 'x'], 'x'],
-      ['Solve', ['Add', ['h', 'x'], -4], 'x'],
-    ]) {
-      const boxed = ce.box(expr as never);
-      expect(boxed.evaluate().json).toEqual(boxed.json);
-    }
+    ce.assign('G', ce.box(['Multiply', 'x', ['Out', 2]]));
+    calls.n = 0;
+    expect(ce.box(expr as never).evaluate().json).toEqual(expected);
+    expect(calls.n).toBe(1);
+  });
+
+  // A function has no closed form when its body has an effect.
+  test('a limit of a function that calls an operator that is not pure', () => {
+    const { ce, calls } = engine({ pure: false });
+    const limit = ['Limit', ['Function', ['Add', ['Out', 2], 'x'], 'x'], 0];
+    expect(ce.box(limit as never).evaluate().operator).toBe('Limit');
+    expect(ce.box(limit as never).N().operator).toBe('Limit');
     expect(calls.n).toBe(0);
   });
 
@@ -294,76 +313,20 @@ describe('a call of a host operator that stays as it is for another reason', () 
     expect(calls.n).toBe(0);
   });
 
-  // The domain of a spec `Element(x, domain)` is not an unknown: a name in
-  // it is read, in the equation and in the domain.
-  test('the domain of a Solve spec is read', () => {
-    const { ce, calls } = engine({ pure: false });
-    ce.assign('a', ce.box(['Out', 2]));
-    for (const eq of [
-      ['Equal', 'x', 'a'],
-      ['Equal', 'x', 3],
-    ]) {
-      const solve = ce.box([
-        'Solve',
-        eq,
-        ['Element', 'x', ['Interval', 'a', 5]],
-      ] as never);
-      expect(solve.evaluate().operator).toBe('Solve');
-    }
-    expect(calls.n).toBe(0);
-  });
-
-  test('an operator that is not pure, from LaTeX', () => {
-    const { ce, calls } = engine({ pure: false });
-    for (const latex of [
-      '\\operatorname{Solve}(\\operatorname{Out}(2) - 4, x)',
-      '\\int_0^1 x\\operatorname{Out}(2)\\,dx',
-    ]) {
-      const expr = ce.parse(latex);
-      expect(expr.evaluate().operator).toBe(expr.operator);
-    }
-    expect(calls.n).toBe(0);
-  });
-
-  test('a symbol whose value calls an operator that is not pure', () => {
-    const { ce, calls } = engine({ pure: false });
-    ce.assign('G', ce.box(['Multiply', 'x', ['Out', 2]]));
-    expect(ce.box(['D', 'G', 'x']).evaluate().operator).toBe('D');
-    expect(ce.box(['Integrate', ['Multiply', 'G', 'x'], 'x']).evaluate().json)
-      .toEqual(['Multiply', ['Rational', 1, 2], 'G', ['Power', 'x', 2]]);
-    const solve = ce.box(['Solve', ['Add', 'G', -4], 'x']);
-    expect(solve.evaluate().json).toEqual(solve.json);
-    expect(calls.n).toBe(0);
-  });
-
-  test('a call that is not pure in a held operand', () => {
-    const { ce, calls } = engine({ pure: false });
-    const solve = ce.box([
-      'Solve',
-      ['Simplify', ['Add', 'x', ['Out', 2]]],
-      'x',
-    ] as never);
-    expect(solve.evaluate().operator).toBe('Solve');
-    expect(calls.n).toBe(0);
-  });
-
   test('the value of the variable is not read', () => {
     const { ce, calls } = engine({ pure: false });
     ce.assign('y', ce.box(['Multiply', 2, ['Out', 2]]));
     const solve = ce.box(['Solve', ['Add', 'y', -2], 'y'] as never);
     expect(solve.evaluate().json).toEqual(['List', 2]);
     const derivative = ce.box(['D', ['Power', 'y', 2], 'y'] as never);
-    expect(derivative.evaluate().json).toEqual(['Multiply', 2, 'y']);
     expect(calls.n).toBe(0);
-  });
-
-  test('a value in a dictionary that calls an operator that is not pure', () => {
-    const { ce, calls } = engine({ pure: false });
-    const value = ['Multiply', 'x', ['Out', 2]];
-    const dict = ['Dictionary', ['Tuple', "'value'", value]];
-    const d = ce.box(['D', ['Field', dict, "'value'"], 'x'] as never);
-    expect(d.evaluate().operator).toBe('D');
-    expect(calls.n).toBe(0);
+    // The derivative `2y` is taken at the value of `y`.
+    expect(derivative.evaluate().json).toEqual([
+      'Multiply',
+      4,
+      ['Add', ['Multiply', 3, ['Power', 'x', 2]], ['Multiply', -2, 'x'], -4],
+    ]);
+    expect(calls.n).toBe(1);
   });
 
   test('a call boxed before its function is declared', () => {
@@ -444,18 +407,16 @@ describe('a call of a host operator that stays as it is for another reason', () 
     const solve = ['Solve', ['Equal', ['RawError'], 1], 'x'];
     const assertions = jest.spyOn(console, 'assert');
     try {
-      expect(ce.box(solve as never).evaluate().json).toEqual(solve);
+      expect(ce.box(solve as never).evaluate().operator).toBe('Error');
       expect(ce.box(['Equal', ['RawError'], 1]).solve('x')).toBeNull();
       // The invalid raw result must never reach arithmetic (CE-2798).
       expect(assertions.mock.calls.filter(([ok]) => !ok)).toEqual([]);
     } finally {
       assertions.mockRestore();
     }
-    expect(ce.box(['Integrate', ['RawError'], 'x']).evaluate().json).toEqual([
-      'Multiply',
-      'x',
-      ['RawError'],
-    ]);
+    expect(ce.box(['Integrate', ['RawError'], 'x']).evaluate().operator).toBe(
+      'Error'
+    );
   });
 
   // A call of a member of a protocol with no symbol in its operands is read
@@ -613,18 +574,14 @@ describe('a transformer in the operand of Factor with a variable that has a valu
 });
 
 describe('review fixes of CE-2758', () => {
-  // The variable of `Series` keeps no value while the call is evaluated.
+  // The variable of `Series` keeps no value while the call is evaluated, and the
+  // expansion is taken at its value.
   test('Series with a variable that has a value', () => {
     const { ce, calls } = engine();
     ce.assign('x', 5);
     expect(
       ce.box(['Series', ['Out', 2], 'x', 0, 3] as never).evaluate().json
-    ).toEqual([
-      'Add',
-      ['Multiply', 3, ['Power', 'x', 2]],
-      ['Multiply', -2, 'x'],
-      -4,
-    ]);
+    ).toBe(61);
     expect(calls.n).toBe(1);
   });
 

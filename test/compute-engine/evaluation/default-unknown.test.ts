@@ -2,32 +2,33 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil';
 import { engine as ce } from '../../utils';
 
-// Operators whose variable/unknown argument may be omitted. The default is
-// inferred from the input's free variables: the single free variable, or `x`
-// when there are several free variables and one of them is `x`. When no
-// default can be inferred, the expression stays inert (no guessing).
+// Operators whose variable may be omitted.
 //
-// `Solve` follows the same rule; its tests live in solve.test.ts.
+// `D` and `Series` read the expression as a function of the one name that it has
+// (`docs/SCOPING-MODEL.md`, "Operators that expect a function"). `Solve` follows
+// the same rule; its tests live in solve.test.ts.
+//
+// The polynomial operators infer the variable from the free variables of the input:
+// the single one, or `x` when there are several and one of them is `x`. When none can
+// be inferred, the expression stays inert.
 
 describe('DEFAULT UNKNOWN INFERENCE', () => {
   describe('D', () => {
-    test('single free variable', () => {
+    test('one name: the derivative is a function', () => {
       expect(ce.expr(['D', ['Sin', 'y']]).evaluate().json).toEqual([
-        'Cos',
+        'Function',
+        ['Block', ['Cos', 'y']],
         'y',
       ]);
     });
 
-    test('several free variables: defaults to x', () => {
-      const implicit = ce.expr(['D', ce.parse('a x^2')]).evaluate();
-      const explicit = ce.expr(['D', ce.parse('a x^2'), 'x']).evaluate();
-      expect(implicit.isSame(explicit)).toBe(true);
-    });
-
-    test('no default (several free variables, none named x): stays inert', () => {
-      const e = ce.expr(['D', ce.parse('a b^2')]);
-      expect(e.operator).toBe('D');
-      expect(e.nops).toBe(1);
+    test.each(['a x^2', 'a b^2'])('two names in %s: an error', (latex) => {
+      expect(
+        ce
+          .expr(['D', ce.parse(latex)])
+          .evaluate()
+          .toString()
+      ).toContain('callback-arity');
     });
 
     test('D(f) of a defined function symbol is not affected', () => {
@@ -44,26 +45,28 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
 
     test('pipeline: x^2 |> D', () => {
       expect(ce.parse('x^2 \\rhd \\operatorname{D}').evaluate().json).toEqual([
-        'Multiply',
-        2,
+        'Function',
+        ['Block', ['Multiply', 2, 'x']],
         'x',
       ]);
     });
   });
 
   describe('Series', () => {
-    test('single free variable', () => {
+    test('one name: the series is a function', () => {
       const implicit = ce.expr(['Series', ['Sin', 'y']]).evaluate();
       const explicit = ce.expr(['Series', ['Sin', 'y'], 'y']).evaluate();
-      expect(implicit.isSame(explicit)).toBe(true);
+      expect(implicit.operator).toBe('Function');
+      expect(implicit.op1.op1.json).toEqual(explicit.json);
     });
 
-    test('several free variables: defaults to x', () => {
-      const implicit = ce.expr(['Series', ce.parse('a\\sin x')]).evaluate();
-      const explicit = ce
-        .expr(['Series', ce.parse('a\\sin x'), 'x'])
-        .evaluate();
-      expect(implicit.isSame(explicit)).toBe(true);
+    test('two names: an error', () => {
+      expect(
+        ce
+          .expr(['Series', ce.parse('a\\sin x')])
+          .evaluate()
+          .toString()
+      ).toContain('callback-arity');
     });
   });
 
@@ -101,15 +104,19 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
         'Error(ErrorCode("unexpected-argument", "the function has 2 variables: name one, as in D(f(j, k), j)"))',
       ],
       ['(j => a*j) |> D', '(j) => a'],
-      ['D(D(j => a*j), a)', 'D(D((j) => a * j), a)'],
-      ['series(j => a*j)', 'Series((j) => a * j)'],
-      ['D((t => a*t, t => a*t^2))', 'D(((t) => a * t, (t) => a * t^2))'],
+      // The derivative of a function is a function: it has no variable `a`.
+      ['D(D(j => a*j), a)', 'Error("unexpected-argument", "a")'],
+      ['series(j => a*j)', '(j) => a * j'],
+      // The expression is not a function, and its one name is `a`.
+      [
+        'D((t => a*t, t => a*t^2))',
+        'Derivative((a) => ((t) => a * t, (t) => a * t^2), 1)',
+      ],
       ['D((t => a*t, t => a*t^2), t)', '(a, 2a * t)'],
-      ['D([j => a*j])', 'D([(j) => a * j])'],
+      ['D([j => a*j])', 'Derivative((a) => [(j) => a * j], 1)'],
       ['D(D(j => a*j))', '(j) => 0'],
-      ['series(D(j => a*j))', 'Series(D((j) => a * j))'],
-      // A literal that is an argument of the formula leaves the choice.
-      ['D(a^2 * (t => a*t)(3))', '9a^2'],
+      ['series(D(j => a*j))', '(j) => a'],
+      ['D(a^2 * (t => a*t)(3))(2)', '36'],
     ])('%s', (source, expected) => {
       expect(run(source)).toBe(expected);
     });
@@ -127,12 +134,13 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
         'function g(p) { let q = p; integrate(j => q*j) }\ng(3)',
         '(j) => 3/2 * j^2',
       ],
-      [
-        'function g(p) { let q = p; series(j => q*j) }\ng(3)',
-        'Series((j) => 3j)',
-      ],
+      ['function g(p) { let q = p; series(j => q*j) }\ng(3)', '(j) => 3j'],
       ['[D(j => k*j) for k in 1..2]', '[(j) => 1,(j) => 2]'],
-      ['function g(p) { let q = p; D([j => q*j]) }\ng(3)', 'D([(j) => 3j])'],
+      // `q` is the parameter of `q => [j => q*j]`, and not the local.
+      [
+        'function g(p) { let q = p; D([j => q*j]) }\ng(3)',
+        'Derivative((q) => [(j) => j * q], 1)',
+      ],
       ['function g(p) { let q = p; D(D(j => q*j)) }\ng(3)', '(j) => 0'],
       ['[integrate(j => k*j) for k in 1..2]', '[(j) => 1/2 * j^2,(j) => j^2]'],
       [
@@ -168,21 +176,20 @@ print(D(j => 2*j^2, j)(3))`
     });
 
     test.each([
-      ['series(j => a*j)(3)', 'Apply(Series((j) => a * j), 3)'],
+      ['series(j => a*j)(3)', '3a'],
       ['D(D(j => a*j))(3)', '0'],
       [
         'D((x, y) => a*x*y)(3, 4)',
         'Error(ErrorCode("unexpected-argument", "the function has 2 variables: name one, as in D(f(x, y), x)"))',
       ],
-      ['D(D(j => a*j), a)(3)', 'Apply(D(D((j) => a * j), a), 3)'],
-      ['integrate(D(j => a*j), a)(3)', '9/2'],
+      ['integrate(D(j => a*j), a)(3)', 'Error("unexpected-argument", "a")'],
       // A list or a dictionary of functions is not a function.
       ['[D(j => a*j)](3)', '[(j) => a]'],
       ['3 |> D(j => a*j)', 'a'],
       // The function is given by its name.
       ['f(j) = 2*j^2\nD(f)(3)', '12'],
       ['f(j) = 2*j^2\nintegrate(f)(3)', '18'],
-      ['let f = j => 2*j^2\nseries(f)(3)', 'Apply(Series(f), 3)'],
+      ['let f = j => 2*j^2\nseries(f)(3)', '18'],
       ['f(j) = 2*j^2\nD(f, j)(3)', '12'],
       // The coefficient is a parameter, a local or an index.
       ['function g(p) { D(j => p*j)(3) }\ng(5)', '5'],

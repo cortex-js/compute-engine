@@ -455,38 +455,38 @@ describe('a local named by the result of a call or a block', () => {
     expect(value!.evaluate().toString()).toBe('9');
   });
 
-  // The argument of the call is read in the variable of the operator, also when
-  // a local of the function holds a formula in that variable.
+  // The formula reads the `x` that the argument holds and the `x` that a local
+  // holds: both are the variable of the operator.
   test.each([
     [
       'of another call',
       'function mk(c) { let k = c; z => D(z * k * x, x) }\nfunction g(h) { if q > 0 { h(x) } else { 0 } }\ng(mk(x))',
-      '2x^2',
+      '3x^2',
     ],
     [
       'of another call, with an integral',
       'function mk(c) { let k = c; z => integrate(z * k * x, (x, 0, 1)) }\nfunction g(h) { if q > 0 { h(x) } else { 0 } }\ng(mk(x))',
-      '1/3 * x',
+      '1/4',
     ],
     [
       'of another call, with two derivatives',
       'function mk(c) { let k = c; z => D(D(z * k * x^3, x), x) }\nfunction g(h) { if q > 0 { h(3) } else { 0 } }\ng(mk(x))',
-      '18x^2',
+      '36x^2',
     ],
     [
       'of an iteration',
       'let r = 0; for i in 1..2 { let k = i * x; let f = z => D(z * k * x, x); r = r + (if q > 0 { f(x) } else { 0 }) }; r',
-      '6x^2',
+      '9x^2',
     ],
     [
       'of the call itself',
       'function g(a) { let k = a; let f = z => D(z * k * x, x); if q > 0 { f(x) } else { 0 } }\ng(x)',
-      '2x^2',
+      '3x^2',
     ],
     [
       'of the call itself, with two derivatives',
       'function g(a) { let k = a; let f = z => D(D(z * k * x^3, x), x); if q > 0 { f(3) } else { 0 } }\ng(x)',
-      '18x^2',
+      '36x^2',
     ],
   ])(
     'CE-4265: a calculus operator reads the argument and a local %s',
@@ -507,7 +507,8 @@ describe('a local named by the result of a call or a block', () => {
     ['z => polynomialDegree(f(x), x) + z', '2', '2'],
     ['z => sum(solve(f(x) == 6, x)) + z', '2', '3/2'],
     ['z => D(f, x) + z', '2', '3'],
-    ['x => D(f(x), x) + x', 'x^2', 'x^2 + 2x + 1'],
+    // `f(x)` is `x^3 + 5`, and its derivative is taken at 1.
+    ['x => D(f(x), x) + x', 'x^2', '4'],
   ])('CE-4265: the value of the local function %s', (h, argument, expected) => {
     const src = `function mk(a) { let v = a; let f = z => z * v + 5; ${h} }\nfunction g(h) { if q > 0 { h(1) } else { 0 } }\ng(mk(${argument}))`;
     const ce = new ComputeEngine();
@@ -745,213 +746,137 @@ describe('a local named by the result of a call or a block', () => {
     }
   });
 
-  // CE-2515: request the local coefficient before choosing the variable.
+  // `evaluate(...)` is replaced by its value before the parameters of the
+  // expression are found (`docs/SCOPING-MODEL.md`, "Operators that expect a
+  // function"). A parameter of the function around it is not a parameter of the
+  // expression.
   test.each([
-    ['a local of a block', 'do { let y = 3; D(evaluate(y) * t) }', '3'],
-    ['the variable written', 'do { let y = 3; D(evaluate(y) * t, t) }', '3'],
+    ['a local of a block', 'do { let y = 3; D(evaluate(y) * t) }', '(t) => 3'],
     [
-      'a local of a call',
-      'function f() { let y = 3; D(evaluate(y) * t) }\nf()',
-      '3',
+      'a parameter',
+      'function f(y) { D(evaluate(y) * t^2) }\nf(3)',
+      '(t) => 6t',
     ],
-    ['a parameter', 'function f(y) { D(evaluate(y) * t^2) }\nf(3)', '6t'],
-    ['in a list', 'do { let y = 3; [D(evaluate(y) * t), 1] }', '[3,1]'],
-    ['in a sum', 'do { let y = 3; D(evaluate(y) * t) + 1 }', '4'],
-    ['in a product', 'do { let y = 3; 2 * D(evaluate(y) * t^2) }', '12t'],
-    [
-      'in a dictionary',
-      'do { let y = 3; {"a": D(evaluate(y) * t)} }',
-      '{"a" -> 3}',
-    ],
-    [
-      'a parameter with the name of the argument',
-      'function f(t) { let y = 3; D(evaluate(y) * t) }\nf(t)',
-      '3',
-    ],
+    ['in a list', 'do { let y = 3; [D(evaluate(y) * t), 1] }', '[(t) => 3,1]'],
+    ['applied', 'do { let y = 3; D(evaluate(y) * t)(2) + 1 }', '4'],
     [
       'nested blocks',
       'do { let z = 2; do { let y = 3; D(evaluate(y) * t * evaluate(z)) } }',
-      '6',
-    ],
-    [
-      'a series with the variable written',
-      'do { let y = 3; Series(y * Exp(t), t, 0, 2) }',
-      '3 + 3t + 3/2 * t^2 + BigO(t^3)',
+      '(t) => 6',
     ],
     [
       'a series',
       'do { let y = 3; Series(evaluate(y) * Sin(t)) }',
-      '3t - 1/2 * t^3 + 1/40 * t^5 + BigO(t^7)',
+      '(t) => 3t - 1/2 * t^3 + 1/40 * t^5 + BigO(t^7)',
     ],
-    // With two unknowns, no variable is chosen: the local is read, and the
-    // derivative stays.
-    ['two unknowns', 'do { let y = 3; D(evaluate(y) * t * z) }', 'D(3t * z)'],
-    // A branch that was not evaluated keeps the derivative: its formula can
-    // call a function whose value changes before the branch is taken.
     [
-      'an undecided branch',
-      'do { let y = 3; if u > 0 { D(evaluate(y) * t) } else { 0 } }',
-      'If(0 < u, {D(Evaluate(3) * t)}, {0})',
+      'a name that is a parameter of the call',
+      'let y = 3; let g = (t) => D(evaluate(y) * t^2); g(2)',
+      '(t) => 6t',
+    ],
+    [
+      'a closure made by a call',
+      'function f() { let y = 3; (t) => D(evaluate(y) * t^2) }\nf()(2)',
+      '(t) => 6t',
+    ],
+    [
+      'the values of two parameters',
+      'let g = (t, s) => D(y * evaluate(t)^2 * evaluate(s)); g(2, 5)',
+      '(y) => 20',
+    ],
+    [
+      'the value of a local',
+      'let y = 3; let g = (t) => { let u = t^2; D(y * evaluate(u)) }; g(1)',
+      '(y) => 1',
+    ],
+    [
+      'in a returned closure',
+      'let y = 3; let g = (t, s) => (y) => D(y * evaluate(t)^2 * evaluate(s)); g(2, 5)(7)',
+      '(y) => 20',
     ],
   ])('a derivative with no variable: %s', (_, src, expected) => {
     expect(run(src)).toBe(expected);
   });
 
-  // An implicit variable is chosen after parameter substitution.
   test.each([
+    ['a local', 'do { let y = 3; D(evaluate(y) * t, t) }', '3'],
+    ['in a sum', 'do { let y = 3; D(evaluate(y) * t, t) + 1 }', '4'],
     [
-      'a closure over a local',
-      'let y = 3; let g = (t) => D(evaluate(y) * t^2); g(2)',
-      'D(() => 12)',
+      'in a dictionary',
+      'do { let y = 3; {"a": D(evaluate(y) * t, t)} }',
+      '{"a" -> 3}',
     ],
     [
-      'a definition before the local',
-      'g(t) = D(evaluate(y) * t^2); let y = 3; g(2)',
-      'D(() => 12)',
+      'a series',
+      'do { let y = 3; Series(y * Exp(t), t, 0, 2) }',
+      '3 + 3t + 3/2 * t^2 + BigO(t^3)',
     ],
     [
-      'a closure made by a call',
-      'function f() { let y = 3; (t) => D(evaluate(y) * t^2) }\nf()(2)',
-      'D(() => 12)',
-    ],
-    [
-      'a closure over a parameter',
-      'function f(y) { let g = (t) => D(evaluate(y) * t^2); g(2) }\nf(3)',
-      'D(() => 12)',
-    ],
-    [
-      'the variable written',
+      'the variable is a parameter',
       'let y = 3; let g = (t) => D(evaluate(y) * t^2, t); g(2)',
       '12',
     ],
-    // A free symbol among the candidates is the variable, as `t` is in
-    // `function f(y) { D(evaluate(y) * t^2) }` above.
-    ['a free symbol', 'let g = (t) => D(y * evaluate(t)^2); g(2)', '4'],
     [
-      'a symbol argument',
-      'let y = 3; let g = (t) => D(evaluate(y) * t^2); g(z)',
-      '6z',
-    ],
-    [
-      'in a list',
-      'let y = 3; let g = (t) => [D(evaluate(y) * t^2), D(evaluate(y) * t^3)]; g(2)',
-      '[D(() => 12),D(() => 24)]',
-    ],
-    ['a candidate x', 'let g = (t) => D(x * evaluate(t)^2); g(2)', '4'],
-    [
-      'a series',
-      'let y = 3; let g = (t) => Series(evaluate(y) * Sin(t)); g(2)',
-      'Series(3sin(2))',
-    ],
-    [
-      'a series with the variable written',
+      'a series in a parameter',
       'let y = 3; let g = (t) => Series(evaluate(y) * Sin(t), t); g(2)',
       '14/5 + BigO(128)',
     ],
-    // A delayed branch records the argument for insertion.
     [
-      'an undecided branch',
-      'let y = 3; let g = (t) => if u > 0 { D(evaluate(y) * t^2) } else { 0 }; g(2)',
-      'If(0 < u, {D(Evaluate(y) * Evaluate(2)^2)}, {0})',
-    ],
-  ])('a derivative with no variable in a function: %s', (_, src, expected) => {
-    expect(run(src)).toBe(expected);
-  });
-
-  // A local stays literal in a compound. Parameters supply their values.
-  test.each([
-    [
-      'a local',
-      'let y = 3; let g = (t) => { let u = t^2; D(y * u) }; g(2)',
-      'D(u * y)',
-    ],
-    [
-      'two parameters',
-      'let y = 3; let g = (t, s) => D(y * t^2 * s); g(2, 5)',
-      '20',
-    ],
-    ['one parameter', 'let y = 3; let g = (t) => D(y * t^2); g(2)', '4'],
-  ])(
-    'a derivative infers the variable after substitution: %s',
-    (_, src, expected) => {
-      expect(run(src)).toBe(expected);
-    }
-  );
-
-  test.each([
-    [
-      'a local',
-      'let y = 3; let g = (t) => { let u = t^2; if v > 0 { D(y * evaluate(u)) } else { 0 } }; g(2)',
-      4,
-    ],
-    [
-      'two parameters',
-      'let y = 3; let g = (t, s) => if v > 0 { D(y * evaluate(t)^2 * evaluate(s)) } else { 0 }; g(2, 5)',
-      20,
-    ],
-  ])('explicit coefficients in a delayed branch: %s', (_, src, expected) => {
-    const ce = new ComputeEngine();
-    const result: any = executeEpsil(ce, src);
-    expect(result.diagnostics ?? []).toEqual([]);
-    const value = result.value ?? result.result;
-    expect(value.operator).toBe('If');
-    ce.assign('v', 1);
-    expect(value.evaluate().json).toBe(expected);
-  });
-
-  test.each([
-    [
-      'a series with a local',
-      'let y = 3; let g = (t) => { let u = t^2; Series(y * Sin(u)) }; g(2)',
-      ['Series', ['Multiply', 'y', ['Sin', 'u']]],
-    ],
-    // The variable written is kept.
-    [
-      'two parameters, the variable written',
-      'let y = 3; let g = (t, s) => D(y * t^2 * s, t); g(2, 5)',
-      60,
-    ],
-  ])('a derivative with no variable keeps none: %s', (_, src, expected) => {
-    const result: any = executeEpsil(new ComputeEngine(), src);
-    expect(result.diagnostics ?? []).toEqual([]);
-    expect((result.value ?? result.result).json).toEqual(expected);
-  });
-
-  // A free symbol among the candidates that are left is still the variable.
-  test.each([
-    [
-      'a local',
-      'let g = (t) => { let u = t^2; D(y * evaluate(u)) }; g(2)',
+      'the variable has a value, and a local is a coefficient',
+      'let y = 3; let g = (t) => { let u = t^2; D(y * u, y) }; g(2)',
       '4',
     ],
     [
       'two parameters',
-      'let g = (t, s) => D(y * evaluate(t)^2 * evaluate(s)); g(2, 5)',
-      '20',
+      'let y = 3; let g = (t, s) => D(y * t^2 * s, t); g(2, 5)',
+      '60',
     ],
-  ])('a derivative in a free symbol: %s', (_, src, expected) => {
+  ])('a derivative that names its variable: %s', (_, src, expected) => {
     expect(run(src)).toBe(expected);
   });
 
-  // An argument `1` reduces the formula to the bare symbol `y`.
+  // A local and a parameter are names of the expression, also with a value.
+  test.each([
+    'do { let y = 3; D(evaluate(y) * t * z) }',
+    'let y = 3; let g = (t) => { let u = t^2; D(y * u) }; g(2)',
+    'let y = 3; let g = (t, s) => D(y * t^2 * s); g(2, 5)',
+    'let y = 3; let g = (t) => { let u = t^2; Series(y * Sin(u)) }; g(2)',
+  ])('more than one name and no variable is an error: %s', (src) => {
+    const { value } = executeEpsil(new ComputeEngine(), src);
+    expect(value!.toString()).toContain('callback-arity');
+  });
+
   test.each([
     [
-      'a local',
-      'let y = 3; let g = (t) => { let u = t^2; D(y * evaluate(u)) }; g(1)',
+      'a local of a block',
+      'do { let y = 3; if v > 0 { D(evaluate(y) * t) } else { 0 } }',
+      '(t) => 3',
     ],
     [
-      'two parameters',
-      'let y = 3; let g = (t, s) => D(y * evaluate(t)^2 * evaluate(s)); g(1, 1)',
+      'a name that is a parameter of the call',
+      'let y = 3; let g = (t) => if v > 0 { D(evaluate(y) * t^2) } else { 0 }; g(2)',
+      '(t) => 6t',
     ],
-  ])('a derivative whose formula becomes a symbol: %s', (_, src) => {
-    const ce = new ComputeEngine();
-    const result: any = executeEpsil(ce, src);
-    expect(result.diagnostics ?? []).toEqual([]);
-    const value = result.value ?? result.result;
-    expect(value.json).toEqual(1);
-    ce.assign('y', 3);
-    expect(value.evaluate().json).toEqual(1);
-  });
+    [
+      'the value of a local',
+      'let y = 3; let g = (t) => { let u = t^2; if v > 0 { D(y * evaluate(u)) } else { 0 } }; g(2)',
+      '(y) => 4',
+    ],
+    [
+      'the values of two parameters',
+      'let y = 3; let g = (t, s) => if v > 0 { D(y * evaluate(t)^2 * evaluate(s)) } else { 0 }; g(2, 5)',
+      '(y) => 20',
+    ],
+  ])(
+    'a derivative with no variable in a branch taken later: %s',
+    (_, src, expected) => {
+      const ce = new ComputeEngine();
+      const { value } = executeEpsil(ce, src);
+      expect(value!.operator).toBe('If');
+      ce.assign('v', 1);
+      expect(value!.evaluate().toString()).toBe(expected);
+    }
+  );
 
   test.each([
     ['limit(evaluate(p)*x, x, p)', '9'],
@@ -973,52 +898,6 @@ describe('a local named by the result of a call or a block', () => {
       expect(result.value.evaluate().toString()).toBe(expected);
     }
   );
-
-  // Neither a stored coefficient nor a local of the call resolves the
-  // ambiguity between the two written variables.
-  test('a series with no variable stays without one when evaluated', () => {
-    const ce = new ComputeEngine();
-    const result: any = executeEpsil(
-      ce,
-      'let y = 3; let g = (t) => { let u = t^2; Series(y * Sin(u)) }; g(2)'
-    );
-    const value = result.value ?? result.result;
-    ce.assign('y', 3);
-    expect(value.evaluate().json).toEqual([
-      'Series',
-      ['Multiply', 'y', ['Sin', 'u']],
-    ]);
-  });
-
-  test('the parameter of a returned closure supplies its argument', () => {
-    expect(
-      run(
-        'let y = 3; let g = (t, s) => (y) => D(y * evaluate(t)^2 * evaluate(s)); g(2, 5)(7)'
-      )
-    ).toBe('D(() => 140)');
-  });
-
-  // The variable `k` of the set-builder shadows the parameter `k`: it holds
-  // no value of the call, so `t` is not chosen, and `k` is not replaced.
-  test('a derivative with no variable under a set-builder variable', () => {
-    const ce = new ComputeEngine();
-    ce.assign('y', 3);
-    const f = ce.box([
-      'Function',
-      [
-        'Set',
-        ['D', ['Multiply', 'y', ['Power', ['Evaluate', 't'], 2], 'k']],
-        ['Condition', ['Element', 'k', 'Integers']],
-      ],
-      't',
-      'k',
-    ]);
-    expect(ce.box(['Apply', f, 2, 7]).evaluate().json).toEqual([
-      'Set',
-      ['D', ['Multiply', 'y', ['Power', ['Evaluate', 2], 2], 'k']],
-      ['Condition', ['Element', 'k', 'Integers']],
-    ]);
-  });
 
   test('a held derivative with no variable keeps the local', () => {
     expect(run('do { let y = 3; Hold(D(y * t)) }')).toBe('Hold(D(y * t))');
@@ -1234,7 +1113,6 @@ describe('CE-4263: a part of an undecided branch that reads its variables later'
     ['[f(n) for n in 1..2]', '5', '[5,10]'],
     ['[map(f, [n]) for n in 1..2]', '5', '[[5],[10]]'],
     ['[nIntegrate(x => x + c * n, 0, 1) for n in 1..2]', '5', '[5.5,10.5]'],
-    ['[nIntegrate(x => x + c * n, 0, 1) for n in 1..2]', 'x', '[NaN,NaN]'],
     ['take([c * n for n in 1..oo], 2)', '5', '[5,10]'],
     ['length([c * n for n in 1..c])', '5', '5'],
     ['reverse(1..c)', '3', '[3,2,1]'],
@@ -1260,9 +1138,9 @@ describe('CE-4263: a part of an undecided branch that reads its variables later'
     ['1 |> (t => distribute(c * (t + x)))', '5', '5x + 5'],
     ['1 |> (t => table(k => k + t, c + 1))', '2', '[2,3,4]'],
     ['1 |> (t => [c + t for c in 1..2])', '5', '[2,3]'],
-    ['nIntegrate(c, 0, 1)', 'x^2', '0.3333333333333333'],
-    ['nIntegrate(c, 0, 1)', 'x', '0.5'],
-    ['nIntegrate(2 * c, 0, 1)', 'x^2', '0.6666666666666666'],
+    ['nIntegrate(c, (x, 0, 1))', 'x^2', '0.3333333333333333'],
+    ['nIntegrate(c, (x, 0, 1))', 'x', '0.5'],
+    ['nIntegrate(2 * c, (x, 0, 1))', 'x^2', '0.6666666666666666'],
     ['nLimit(x => x + c, 2)', '5', '7'],
     ['nLimit(f, 2)', '5', '10'],
   ])('%s with the argument %s', (body, argument, expected) => {

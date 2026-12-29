@@ -493,13 +493,13 @@ describe('a power or a product reaches its final form in one evaluation (CE-4476
       );
     });
 
-  test('N() of a power does not read a variable in the value of its base', () => {
+  test('N() of a power whose base is a derivative', () => {
     const ce = new ComputeEngine();
     ce.declare('x', 'real');
+    const e = ce.box(['Power', ['D', ['Power', 'x', 2], 'x'], 2]);
+    expect(e.N().toString()).toBe('4x^2');
     ce.assign('x', 5);
-    // The derivative is a formula in its own variable: its value is `2x`
-    const e = ce.box(['Power', ['D', ['Power', 'x', 2], 'x'], 2]).N();
-    expect(e.toString()).toBe('4x^2');
+    expect(e.N().toString()).toBe('100');
   });
 
   test('the power of a product of two matrices is kept', () => {
