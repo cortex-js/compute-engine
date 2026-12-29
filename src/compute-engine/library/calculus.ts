@@ -323,8 +323,7 @@ function storedFormulaOf(
 }
 
 /** The value of the symbol `s`, the values of the symbols of that value, and so
- * on: together they have each name that a formula read from `s` can have
- * (`formulaValueOf()`), whatever variables it is read for. */
+ * on: together they have each name that a formula read from `s` can have. */
 function formulasBehind(
   ce: ComputeEngine,
   s: Expression & { symbol: string }
@@ -1083,7 +1082,7 @@ function foldDerivativeResult(f: Expression): Expression {
  * engine that the stamps describe:
  * - `value`: the closed form that the differentiation gave, before it is
  *   re-bound to the scope of the evaluation
- *   (`rebindEscapingBinderResult()`), or `undefined` when the node has no
+ *   (`resultOfBinder()`), or `undefined` when the node has no
  *   closed form (the evaluate handler declined);
  * - `worldVersion`: the `world` axis (`ce._worldVersion`), which advances
  *   for an assumption, a redefinition, an inference and a configuration
@@ -1284,7 +1283,7 @@ function recordedDerivative(
  * `undefined` for a decline.
  *
  * The recorded closed form is the value before the re-binding to the scope
- * of the evaluation (`rebindEscapingBinderResult()`), which the caller does
+ * of the evaluation (`resultOfBinder()`), which the caller does
  * at each evaluation: in `x ↦ D(x^2, x)`, the record holds `2x`, and each
  * call puts the value of its own parameter `x` in it.
  */

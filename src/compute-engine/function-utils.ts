@@ -10411,14 +10411,13 @@ function isNamedOperator(node: Expression): boolean {
  * `rewriteWithBinders`. `shadowed` holds the names shadowed at `node`, and
  * `valueAt` gives the value that the rewrite puts in place of a symbol that
  * no binder shadows, or `undefined` when it keeps the symbol. The calculus
- * operators use it when they read the formula that a symbol holds
- * (`withFormulaValues()`, `library/calculus.ts`): with `G := sin(x)`,
+ * operators use it when they read the formula that a symbol
+ * holds: with `G := sin(x)`,
  * `Sum(G, Limits(x, 1, 3))` becomes `Sum(sin(x), Limits(x_1, 1, 3))`.
  *
  * `callValueAt`, when given, gives the function value that the rewrite puts
- * in place of the operator of a call that no binder shadows
- * (`callOfFunctionParameter()`, `library/calculus-formulas.ts`), or `undefined` when
- * it keeps the call. A free name of that value captures too: in
+ * in place of the operator of a call that no binder shadows,
+ * or `undefined` when it keeps the call. A free name of that value captures too: in
  * `w ↦ D(Sum(w(x), Limits(y, 1, 2)), x)` applied to `t ↦ t·y`, the index
  * `y` is renamed, and the `y` of the value stays the `y` of the caller.
  *

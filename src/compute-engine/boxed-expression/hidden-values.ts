@@ -198,31 +198,6 @@ export function noteHiddenValueRead(): void {
   hiddenValueReads += 1;
 }
 
-/** Run `fn` with the values of the definitions `defs` visible, except those
- * that a `HoldValues` of the program hides. The variable of an integral has
- * the name of a variable of the program, and the shield of the integral hides
- * the value of the second one. A stored formula that reads the variable of the
- * program is computed with this function. */
-export function withVisibleValues<T>(
-  defs: ReadonlySet<object>,
-  fn: () => T
-): T {
-  const outer = hidden.splice(0);
-  hidden.push(
-    ...outer.map((shield) =>
-      shield.held
-        ? shield
-        : { ...shield, defs: shield.defs.filter((def) => !defs.has(def)) }
-    )
-  );
-  try {
-    return fn();
-  } finally {
-    hidden.length = 0;
-    hidden.push(...outer);
-  }
-}
-
 let zeroProductsKept = false;
 
 /** True while `withZeroProductsKept()` runs. */

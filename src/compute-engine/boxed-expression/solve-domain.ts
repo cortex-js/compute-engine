@@ -408,7 +408,7 @@ function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
   // Keep the name raw until evaluation, including under a domain.
   if (isFunction(spec, 'Element')) {
     // The canonical form of `i ∈ 1..5` holds the imaginary unit: it is made
-    // when the unknown has another name (`solveForConstants()`).
+    // when the unknown has another name.
     const name = sym(solverDomain(spec)?.op1);
     if (name !== undefined && isReadAsConstant(ce, name)) return spec;
     const c = spec.canonical;

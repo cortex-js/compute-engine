@@ -348,7 +348,6 @@ import {
   evaluateSolve,
   solveUnknownNames,
 } from '../boxed-expression/solve-domain.js';
-import { readCoefficientsOfCalls } from '../symbolic/derivative.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
 import {
   isImportView,
@@ -21525,17 +21524,6 @@ function solvePrepared(
         )
       )
         return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
-      // The reduction of the equation writes a called body in place of its
-      // call. A value that the body reads must be read before that, when the
-      // equation has a coefficient of the same name.
-      const read = readCoefficientsOfCalls(
-        formula,
-        [...unknowns],
-        coefficients
-      );
-      if (read === null)
-        return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
-      eq = read ?? eq;
       const result = evaluateSolve(ce, [eq, ...specs]);
       if (!numeric) return result;
       return isFunction(result, 'Solve')

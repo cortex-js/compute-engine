@@ -2205,7 +2205,7 @@ export function _setNamesOfCaller(fn: typeof _namesOfCaller): void {
 
 /** The names that `value`, the value of a parameter, reads: its free names, with
  * those of the functions that it calls and those of the values of these names. */
-export function namesOfCaller(value: Expression): ReadonlySet<string> {
+function namesOfCaller(value: Expression): ReadonlySet<string> {
   return _namesOfCaller(value);
 }
 

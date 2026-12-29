@@ -181,7 +181,7 @@ export const LIST_OF_LISTS_OF_LISTS_TYPE = parseType('list<list<list<any>>>');
 export const EMPTY_LIST_TYPE = parseType('list<never>');
 
 /** The bounds of each of the `limits`, whose values are computed
- * (`prepareIntegralInputs()`), with a list written out. `undefined` for an
+ * already, with a list written out. `undefined` for an
  * operand that is not a `Limits`. */
 function listedBounds(
   ce: ComputeEngine,
@@ -3646,7 +3646,7 @@ export function integrandWithOuterSlots(
 class IntegralCall {
   readonly integrand: Expression;
   readonly limits: ReadonlyArray<Expression & FunctionInterface>;
-  /** Whether the bounds are values (`prepareIntegralInputs()`). */
+  /** Whether the bounds are values. */
   readonly hasBoundValues: boolean;
   /** Whether each operand after the integrand is a limit. */
   readonly isReadable: boolean;
@@ -3680,7 +3680,7 @@ class IntegralCall {
     this.integrand = ops[0];
     // A formula that was rewritten and not made canonical can have a limit as it
     // was written: `NDSolve` evaluates `Integrate(s·t, (s, 0, 1))` with the
-    // tuple. Its bounds are then not values yet (`prepareIntegralInputs()`).
+    // tuple. Its bounds are then not values yet.
     const written = ops.slice(1);
     this.hasBoundValues = written.every((l) => isFunction(l, 'Limits'));
     const limits = this.hasBoundValues
