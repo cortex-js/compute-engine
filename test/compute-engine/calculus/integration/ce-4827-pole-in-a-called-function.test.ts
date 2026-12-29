@@ -196,22 +196,21 @@ describe('CE-4827: controls', () => {
     expect(value.toString()).toBe('5/14');
   });
 
-  test('a possible pole at the value of a variable stays unevaluated', () => {
+  test('a pole at the value of a variable', () => {
     const value = run(
       'let a = 1\ng(t, k) = 1/(t - k)^2\nIntegrate(g(x, a), Limits(x, 0, 5))'
     );
     const written = run('let a = 1\nIntegrate(1/(x - a)^2, Limits(x, 0, 5))');
-    expect(written.operator).toBe('Integrate');
-    expect(value.operator).toBe('Integrate');
-    // The integral is given back as it was written.
-    expect(value.has('g')).toBe(true);
+    expect(written.toString()).toBe('+oo');
+    expect(value.toString()).toBe('+oo');
   });
 
-  test('a recursive function stays unevaluated', () => {
+  // `r(x)` is `1/(x + 6)` for a negative `x` and `1/(x + 5)` for a positive one.
+  test('a recursive function', () => {
     const value = run(
       'r(t) = If(t > 5, 1/t, r(t + 1))\nIntegrate(r(x), Limits(x, -1, 1))'
     );
-    expect(value.operator).toBe('Integrate');
+    expect(value.N().re).toBeCloseTo(2 * Math.log(6 / 5), 12);
   });
 
   test('a host function in a branch that is not selected is not called', () => {

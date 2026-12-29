@@ -129,11 +129,9 @@ test('an inner integral that gives a list is the integrand of the outer one', ()
   ).toBe('[4,8]');
 });
 
-test('an element whose condition is false for the current values is not NaN', () => {
-  // The closed form is for `n ≠ −1`. The integral up to 2 is `ln 2`.
+test('an exponent that a variable holds is read before the integration', () => {
   const value = run('let n = -1\nintegrate(x^n, (x, 1, [2, 3]))');
-  expect(value).toContain('If(');
-  expect(value).not.toContain('NaN');
+  expect(value).toBe('[ln(2),ln(3)]');
 });
 
 test('a matrix parameter is paired with a matrix bound entry by entry', () => {

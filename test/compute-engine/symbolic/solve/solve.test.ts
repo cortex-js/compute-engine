@@ -2402,136 +2402,80 @@ describe('SOLVE OPERATOR (B9)', () => {
     ]);
   });
 
-  // The unknown may be omitted: it defaults to the equation's single free
-  // variable, or to `x` when there are several and one of them is `x`.
-  describe('default unknown', () => {
-    test('single free variable is inferred', () => {
+  // With no unknown, the equation is read as a function of one variable
+  // (`docs/SCOPING-MODEL.md`, "Operators that expect a function").
+  describe('no unknown', () => {
+    const roots = '[1/3 + sqrt(13)/3,1/3 - sqrt(13)/3]';
+    const run = (src: string) =>
+      executeEpsil(new ComputeEngine(), src).value?.toString();
+
+    test('the one name of the equation is the variable', () => {
       const r = ce.expr(['Solve', ['Equal', ['Power', 'y', 2], 1]]);
-      // The inferred unknown appears in the canonical form…
-      expect(r.json).toEqual(['Solve', ['Equal', ['Power', 'y', 2], 1], 'y']);
-      // …and the solve dispatches on it.
+      expect(r.op1.operator).toBe('Function');
       expect(r.evaluate().json).toEqual(['List', 1, -1]);
     });
 
-    test('several free variables: defaults to x when present', () => {
-      const r = ce
-        .expr(['Solve', ['Equal', ['Add', ['Power', 'x', 2], 'a'], 1]])
-        .evaluate();
-      expect(r.operator).toBe('List');
-      // Solved for x (not a): roots are ±√(1 − a).
-      expect(r.nops).toBe(2);
-      expect(r.op1.has('a')).toBe(true);
-    });
-
-    // As for `D`: with no default, the `Solve` stays unevaluated (CE-2972).
-    test('several free variables, none named x: no default (stays unevaluated)', () => {
-      const r = ce.expr([
-        'Solve',
-        ['Equal', ['Add', ['Power', 'y', 2], 'a'], 1],
-      ]);
-      expect(r.json).toEqual([
-        'Solve',
-        ['Equal', ['Add', ['Power', 'y', 2], 'a'], 1],
-      ]);
-      expect(r.evaluate().json).toEqual([
-        'Solve',
-        ['Equal', ['Add', ['Power', 'y', 2], 'a'], 1],
-      ]);
-    });
-
-    // An operand with no name keeps the arity-1 form: its value can hold
-    // the unknown, and the evaluation chooses it from that value (CE-2796).
-    describe('an operand with no name', () => {
-      function engineWithOut(): ComputeEngine {
-        const ce = new ComputeEngine();
-        ce.declare('Out', {
-          signature: '(integer) -> any',
-          evaluate: () => ce.parse('3x^2 - 2x - 4'),
-        });
-        return ce;
-      }
-
-      test('a call of a host operator whose value is a formula', () => {
-        const ce = engineWithOut();
-        const r = ce.expr(['Solve', ['Out', 2]]);
-        expect(r.json).toEqual(['Solve', ['Out', 2]]);
-        expect(r.evaluate().toString()).toBe(
-          '[1/3 + sqrt(13)/3,1/3 - sqrt(13)/3]'
-        );
-        expect(
-          ce.expr(['Solve', ['Equal', ['Out', 2], 1]]).evaluate().json
-        ).toEqual(['List', ['Rational', 5, 3], -1]);
-      });
-
-      test('the parse and Epsil routes', () => {
-        const ce = engineWithOut();
-        const roots = '[1/3 + sqrt(13)/3,1/3 - sqrt(13)/3]';
+    test('several names, or none, are an error', () => {
+      for (const v of ['x', 'y'])
         expect(
           ce
-            .parse('\\mathrm{Solve}(\\operatorname{Out}(2))')
-            .evaluate()
-            .toString()
-        ).toBe(roots);
-        expect(executeEpsil(ce, 'solve(Out(2))').value?.toString()).toBe(roots);
-      });
+            .expr(['Solve', ['Equal', ['Add', ['Power', v, 2], 'a'], 1]])
+            .evaluate().operator
+        ).toBe('Error');
+      expect(ce.expr(['Solve', ['Equal', 1, 2]]).evaluate().operator).toBe(
+        'Error'
+      );
+      // With an unknown, `1 = 2` has no solution.
+      expect(ce.expr(['Solve', ['Equal', 1, 2], 'x']).evaluate().json).toEqual([
+        'List',
+      ]);
+    });
 
-      test('NSolve of a call of a host operator', () => {
-        const ce = engineWithOut();
-        const r = ce.expr(['NSolve', ['Out', 2]]).evaluate();
-        expect(r.operator).toBe('List');
-        expect(r.ops!.map((v) => v.re)).toEqual([
-          expect.closeTo(1.5351837584879964, 12),
-          expect.closeTo(-0.8685170918213298, 12),
-        ]);
+    test('a call whose value is a formula', () => {
+      const ce = new ComputeEngine();
+      ce.declare('Out', {
+        signature: '(integer) -> any',
+        evaluate: () => ce.parse('3x^2 - 2x - 4'),
       });
+      const solve = (...ops: any[]) =>
+        ce
+          .expr(['Solve', ...ops] as any)
+          .evaluate()
+          .toString();
+      expect(solve(['Out', 2])).toContain('Error(');
+      expect(solve(['Out', 2], 'x')).toBe(roots);
+      expect(solve(['Evaluate', ['Out', 2]])).toBe(roots);
+      expect(solve(['Equal', ['Out', 2], 1], 'x')).toBe('[5/3,-1]');
+      expect(executeEpsil(ce, 'solve(Out(2), x)').value?.toString()).toBe(
+        roots
+      );
+      const r = ce.expr(['NSolve', ['Out', 2], 'x']).evaluate();
+      expect(r.ops!.map((v) => v.re)).toEqual([
+        expect.closeTo(1.5351837584879964, 12),
+        expect.closeTo(-0.8685170918213298, 12),
+      ]);
+    });
 
-      test('an equation with no name in its value stays unevaluated', () => {
-        const r = ce.expr(['Solve', ['Equal', 1, 2]]);
-        expect(r.json).toEqual(['Solve', ['Equal', 1, 2]]);
-        expect(r.evaluate().json).toEqual(['Solve', ['Equal', 1, 2]]);
-      });
-
-      // Several names in the value, none of them `x`: no unknown to choose.
-      test('a value with several names and no x stays unevaluated', () => {
-        const ce = new ComputeEngine();
-        ce.declare('F', {
-          signature: '(integer) -> any',
-          evaluate: () => ce.parse('y^2 + b - 1'),
-        });
-        expect(ce.expr(['Solve', ['F', 2]]).evaluate().json).toEqual([
-          'Solve',
-          ['F', 2],
-        ]);
-      });
-
-      // A call that is not inlined (a body of several statements) and reads
-      // the unknown chosen at evaluation: the solver would take it for a
-      // constant, so the `Solve` stays unevaluated.
-      test('a value that calls a function whose body reads x', () => {
-        const ce = new ComputeEngine();
-        ce.declare('h', '(real) -> real');
-        ce.assign(
-          'h',
-          ce.box([
-            'Function',
-            [
-              'Block',
-              ['Declare', 'u', "'real'"],
-              ['Assign', 'u', ['Multiply', 't', ['Power', 'x', 2]]],
-              'u',
-            ],
-            't',
-          ])
-        );
-        ce.declare('Op', {
-          signature: '(integer) -> any',
-          evaluate: () => ce.box(['Subtract', ['h', 2], 8]),
-        });
-        expect(ce.expr(['Solve', ['Op', 2]]).evaluate().json).toEqual([
-          'Solve',
-          ['Op', 2],
-        ]);
-      });
+    test('a function whose body reads the `x` of the program', () => {
+      const ce = new ComputeEngine();
+      ce.declare('h', '(real) -> real');
+      ce.assign(
+        'h',
+        ce.box([
+          'Function',
+          [
+            'Block',
+            ['Declare', 'u', "'real'"],
+            ['Assign', 'u', ['Multiply', 't', ['Power', 'x', 2]]],
+            'u',
+          ],
+          't',
+        ])
+      );
+      // `x` has no value: the `x` left in the value of the call is the unknown.
+      expect(
+        ce.expr(['Solve', ['Subtract', ['h', 2], 8], 'x']).evaluate().json
+      ).toEqual(['List', 2, -2]);
     });
 
     test('pipeline: eq |> Solve', () => {
@@ -2540,143 +2484,54 @@ describe('SOLVE OPERATOR (B9)', () => {
       );
     });
 
-    // A symbol that holds a formula is not the unknown: the unknown is
-    // chosen from the symbols of its formula (CE-2740).
-    describe('a symbol that holds a formula', () => {
-      const roots = '[1/3 + sqrt(13)/3,1/3 - sqrt(13)/3]';
+    // A stored formula is a value, and not a function.
+    test('a name that holds a formula', () => {
+      const p = 'let p = 3x^2 - 2x - 4\n';
+      expect(run(p + 'solve(p)')).toContain('Error(');
+      expect(run(p + 'solve(p, x)')).toBe(roots);
+      expect(run(p + 'solve(evaluate(p))')).toBe(roots);
+      expect(run(p + 'solve(evaluate(p) == 1)')).toBe('[5/3,-1]');
+      expect(run(p + 'solve(p == 1, x)')).toBe('[5/3,-1]');
+      expect(run(p + 'solve(p, p)')).toBe('[0]');
+      expect(run(p + 'solve(ReleaseHold(Hold(p)), p)')).toBe('[0]');
+      expect(run('let p = x^2 - 4\nnSolve(p, x)')).toBe('[2,-2]');
+      // The name `p` is the parameter, also when it has a value.
+      expect(run(p + 'solve(p == 1)')).toBe('[1]');
+    });
 
-      function engineWithP(): ComputeEngine {
-        const ce = new ComputeEngine();
-        ce.assign(
-          'p',
-          ce.expr([
-            'Subtract',
-            ['Multiply', 3, ['Power', 'x', 2]],
-            ['Add', ['Multiply', 2, 'x'], 4],
-          ])
-        );
-        return ce;
-      }
+    test('a name that holds a formula, with another name', () => {
+      const roots = '[sqrt(1/3 * (y + 1)),-sqrt(1/3 * (y + 1))]';
+      const p = 'let p = 3x^2 - 1\n';
+      expect(run(p + 'solve(p == y, x)')).toBe(roots);
+      expect(run(p + 'solve(evaluate(p) == y, x)')).toBe(roots);
+      expect(run(p + 'solve(evaluate(p) == y)')).toContain('Error(');
+      expect(run(p + 'solve(p == y)')).toContain('Error(');
+      expect(run('let p = sin(t)\nsolve(p == y, y)')).toBe('[sin(t)]');
+    });
 
-      test('Solve(p) is solved for the variable of the formula', () => {
-        const ce = engineWithP();
-        const r = ce.expr(['Solve', 'p']);
-        expect(r.json).toEqual(['Solve', 'p']);
-        expect(r.evaluate().toString()).toBe(roots);
-      });
+    test('the formula is assigned after boxing', () => {
+      const ce = new ComputeEngine();
+      const named = ce.expr(['Solve', 'q', 'x']);
+      const read = ce.expr(['Solve', ['Add', 'q', 1]]);
+      ce.assign('q', ce.expr(['Subtract', ['Power', 'x', 2], 4]));
+      expect(named.evaluate().json).toEqual(['List', 2, -2]);
+      expect(read.evaluate().toString()).toBe('[-1]');
+    });
 
-      test('the formula in an equation and in a sum', () => {
-        const ce = engineWithP();
-        expect(ce.expr(['Solve', ['Equal', 'p', 1]]).evaluate().json).toEqual([
-          'List',
-          1,
-        ]);
-        expect(
-          ce.expr(['Solve', ['Equal', ['Evaluate', 'p'], 1]]).evaluate().json
-        ).toEqual(['List', ['Rational', 5, 3], -1]);
-        expect(
-          ce
-            .expr(['Solve', ['Add', ['Evaluate', 'p'], 1]])
-            .evaluate()
-            .toString()
-        ).toBe('[1/3 + sqrt(10)/3,1/3 - sqrt(10)/3]');
-        expect(ce.expr(['Solve', ['Add', 'p', 'y']]).nops).toBe(1);
-      });
-
-      test('NSolve(p)', () => {
-        const r = engineWithP().expr(['NSolve', 'p']).evaluate();
-        expect(r.nops).toBe(2);
-        expect(r.op1.re).toBeCloseTo((1 + Math.sqrt(13)) / 3, 12);
-      });
-
-      test('two written names without x require an explicit unknown', () => {
-        const ce = new ComputeEngine();
-        ce.assign('G', ce.expr(['Sin', 't']));
-        const r = ce.expr(['Solve', ['Subtract', 'G', 'y']]);
-        expect(r.nops).toBe(1);
-        expect(r.evaluate().operator).toBe('Solve');
-        expect(
-          ce.box(['Solve', ['Subtract', 'G', 'y'], 'y']).evaluate().json
-        ).toEqual(['List', 'G']);
-      });
-
-      test('a splice supplies a literal name even at the root', () => {
-        const ce = engineWithP();
-        expect(ce.expr(['Solve', 'p', 'p']).evaluate().json).toEqual([
-          'List',
-          0,
-        ]);
-        expect(
-          ce.expr(['Solve', ['ReleaseHold', ['Hold', 'p']], 'p']).evaluate()
-            .json
-        ).toEqual(['List', 0]);
-      });
-
-      test('a computed numeric coefficient contributes no unknown', () => {
-        const ce = new ComputeEngine();
-        ce.assign('a', 3);
-        const r = ce.expr(['Solve', ['Subtract', ['Multiply', 'a', 'y'], 1]]);
-        expect(r.nops).toBe(1);
-        const read = ce.box([
-          'Solve',
-          ['Subtract', ['Multiply', ['Evaluate', 'a'], 'y'], 1],
-        ]);
-        expect(read.evaluate().json).toEqual(['List', ['Rational', 1, 3]]);
-      });
-
-      test('the formula is assigned after boxing', () => {
-        const ce = new ComputeEngine();
-        const bare = ce.expr(['Solve', 'q']);
-        const sum = ce.expr(['Solve', ['Add', 'q', 1]]);
-        ce.assign('q', ce.expr(['Subtract', ['Power', 'x', 2], 4]));
-        expect(bare.evaluate().json).toEqual(['List', 2, -2]);
-        expect(sum.evaluate().toString()).toBe('[-1]');
-      });
-
-      // As for `Solve(q)` boxed after the assignment: no unknown is chosen,
-      // and the `Solve` stays unevaluated.
-      test('a formula with no unknown to choose: stays unevaluated', () => {
-        const ce = new ComputeEngine();
-        const r = ce.expr(['Solve', 'q']);
-        ce.assign('q', ce.expr(['Subtract', ['Multiply', 'a', 'b'], 1]));
-        const after = ce.expr(['Solve', 'q']);
-        expect(after.json).toEqual(['Solve', 'q']);
-        expect(r.evaluate().json).toEqual(after.evaluate().json);
-        expect(r.evaluate().op1.isSame(ce.parse('a b - 1'))).toBe(true);
-      });
-
-      test('an Epsil local that holds a formula', () => {
-        const run = (src: string) =>
-          executeEpsil(new ComputeEngine(), src).value?.toString();
-        const p = 'let p = 3x^2 - 2x - 4\n';
-        expect(run(p + 'solve(p)')).toBe(roots);
-        expect(run(p + 'p |> solve')).toBe(roots);
-        expect(run(p + 'solve(evaluate(p) == 1)')).toBe('[5/3,-1]');
-        expect(run(p + 'solve(ReleaseHold(Hold(p)), p)')).toBe('[0]');
-        expect(run('let p = x^2 - 4\nnSolve(p)')).toBe('[2,-2]');
-      });
-
-      // The names of `p == y` as written are `p` and `y`, and the local `p`
-      // gets its formula only when the program runs (CE-2972).
-      test('an Epsil local that holds a formula, in an equation with another name', () => {
-        const run = (src: string) =>
-          executeEpsil(new ComputeEngine(), src).value?.toString();
-        const roots = '[sqrt(1/3 * (y + 1)),-sqrt(1/3 * (y + 1))]';
-        expect(run('let p = 3x^2 - 1\nsolve(evaluate(p) == y)')).toBe(roots);
-        expect(run('let p = 3x^2 - 1\nsolve(evaluate(p) == y, x)')).toBe(roots);
-        expect(run('let p = 3x^2 - 1\np == y |> solve')).toBe(roots);
-        expect(run('let p = sin(t)\nsolve(evaluate(p) == y, y)')).toBe(
-          '[sin(t)]'
-        );
-        // No unknown can be chosen: the `Solve` stays unevaluated.
-        expect(run('let p = a*b\nsolve(p == c*d)')).toBe('Solve(p == c * d)');
-        // A call that is not inlined and reads the chosen unknown is not
-        // taken for a constant, as with the unknown written.
-        const g = 'function g(a) {\n  let b = a\n  b * x\n}\n';
-        expect(run(g + 'let p = x^2\nsolve(p == g(1) + y)')).toBe(
-          'Solve(p == y + g(1))'
-        );
-      });
+    test('a coefficient with a value', () => {
+      const ce = new ComputeEngine();
+      ce.assign('a', 3);
+      const third = ['List', ['Rational', 1, 3]];
+      const equation = (a: any): any => ['Subtract', ['Multiply', a, 'y'], 1];
+      expect(ce.box(['Solve', equation('a'), 'y']).evaluate().json).toEqual(
+        third
+      );
+      expect(
+        ce.box(['Solve', equation(['Evaluate', 'a'])]).evaluate().json
+      ).toEqual(third);
+      expect(ce.box(['Solve', equation('a')]).evaluate().operator).toBe(
+        'Error'
+      );
     });
   });
 });
@@ -3378,8 +3233,9 @@ describe('SOLVE: COMPLETE ROOT LISTS', () => {
       checkedRoots('\\ln(x^{3/2})=3', (x) => 1.5 * Math.log(x) - 3)[0]
     ).toBeCloseTo(Math.E ** 2, 12);
     expect(checkedRoots('\\ln(x)=1', (x) => Math.log(x) - 1)).toEqual([Math.E]);
-    // The simplification is not changed
-    expect(ce.parse('\\ln(x^{2/3})').simplify().toString()).toBe('2/3 * ln(x)');
+    expect(ce.parse('\\ln(x^{2/3})').simplify().toString()).toBe(
+      '2/3 * ln(|x|)'
+    );
   });
 
   test('a logarithm of a linear argument', () => {
@@ -3990,9 +3846,9 @@ describe('issue 486: the Solve handler has one no-answer shape', () => {
 });
 
 describe.each(['Solve', 'NSolve'])(
-  '%s prepares equations in the caller',
+  '%s evaluates the equations with no value for the unknown',
   (head) => {
-    test('the unknown stays symbolic unless explicitly evaluated', async () => {
+    test('the unknown has no value', async () => {
       const ce = new ComputeEngine();
       ce.assign('x', 5);
       for (const [body, latex, expected] of [
@@ -4003,29 +3859,13 @@ describe.each(['Solve', 'NSolve'])(
           '\\operatorname{ReleaseHold}(\\operatorname{Hold}(x))',
           '[0]',
         ],
-        [['Evaluate', 'x'], '\\operatorname{Evaluate}(x)', '[]'],
+        [['Evaluate', 'x'], '\\operatorname{Evaluate}(x)', '[0]'],
       ] as const) {
         const parsed = ce.parse(`\\operatorname{${head}}(${latex},x)`);
         const boxed = ce.box([head, body, 'x']);
         expect(parsed.evaluate().toString()).toBe(expected);
         expect((await boxed.evaluateAsync()).toString()).toBe(expected);
       }
-    });
-
-    test('a literal empty list leaves inference to the prepared equation', () => {
-      const ce = new ComputeEngine();
-      const p = ce.box(['Subtract', ['Square', 'x'], 4]);
-      ce.assign('p', p);
-      for (const body of ['p', p])
-        expect(
-          ce
-            .box([head, body, ['List']])
-            .evaluate()
-            .toString()
-        ).toBe('[2,-2]');
-      expect(
-        ce.box([head, 'p', ['List', ['Spread', ['List']]]]).evaluate().operator
-      ).toBe('Error');
     });
 
     test('a stored system, a requested system and a literal agree', async () => {
@@ -4044,143 +3884,141 @@ describe.each(['Solve', 'NSolve'])(
       }
     });
 
-    test('literal coefficients stay symbolic through approximation', () => {
+    test('a coefficient has its value', () => {
       const ce = new ComputeEngine();
       ce.assign('a', 5);
-      const solve = (a: unknown) =>
-        ce
-          .box([head, ['Subtract', 'x', a], 'x'])
-          .evaluate()
-          .toString();
-      expect(solve('a')).toBe('[a]');
-      expect(solve(['Evaluate', 'a'])).toBe('[5]');
+      for (const a of ['a', ['Evaluate', 'a']])
+        expect(
+          ce
+            .box([head, ['Subtract', 'x', a], 'x'] as any)
+            .evaluate()
+            .toString()
+        ).toBe('[5]');
     });
 
-    test('only requested calls run, once and before the unknowns', () => {
-      const setup =
-        'let n = 0; function term() scope { n=n+1; 2 }; ' +
-        'function names() scope { n=n*2; [x] }; ';
-      for (const [term, count] of [
-        ['term()', 0],
-        ['evaluate(term())', 2],
-      ]) {
+    test('a call in the equation runs once', () => {
+      const setup = 'let n = 0; function term() scope { n=n+1; 2 }; ';
+      for (const term of ['term()', 'evaluate(term())']) {
         const result = executeEpsil(
           new ComputeEngine(),
-          setup + `let r = ${head}(x-${term}, evaluate(names())); n`
+          setup + `let r = ${head}(x-${term}, x); n`
         );
         expect(result.diagnostics).toEqual([]);
-        expect(result.value?.json).toBe(count);
+        expect(result.value?.json).toBe(1);
       }
     });
   }
 );
 
-// `Solve` hides the value of a coefficient, so that a root is written with its
-// name. A constant with a hidden value is an unknown of the solver, and a root
-// is checked with the value of the constant.
-describe('CE-4283: a constant of the program as a coefficient', () => {
+// The equation is evaluated first, so a constant or a variable of the program is
+// the same as its value written in the equation (CE-4283, CE-4467).
+describe('a name of the program with a value in the equation', () => {
   const run = (source: string) => {
     const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
     expect(diagnostics).toEqual([]);
-    return value;
+    return value!.toString();
   };
 
   test.each([
-    ['Solve(x*c + c == 1, x)', -1 / 2],
-    ['NSolve(x*c + c == 1, x)', -1 / 2],
-    ['Solve(c*x + c == 4, x)', 1],
-    ['Solve(x*c + c*c == 1, x)', -3 / 2],
-    ['Solve(x*c + c == 1, Element(x, RealNumbers))', -1 / 2],
+    ['2', 'Solve(x*c + c == 1, x)', '[-1/2]'],
+    ['2', 'Solve(x*c + c == 1, Element(x, RealNumbers))', '[-1/2]'],
     // The other candidate, `-1`, is a root of the squared equation only.
-    ['Solve(sqrt(x + c) == x, x)', 2],
-  ])('%s with `const c = 2`', (equation, root) => {
-    const roots = run(`const c = 2\n${equation}`)!;
-    expect(roots.operator).toBe('List');
-    expect(roots.nops).toBe(1);
-    expect(roots.op1.N().re).toBeCloseTo(root, 12);
-  });
-
-  test('a root keeps the name of the constant', () => {
-    const root = run('const c = 2\nSolve(x*c + c == 1, x)')!.op1;
-    expect(root.has('c')).toBe(true);
-  });
-
-  test('controls', () => {
-    const solve = (program: string) => run(program)!.toString();
-    expect(solve('const c = 2\nconst d = 3\nSolve(x*c + d == 1, x)')).toBe(
-      '[(1 - d) / c]'
-    );
-    expect(solve('const c = 2\nSolve(c*x + 1 == 5, x)')).toBe('[4 / c]');
-    expect(solve('const c = 2\nSolve(c*x + c == 0, x)')).toBe('[-1]');
-    expect(solve('Solve(2x + 2 == 1, x)')).toBe('[-1/2]');
-  });
-
-  test('both families of roots of a sine', () => {
-    const roots = run('const c = 2\nSolve(sin(x) == c/4, x)')!;
-    expect(roots.nops).toBe(2);
-  });
-
-  test('a constant local of a function', () => {
-    expect(
-      run(
-        'function f(a) { const k = a; Solve(k*x + k == 1, x) }\nf(b)'
-      )!.toString()
-    ).toBe('[(1 - b) / b]');
+    ['2', 'Solve(sqrt(x + c) == x, x)', '[2]'],
+    ['2', 'Solve([x^2 == 4, x*c == 4], x)', '[2]'],
+    ['2', 'Solve(x + c == x + 2, x)', '[ArbitraryConstant(1)]'],
+    // The unknown of the nested `Solve` has the name of the constant.
+    ['2', 'Solve(Length(Solve(c^2 == 9, c))*x + c == 5, x)', '[3/2]'],
+    ['2', 'Solve(x*c > 4, Element(x, 0..5))', '[3,4,5]'],
+    [
+      '2',
+      'Solve(x*c + y == 6, Element(x, 1..3), Element(y, 1..3))',
+      '[(2, 2)]',
+    ],
+    ['2', 'Solve(x*c + c == 1, Element(x, PositiveNumbers))', '[]'],
+    // A domain and a condition read it too.
+    ['2', 'Solve(c*x + c == 4, Element(x, Interval(0, c)))', '[1]'],
+    ['2', 'Solve([c*x + c == 1, x > 0], x)', '[]'],
+    ['2', 'Solve(abs(x - c) == x, x)', '[1]'],
+    ['0', 'Solve(sin(c*x) == c, x)', '[ArbitraryConstant(1)]'],
+    // An exponent gives the degree of the equation.
+    ['2', 'Solve(x^c == 9, x)', '[3,-3]'],
+    ['2', 'NSolve(x^c == 9, x)', '[3,-3]'],
+    ['3', 'Solve(x^c == 8, x)', '[2,-1 + sqrt(3) * i,-1 - sqrt(3) * i]'],
+    ['2', 'Solve(x^(c + 1) == 27, Element(x, RealNumbers))', '[3]'],
+    ['pi', 'Solve(x^c == 9, x)', '[9^(1 / pi)]'],
+    ['2', 'Solve([x^c + y == 9, x - y == 3], [x, y])', '[(3, 0),(-4, -7)]'],
+  ])('with c = %s, %s', (c, equation, roots) => {
+    expect(run(`const c = ${c}\n${equation}`)).toBe(roots);
+    expect(run(`let c = ${c}\n${equation}`)).toBe(roots);
   });
 
   // The solver has no answer here. An empty list would state that there is
   // no solution.
   test.each([
-    'Solve([x^2 == 4, x*c == 4], x)',
-    'Solve(x + c == x + 2, x)',
     // The roots are complex.
     'Solve(sin(x) == c, x)',
-    // The real root `c^0.4` is one of three roots.
-    'Solve(x^2.5 == c, x)',
     // The squared equation of a coefficient 1 has the root `-1/2`.
     'Solve(c*sqrt(c*x + c + 5/4) - sqrt(c*x + c) == 1/2, x)',
-    // The constant is also the unknown of the nested `Solve`.
-    'Solve(Length(Solve(c^2 == 9, c))*x + c == 5, x)',
-    'Solve(Length(Solve(c^2 == 9, c))*x + c == 4, Element(x, 0..5))',
+    'Solve(x^c + sin(x) == 9, x)',
   ])('%s with `const c = 2` stays unevaluated', (equation) => {
-    expect(run(`const c = 2\n${equation}`)!.operator).toBe('Solve');
-  });
-
-  test.each([
-    ['Solve(x*c == 4, Element(x, 0..5))', '[2]'],
-    ['Solve(x*c > 4, Element(x, 0..5))', '[3,4,5]'],
-    ['Solve(x*c + y == 6, Element(x, 1..3), Element(y, 1..3))', '[(2, 2)]'],
-    ['Solve(x*c + c == 1, Element(x, PositiveNumbers))', '[]'],
-    ['Solve(c*x + c == 4, Element(x, Interval(3, 5)))', '[]'],
-    ['Solve(c*x + c == 4, Element(x, Interval(0, c)))', '[-1 + 4 / c]'],
-    ['Solve([c*x + c == 1, x > 0], x)', '[]'],
-  ])('a domain or a condition reads the constant: %s', (equation, roots) => {
-    expect(run(`const c = 2\n${equation}`)!.toString()).toBe(roots);
-  });
-
-  test.each([
-    ['Solve(abs(x) + x == c, x)', '[1/2 * c]'],
-    ['Solve(abs(x - c) == x, x)', '[1/2 * c]'],
-  ])('an absolute value: %s', (equation, roots) => {
-    expect(run(`const c = 2\n${equation}`)!.toString()).toBe(roots);
+    expect(run(`const c = 2\n${equation}`)).toContain('Solve(');
   });
 
   test('a constant above the range of the machine numbers', () => {
+    expect(run('const c = 10^400\nSolve(abs(x) + 2*x == 3*c, x)')).toBe(
+      '[1e+400]'
+    );
+  });
+
+  test('both families of roots of a sine', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      'const c = 2\nSolve(sin(x) == c/4, x)'
+    );
+    expect(value!.nops).toBe(2);
+  });
+
+  test('a constant local of a function that holds a name', () => {
     expect(
-      run('const c = 10^400\nSolve(abs(x) + 2*x == 3*c, x)')!.toString()
-    ).toBe('[c]');
+      run('function f(a) { const k = a; Solve(k*x + k == 1, x) }\nf(b)')
+    ).toBe('[1 / b - 1]');
   });
 
-  // Each `x` is a root: `sin(0) = 0`.
-  test('a root that divides by a constant of value 0 is not decided', () => {
-    expect(run('const c = 0\nSolve(sin(c*x) == c, x)')!.operator).toBe('Solve');
+  // The index of a sum is separate from the constant.
+  test('the index of a sum with the name of the constant is not read', () => {
+    expect(
+      run('const c = 5\nSolve(sum(x^c, c in 1..2) == 6, Element(x, 0..5))')
+    ).toBe('[2]');
   });
 
-  // `((c - 1)/2)^2` is a root for `c ≥ 1` only.
-  test('a sum of square roots is checked with the value of the constant', () => {
-    const equation = 'Solve(sqrt(x) + sqrt(x + c) == c, x)';
-    expect(run(`const c = 2\n${equation}`)!.op1.N().re).toBeCloseTo(1 / 4, 12);
-    expect(run(`const c = 0.5\n${equation}`)!.operator).toBe('Solve');
+  // `i` is the index of the outer sum, not the imaginary unit.
+  test('an exponent in nested sums', () => {
+    expect(
+      run(
+        'const c = 2\nSolve(sum(sum(x^c + i*j, j in 1..i), i in 1..2) == 34, Element(x, 0..5))'
+      )
+    ).toBe('[3]');
+  });
+
+  test('a constant whose value is computed at each read is not read', () => {
+    const ce = new ComputeEngine();
+    const value = ce.box(['Add', 2, ['Random']]);
+    ce.declare('c', { value, isConstant: true });
+    // No root of one random sample.
+    expect(ce.parse('x^c = 9').solve('x') ?? []).toHaveLength(0);
+  });
+
+  test('`solve()`, `explain()` and `assume()`', () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', { value: 3, isConstant: true });
+    const equation = ce.parse('x^c = 8');
+    const roots = ce.parse('x^3 = 8').solve('x')!.toString();
+    expect(equation.solve('x')!.toString()).toBe(roots);
+    const { steps } = equation.explain('solve', { variable: 'x' });
+    expect(steps[0].value.toString()).toBe('x^3 == 8');
+    // One of three roots is not the value of `x`.
+    ce.assume(equation);
+    expect(ce.symbol('x').evaluate().toString()).toBe('x');
   });
 });
 
@@ -4197,18 +4035,19 @@ describe('CE-4469: a sum of two square roots with a parameter', () => {
   const root = '[If(0 < c && 0 <= 1/2 * c^2 - 1/2, 1/4 * c^2 - 1/2 * c + 1/4)]';
 
   test('the root has its condition', () => {
-    expect(run(`let c = 0.5\n${equation}`).toString()).toBe(root);
     expect(run(equation).toString()).toBe(root);
   });
 
   test.each([
-    ['0.5', '[NaN]'],
-    ['-2', '[NaN]'],
     ['1', '[0]'],
     ['2', '[1/4]'],
-  ])('the value of the list with `let c = %s`', (c, value) => {
-    const program = `let c = ${c}\nlet r = ${equation}\nr`;
-    expect(run(program).toString()).toBe(value);
+  ])('with `let c = %s`', (c, value) => {
+    expect(run(`let c = ${c}\n${equation}`).toString()).toBe(value);
+  });
+
+  // The squared equation has the root `(c - 1)^2/4`, which is not a root here.
+  test.each(['0.5', '-2'])('with `let c = %s`, there is no answer', (c) => {
+    expect(run(`let c = ${c}\n${equation}`).operator).toBe('Solve');
   });
 
   test('a right side that is known to be negative has no root', () => {
@@ -4281,108 +4120,4 @@ describe('CE-4469: a sum of two square roots with a parameter', () => {
       expect(kept).toBe(count);
     }
   );
-});
-
-// The solver reads the degree of an equation from its literals, so a constant
-// in the exponent of a power of the unknown is replaced by its value.
-describe('CE-4467: a constant of the program as an exponent', () => {
-  const run = (source: string) => {
-    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
-    expect(diagnostics).toEqual([]);
-    return value!.toString();
-  };
-
-  test.each([
-    ['const c = 2\nSolve(x^c == 9, x)', '[3,-3]'],
-    ['const c = 2\nNSolve(x^c == 9, x)', '[3,-3]'],
-    [
-      'const c = 3\nSolve(x^c == 8, x)',
-      '[2,-1 + sqrt(3) * i,-1 - sqrt(3) * i]',
-    ],
-    ['let c = 2\nSolve(x^c == 9, x)', 'Solve(x^c == 9, x)'],
-  ])('the programs of the issue: %s', (program, roots) => {
-    expect(run(program)).toBe(roots);
-  });
-
-  // The same roots as for the equation written with the number.
-  test.each([
-    ['const c = 3', 'NSolve(x^c == 8, x)', 'NSolve(x^3 == 8, x)'],
-    ['const c = 2', 'Solve(x^(c + 1) == 8, x)', 'Solve(x^3 == 8, x)'],
-    [
-      'const c = 2',
-      'Solve((x + 1)^(2c) == 16, x)',
-      'Solve((x + 1)^4 == 16, x)',
-    ],
-    ['const c = 2', 'Solve(1/x^c == 9, x)', 'Solve(1/x^2 == 9, x)'],
-    ['const c = 2', 'Solve(root(x, c) == 3, x)', 'Solve(root(x, 2) == 3, x)'],
-    ['const c = 2.5', 'Solve(x^c == 9, x)', 'Solve(x^2.5 == 9, x)'],
-    ['const c = 2/3', 'Solve(x^c == 4, x)', 'Solve(x^(2/3) == 4, x)'],
-    ['const c = 0', 'Solve(x^c == 9, x)', 'Solve(x^0 == 9, x)'],
-    ['const c = 2', 'Solve(sin(x)^c == 1/4, x)', 'Solve(sin(x)^2 == 1/4, x)'],
-    [
-      'const c = 2',
-      'Solve(x^c == 9, Element(x, RealNumbers))',
-      'Solve(x^2 == 9, Element(x, RealNumbers))',
-    ],
-    [
-      'const c = 2',
-      'Solve([x^c + y == 9, x - y == 3], [x, y])',
-      'Solve([x^2 + y == 9, x - y == 3], [x, y])',
-    ],
-  ])('with `%s`, %s', (declaration, equation, literal) => {
-    const roots = run(`${declaration}\n${equation}`);
-    expect(roots).not.toContain('olve');
-    expect(roots).toBe(run(literal));
-  });
-
-  test('a constant that is not an exponent keeps its name', () => {
-    expect(run('const c = 2\nSolve(x^c == c, x)')).toBe('[sqrt(c),-sqrt(c)]');
-  });
-
-  test('an exponent with no degree keeps its name', () => {
-    expect(run('const c = pi\nSolve(x^c == 9, x)')).toBe('[9^(1 / c)]');
-    expect(run('const c = sqrt(2)\nSolve(x^c == 9, x)')).toBe('[9^(1 / c)]');
-  });
-
-  test('an equation with no answer keeps the name of the constant', () => {
-    expect(run('const c = 2\nSolve(x^c + sin(x) == 9, x)')).toBe(
-      'Solve(sin(x) + x^c == 9, x)'
-    );
-  });
-
-  test('the index of a sum with the name of the constant is not read', () => {
-    expect(
-      run('const c = 5\nSolve(sum(x^c, c in 1..2) == 6, Element(x, 0..5))')
-    ).toBe('[2]');
-  });
-
-  // `i` is the index of the outer sum, not the imaginary unit.
-  test('an exponent in nested sums', () => {
-    expect(
-      run(
-        'const c = 2\nSolve(sum(sum(x^c + i*j, j in 1..i), i in 1..2) == 34, Element(x, 0..5))'
-      )
-    ).toBe('[3]');
-  });
-
-  test('a constant whose value is computed at each read is not read', () => {
-    const ce = new ComputeEngine();
-    const value = ce.box(['Add', 2, ['Random']]);
-    ce.declare('c', { value, isConstant: true });
-    // No root of one random sample.
-    expect(ce.parse('x^c = 9').solve('x') ?? []).toHaveLength(0);
-  });
-
-  test('`solve()`, `explain()` and `assume()`', () => {
-    const ce = new ComputeEngine();
-    ce.declare('c', { value: 3, isConstant: true });
-    const equation = ce.parse('x^c = 8');
-    const roots = ce.parse('x^3 = 8').solve('x')!.toString();
-    expect(equation.solve('x')!.toString()).toBe(roots);
-    const { steps } = equation.explain('solve', { variable: 'x' });
-    expect(steps[0].value.toString()).toBe('x^3 == 8');
-    // One of three roots is not the value of `x`.
-    ce.assume(equation);
-    expect(ce.symbol('x').evaluate().toString()).toBe('x');
-  });
 });

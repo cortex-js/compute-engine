@@ -155,11 +155,17 @@ describe('an unknown with the name of a constant (CE-4303)', () => {
       [`solve([${v}^2 == 4, ${v} in 1..5, ${v} + 1 in Primes])`],
       [`solve([${v}^2 == 4, ${v} in 1..5, ${v} in 2..3])`],
       [`solve(${v}^2 == 4 && ${v} in 1..5 && ${v} < 3)`],
-      [
-        `function f(k) { solve([${v}^2 == k, ${v} in 1..5, k in 1..10]) }; f(4)`,
-      ],
     ])('%s', (program) => {
       expect(run(program)).toBe('[2]');
+    });
+
+    // Each name with a domain is an unknown, also when it has a value.
+    test('a parameter with a domain in the equations', () => {
+      expect(
+        run(
+          `function f(k) { solve([${v}^2 == k, ${v} in 1..5, k in 1..10]) }; f(4)`
+        )
+      ).toBe('[(1, 1),(2, 4),(3, 9)]');
     });
 
     test('a set of equations', () => {
@@ -186,21 +192,15 @@ describe('an unknown with the name of a constant (CE-4303)', () => {
 
     test('a derivative in the equation, in the unknown', () => {
       const equation = ['Equal', ['D', ['Power', v, 3], v], 12];
-      const e = new ComputeEngine().box(['Solve', equation, v] as any);
-      expect(e.evaluate().isSame(e)).toBe(true);
+      expect(evaluated(['Solve', equation, v])).toBe('[2,-2]');
       expect(
         evaluated(['Solve', equation, ['Element', v, ['Range', 1, 5]]])
       ).toBe('[2]');
     });
 
-    // The names of the text are not known before it is parsed.
-    test('an equation with a `Parse` stays unevaluated', () => {
-      const e = new ComputeEngine().box([
-        'Solve',
-        ['Equal', ['Power', v, 2], ['Parse', "'4'"]],
-        v,
-      ] as any);
-      expect(e.evaluate().isSame(e)).toBe(true);
+    test('an equation with a `Parse`', () => {
+      const equation = ['Equal', ['Power', v, 2], ['Parse', "'4'"]];
+      expect(evaluated(['Solve', equation, v])).toBe('[2,-2]');
     });
 
     test('when the answer holds the unknown, it stays unevaluated', () => {
@@ -250,11 +250,14 @@ describe('an unknown with the name of a constant (CE-4303)', () => {
     expect(run('function g(a) { a * i }; solve(g(i) == 4, i)')).toBe('[-4i]');
   });
 
+  // The `Pi` of the body of `g` is the constant.
   test('a called function that reads the constant `Pi`', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.box(['Function', ['Multiply', 'a', 'Pi'], 'a']));
     const e = ce.box(['Solve', ['Equal', ['g', 'Pi'], 4], 'Pi']);
-    expect(e.evaluate().isSame(e)).toBe(true);
+    const roots = e.evaluate();
+    expect(roots.nops).toBe(1);
+    expect(roots.op1.N().re).toBeCloseTo(4 / Math.PI, 12);
   });
 
   test('in a program', () => {
