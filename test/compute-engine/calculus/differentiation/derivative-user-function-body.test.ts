@@ -420,7 +420,7 @@ describe('a sum index with the name of a symbol that a called function reads', (
     const ce = sliderEngine(true);
     const result = ce.parse('\\frac{d}{dx}\\sum_{k=1}^{n}g(k)').evaluate();
     expect(JSON.stringify(result.json)).toBe(
-      '["Sum",["Multiply","k","k_1"],["Limits","k_1",1,"n"]]'
+      '["Sum",["Multiply",2,"k_1"],["Limits","k_1",1,"n"]]'
     );
     expect(result.subs({ n: 5 }).evaluate().toString()).toBe('30');
   });
@@ -512,7 +512,11 @@ describe('an index read by a function made before the index had a value', () => 
       expect(d(ce, ['D', sum, 'x'])).toBe(valued ? '60' : '6k * "k_1"');
       expect(
         d(ce, ['D', ['Sum', ['gk', 'k'], ['Limits', 'k', 1, 'n']], 'x'])
-      ).toBe('sum_(k_2=1)^(n)(k * "k_1" * "k_2")');
+      ).toBe(
+        valued
+          ? 'sum_(k_2=1)^(n)(10 * "k_2")'
+          : 'sum_(k_2=1)^(n)(k * "k_1" * "k_2")'
+      );
     }
   );
 

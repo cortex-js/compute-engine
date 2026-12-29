@@ -668,3 +668,33 @@ describe('Every other name has its value, also in a part that is not decided', (
     expect(F.evaluate().toString()).toBe('15/2');
   });
 });
+
+describe('The limit of a list or of a point is the one of each element', () => {
+  check([
+    ['f(p) = limit(sin(p*x)/x, x, 0)\nf([1, 2])', '[1,2]'],
+    ['limit([x, sin(x)/x], x, 0)', '[0,1]'],
+    ['f(t) = (cos(t), sin(t))\nlimit((f(h) - f(0))/h, h, 0)', '(0, 1)'],
+    ['limit([[sin(x)/x, 1], [x, 2]], x, 0)', '[[1,1],[0,2]]'],
+    ['limit([sin(x)/x, x], x, [0, 1])', '[[1,sin(1)],[0,1]]'],
+    ['limit([sin(x)/x, 1/x], x, 0)', '[1,lim_(x -> 0) {1 / x}]'],
+  ]);
+});
+
+describe('An integral with no other form is tried once in the integral around it', () => {
+  it.each([
+    'integrate(integrate(integrate(integrate(h(a*b*c*d), a), b), c), d)',
+    'integrate(integrate(integrate(integrate(if a*b*c*d > z { 1 } else { 0 }, (a, 0, 1)), (b, 0, 1)), (c, 0, 1)), (d, 0, 1))',
+  ])('%s', (source) => {
+    const ce = new ComputeEngine();
+    const def = (ce.lookupDefinition('Integrate') as any).operator;
+    const evaluate = def.evaluate;
+    let calls = 0;
+    def.evaluate = (...args: unknown[]) => {
+      calls += 1;
+      return evaluate(...args);
+    };
+    expect(executeEpsil(ce, source).value.operator).toBe('Integrate');
+    // Two for each integral, and two to read the one in its formula.
+    expect(calls).toBeLessThanOrEqual(14);
+  });
+});

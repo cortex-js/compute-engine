@@ -355,12 +355,11 @@ describe('a derivative with no closed form is not worked out again', () => {
     expect(derivative.evaluate().json).toEqual(['Multiply', 2, 'u']);
   });
 
-  test('a value write to a symbol the function reads: the derivative is worked out again', () => {
+  test('a value write to a symbol the function reads: the formula has the value of the call', () => {
     const ce = decliningEngine();
     const value = ce.box(['D', ['w', 'u'], 'u']).evaluate();
     expect(attempts(() => value.evaluate())).toBe(0);
     ce.assign('a', 3);
-    expect(attempts(() => value.evaluate())).toBe(1);
     expect(attempts(() => value.evaluate())).toBe(0);
   });
 
@@ -382,12 +381,12 @@ describe('a derivative with no closed form is not worked out again', () => {
     const inner = ce.box(['D', ['w', 'u'], 'u']);
     // The second derivative: the differentiator evaluates `inner` and,
     // since it stays a `D`, declines. No result holds `inner`, so `inner`
-    // is evaluated only inside the enclosing differentiation: once as the
-    // formula of `outer`, once in the rules, and `outer` itself.
+    // is evaluated only inside the enclosing differentiation: once, as the
+    // formula of `outer`, and then `outer` itself.
     const outer = ce.function('D', [inner, ce.symbol('u')]);
     expect(outer.op1.isSame(inner)).toBe(true);
     let value = outer;
-    expect(attempts(() => (value = outer.evaluate()))).toBe(3);
+    expect(attempts(() => (value = outer.evaluate()))).toBe(2);
     expect(value.operator).toBe('D');
     // The decline of `inner`, made inside the enclosing differentiation, is
     // not served: `inner` evaluated alone is worked out, then recorded.

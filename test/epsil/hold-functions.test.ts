@@ -3114,7 +3114,7 @@ describe('hold: the derivative of a call', () => {
     ['D(x*times(3, k^2*x, k) + x, x)', '12k * x + 1'],
     ['D(times(3, k^2*g(x), k), x)', '6k * Apply(Derivative(g, 1), x)'],
     ['let x = 2\nD(times(3, k^2*x, k), x)', '6k'],
-    ['let k = 5\nD(times(3, k^2*x, k), x)', '6k'],
+    ['let k = 5\nD(times(3, k^2*x, k), x)', '30'],
     ['h(z) = times(3, k^2*z, k)\nD(h(x^2), x)', '12k * x'],
     ['function g(p) { D(times(3, k^2*p, k), x) }\ng(x^2)', '12k * x'],
     ['[D(times(j, k^2*x, k), x) for j in 1..2]', '[2k,4k]'],

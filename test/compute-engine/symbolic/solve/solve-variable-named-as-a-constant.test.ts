@@ -251,7 +251,7 @@ describe('an unknown with the name of a constant (CE-4303)', () => {
     expect(run('function g(a) { a * i }; solve(g(i) == 4, i)')).toBe('[-4i]');
   });
 
-  // Limitation: the `Pi` of the body of `g` is the constant, and is read as the unknown.
+  // The `Pi` of the body of `g` is the constant.
   test('a called function that reads the constant `Pi`', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.box(['Function', ['Multiply', 'a', 'Pi'], 'a']));

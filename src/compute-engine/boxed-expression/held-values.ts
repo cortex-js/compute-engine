@@ -19,11 +19,23 @@ export function withOperands(
     : e.engine.function(e.operator, ops, { scope: e.localScope });
 }
 
+/** A lazy list with more elements is not written out. */
+export const MAX_WRITTEN_ELEMENTS = 10_000;
+
+export const isLongList = (x: Expression): boolean =>
+  isFunction(x) &&
+  x.operator !== 'List' &&
+  x.operator !== 'Tuple' &&
+  x.isIndexedCollection === true &&
+  x.isFiniteCollection === true &&
+  x.count! > MAX_WRITTEN_ELEMENTS;
+
 /** `e`, a value, with the value of each name in it that has one, except `variables`. A
  * part that is not decided, such as a branch or a sum, keeps the names that it reads:
  * `if x < c { x } else { c }`. The name of a local can also be a name of the caller,
  * so each symbol is read by its own binding. A name that a branch assigns, and one that
- * holds a function, stay. */
+ * holds a function, stay, and so does one that holds a long list, which is read one
+ * element at a time. */
 export function withHeldValues(
   e: Expression,
   variables: ReadonlyMap<string, Expression> = new Map()
@@ -41,7 +53,7 @@ export function withHeldValues(
       const held = def?._hasValueProvider ? undefined : def?.storedValue;
       return held && names.some((n) => held.has(n))
         ? held.evaluate()
-        : x.evaluate();
+        : inOrdinaryCall(() => x.evaluate());
     }
     const variable = variables.get(x.symbol);
     // In the branch of a function that the formula calls, `x` is the one of the
@@ -51,7 +63,11 @@ export function withHeldValues(
         ? undefined
         : inOrdinaryCall(() => x.value && x.evaluate());
     if (!x.value || assigned.has(x.symbol)) return undefined;
-    return x.type.matches('function') ? undefined : x.evaluate();
+    if (x.type.matches('function')) return undefined;
+    const value = x.evaluate();
+    // A name whose value is another name that has one: `P = Q + x` and `Q = P`.
+    const isCycle = isSymbol(value) && value.value !== undefined;
+    return isCycle || isLongList(value) ? undefined : value;
   };
   // An operator in `e` reads its variable with no value.
   const mark = (x: Expression, own: ReadonlyArray<string>): Expression => {
