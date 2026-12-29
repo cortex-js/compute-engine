@@ -269,8 +269,9 @@
   `f(b, 2)` was `2 != -1` and is now `b != -1`. `f(b, -1)` was `NaN`, and has now
   the value of `f(c, -1)` with `b` for `c` (CE-5457).
 
-- **`IndexOf`, `Count`, `Contains`, `Unique` and `Tally` wait while a name with no
-  value can change the answer** (CE-5471). While `c` has no value,
+- **`IndexOf`, `Count`, `Contains`, `Unique`, `Tally`, `StartsWith`, `EndsWith`,
+  `ContainsSequence` and `RangeOf` wait while a name with no value can change the
+  answer** (CE-5471). While `c` has no value,
   `IndexOf([c, 7], 3)` was `0`, also after `c = 3`. It now stays unevaluated, and is
   `1` after `c = 3`, as `Element(3, [c, 7])` already did. `IndexOf([3, c], 3)` is
   still `1`. A list of symbols waits too: `Unique([a, b])` stays unevaluated.

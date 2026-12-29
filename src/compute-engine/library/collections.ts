@@ -1240,7 +1240,8 @@ function sequenceSearchOperands(
 }
 
 /**
- * True when `pattern` occurs in `subject` starting at the 0-based `offset`.
+ * True when `pattern` occurs in `subject` starting at the 0-based `offset`,
+ * and `undefined` while that depends on an unknown (`mayBecomeSame()`).
  * The caller has already checked that the window fits.
  *
  * Elements are compared with `isSameValue()` — the exact structural check
@@ -1257,10 +1258,14 @@ function matchesSequenceAt(
   subject: ReadonlyArray<Expression>,
   pattern: ReadonlyArray<Expression>,
   offset: number
-): boolean {
-  for (let k = 0; k < pattern.length; k++)
-    if (!isSameValue(subject[offset + k], pattern[k])) return false;
-  return true;
+): boolean | undefined {
+  let undecided = false;
+  for (let k = 0; k < pattern.length; k++) {
+    if (isSameValue(subject[offset + k], pattern[k])) continue;
+    if (!mayBecomeSame(subject[offset + k], pattern[k])) return false;
+    undecided = true;
+  }
+  return undecided ? undefined : true;
 }
 
 /**
@@ -24309,7 +24314,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ]);
       for (let i = start - 1; i + pattern.length <= subject.length; i++) {
         if ((i & 0x3ff) === 0) checkDeadline(ce._deadlineFrame);
-        if (matchesSequenceAt(subject, pattern, i))
+        const found = matchesSequenceAt(subject, pattern, i);
+        if (found === undefined) return undefined;
+        if (found)
           return ce.function('Range', [
             ce.number(i + 1),
             ce.number(i + pattern.length),
@@ -24353,11 +24360,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // an empty needle because it has no representable span to return; a
       // boolean needs no span.
       if (pattern.length === 0) return ce.True;
+      let undecided = false;
       for (let i = 0; i + pattern.length <= subject.length; i++) {
         if ((i & 0x3ff) === 0) checkDeadline(ce._deadlineFrame);
-        if (matchesSequenceAt(subject, pattern, i)) return ce.True;
+        const found = matchesSequenceAt(subject, pattern, i);
+        if (found) return ce.True;
+        undecided ||= found === undefined;
       }
-      return ce.False;
+      return undecided ? undefined : ce.False;
     },
   },
 
@@ -24395,7 +24405,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // unrepresentable-empty-span problem does not arise.
       if (pattern.length === 0) return ce.True;
       if (pattern.length > subject.length) return ce.False;
-      return matchesSequenceAt(subject, pattern, 0) ? ce.True : ce.False;
+      const found = matchesSequenceAt(subject, pattern, 0);
+      return found === undefined ? undefined : found ? ce.True : ce.False;
     },
   },
 
@@ -24429,13 +24440,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const [subject, pattern] = operands;
       if (pattern.length === 0) return ce.True;
       if (pattern.length > subject.length) return ce.False;
-      return matchesSequenceAt(
-        subject,
-        pattern,
-        subject.length - pattern.length
-      )
-        ? ce.True
-        : ce.False;
+      const offset = subject.length - pattern.length;
+      const found = matchesSequenceAt(subject, pattern, offset);
+      return found === undefined ? undefined : found ? ce.True : ce.False;
     },
   },
 

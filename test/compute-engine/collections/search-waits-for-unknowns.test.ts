@@ -33,6 +33,14 @@ describe('A SEARCH WAITS WHILE AN UNKNOWN CAN CHANGE ITS ANSWER', () => {
     [['Contains', ['List', 'c', 3], 3], 'True', 'True'],
     [['Unique', ['List', 'c', 'c']], '[c]', '[3]'],
     [['Count', ['List', 'c', 'c'], 'c'], '2', '2'],
+    // A search for a sequence. The `7` decides the last three.
+    [['StartsWith', ['List', 'c', 7], ['List', 3]], WAITS, 'True'],
+    [['EndsWith', ['List', 7, 'c'], ['List', 3]], WAITS, 'True'],
+    [['ContainsSequence', ['List', 7, 'c'], ['List', 7, 3]], WAITS, 'True'],
+    [['RangeOf', ['List', 'c', 1, 3, 1], ['List', 3, 1]], WAITS, '[1,2]'],
+    [['StartsWith', ['List', 'c', 7], ['List', 3, 8]], 'False', 'False'],
+    [['ContainsSequence', ['List', 'c', 7], ['List', 7]], 'True', 'True'],
+    [['RangeOf', ['List', 7, 'c'], ['List', 7]], '[1]', '[1]'],
     // Nothing is unknown.
     [['IndexOf', ['List', 1, 7], 3], '0', '0'],
     [['Count', ['List', 'Pi', 7], 3], '0', '0'],
@@ -42,8 +50,7 @@ describe('A SEARCH WAITS WHILE AN UNKNOWN CAN CHANGE ITS ANSWER', () => {
     const ce = new ComputeEngine();
     ce.declare('c', 'real');
     const early = ce.box(expr as any).evaluate();
-    if (unknown === WAITS)
-      expect(early.operator).toBe((expr as string[])[0]);
+    if (unknown === WAITS) expect(early.operator).toBe((expr as string[])[0]);
     else expect(early.toString()).toBe(unknown);
     ce.assign('c', 3);
     expect(early.evaluate().toString()).toBe(known);
