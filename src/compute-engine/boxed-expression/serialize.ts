@@ -1,4 +1,5 @@
 import { Complex } from 'complex.js';
+import { closedValue } from './ambient-chain.js';
 import { namedLimitAsWritten } from './named-variable.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 
@@ -1816,6 +1817,8 @@ function serializeJsonNode(
 
   // Is it a symbol?
   if (isSymbol(expr)) {
+    const closed = closedValue(expr);
+    if (closed) return serializeJson(ce, closed, options);
     const result = serializeJsonSymbol(ce, expr.symbol, options, {
       latex: expr.verbatimLatex,
       wikidata,

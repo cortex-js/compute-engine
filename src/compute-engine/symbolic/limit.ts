@@ -599,9 +599,25 @@ export function boundedRemainderRatio(
     ['Floor', 'Ceil', 'Round', 'Truncate'].includes(f.operator) &&
     isLibraryOperator(f);
   const variable = (f: Expression) => isSymbol(f, x);
+  // A polynomial in `floor(x)` grows as the same polynomial in `x`.
+  const rounding = n
+    .getSubexpressions('Floor')
+    .concat(...['Ceil', 'Round', 'Truncate'].map((h) => n.getSubexpressions(h)))
+    .find((f) => rounded(f) && isFunction(f) && variable(f.op1));
+  if (rounding && polynomialDegree(d, x) > 0) {
+    const name = ce.temporaryName(x, e);
+    const at = (f: Expression): Expression =>
+      f.isSame(rounding)
+        ? ce.symbol(name)
+        : isFunction(f) && f.has(x)
+          ? ce.function(f.operator, f.ops.map(at))
+          : f;
+    const p = at(n);
+    if (!p.has(x) && polynomialDegree(p, name) > 0)
+      return rationalLimitAtInfinity(p.subs({ [name]: x }).div(d), x, ce);
+  }
   // An additive real constant disappears along with the rounding error.
-  // Only remove it for the growth and equality checks. In particular the
-  // binomial rule below needs the actual denominator.
+  // Only remove it for the growth and equality checks.
   const withoutOffset = (f: Expression) => {
     if (!isFunction(f, 'Add') || !isLibraryOperator(f)) return f;
     const rest = f.ops.filter(
@@ -622,16 +638,6 @@ export function boundedRemainderRatio(
         (isLibraryConstant(u.op1, 'ExponentialE') && variable(u.op2))));
   if (!grows) return undefined;
   if (rounded(n) && withoutOffset(n.op1).isSame(u)) return ce.One;
-  if (
-    n.operator === 'Binomial' &&
-    rounded(n.op1) &&
-    variable(o1(n.op1)) &&
-    n.op2.isSame(2) &&
-    d.operator === 'Power' &&
-    variable(o1(d)) &&
-    o2(d).isSame(2)
-  )
-    return ce.Half;
   if (
     rounded(n) &&
     n.op1.unknowns.every((name) => name === x) &&
@@ -2145,7 +2151,8 @@ function replaceExactZerosWalk(
   if (isUnfoldedZero(e.subs({ [x]: a }).evaluate())) return ce.Zero;
   const ops = e.ops.map((op) => replaceExactZerosWalk(op, x, a, ce));
   if (ops.every((op, i) => op === e.ops[i])) return e;
-  return ce.function(e.operator, ops);
+  // The canonical form of `0/x` is 0, but its value at 0 is not.
+  return ce._fn(e.operator, ops);
 }
 
 /**

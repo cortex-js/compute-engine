@@ -994,9 +994,12 @@ export function shallowApplicationEffects(expr: Expression): ComputedEffects {
   return effects;
 }
 
-/** What the evaluation of an operator that expects a function computes: its formula, and
- * its points and bounds. `undefined` for another expression. */
+/** What the evaluation of an operator that expects a function, or of a function literal
+ * at a point (`EvaluateAt`), computes: its formula, and its points and bounds.
+ * `undefined` for another expression. */
 function formulaComputations(expr: Expression): Expression[] | undefined {
+  if (isFunction(expr, 'EvaluateAt') && isFunction(expr.op1, 'Function'))
+    return [expr.op1.op1, ...expr.ops.slice(1)];
   const reads = activeQuotationOperands(expr);
   return reads?.formula ? [...reads] : undefined;
 }

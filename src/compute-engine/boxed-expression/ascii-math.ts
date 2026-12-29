@@ -1,3 +1,4 @@
+import { closedValue } from './ambient-chain.js';
 import { denotesFunction, isFunctionForm } from './function-form.js';
 import { writtenName } from '../../common/program-names.js';
 import { isTagConstructor } from './definition-guards.js';
@@ -1367,6 +1368,8 @@ export function toAsciiMath(
   // A symbol?
   //
   if (isSymbol(expr)) {
+    const closed = closedValue(expr);
+    if (closed) return toAsciiMath(closed, options, precedence, printItem);
     // A symbol bound to a definition that a program made for a library name
     // (a parameter `Sin`) is written as its name, as a call of it is below,
     // not with the spelling of the library operator (`sin`). A spelling

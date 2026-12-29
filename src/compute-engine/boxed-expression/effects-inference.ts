@@ -2924,7 +2924,18 @@ function collectNestedLiteralWrites(
     }
     return;
   }
-  for (const op of ops) collectNestedLiteralWrites(op, out, skip, seen);
+  // The formula of `limit(e, x, a)` runs during the call, as the body does.
+  const formula =
+    activeQuotationOperands(expr)?.formula && isFunction(ops[0], 'Function')
+      ? ops[0]
+      : undefined;
+  for (const op of ops)
+    collectNestedLiteralWrites(
+      op,
+      out,
+      op === formula ? new Set([...skip, formula]) : skip,
+      seen
+    );
 }
 
 /** Collect, as {@link collectWritesMasked} does under the mask `mask`, the
@@ -4083,7 +4094,10 @@ class Walker {
 
   /** Contribution of applying the named head `name`. True when the name has no
    * definition. */
-  private applyNamed(name: string | undefined, occurrence?: Expression): boolean {
+  private applyNamed(
+    name: string | undefined,
+    occurrence?: Expression
+  ): boolean {
     if (name === undefined) return false;
 
     // A parameter shadows any same-named operator.
@@ -5589,7 +5603,10 @@ function valueSignatureOf(
   // already had an effect (`random`) read the effects of the arrow as a
   // contract and did not see a `scope` effect that a later conformance of
   // `speak` gave to `g`.
-  if (def.value.inferredType && storedFunctionLiteral(ce, name, def) !== undefined)
+  if (
+    def.value.inferredType &&
+    storedFunctionLiteral(ce, name, def) !== undefined
+  )
     return undefined;
   const t = def.value.type?.type;
   const stated = signatureEffects(t as Type | undefined);

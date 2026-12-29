@@ -1,5 +1,9 @@
 import { evaluatePreparedValue } from '../document-preparation/value-pass.js';
-import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
+import {
+  activationRecordOf,
+  closedValue,
+  isActivatedDefinition,
+} from './ambient-chain.js';
 import { isDeclaredLocal } from './declared-local.js';
 import {
   runningVariable,
@@ -636,6 +640,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   }
 
   get json(): MathJsonExpression {
+    const closed = closedValue(this);
+    if (closed) return closed.json;
     const name = matchesSymbol(this._id) ? this._id : { sym: this._id };
     // A symbol bound to the library definition of its name, in a scope where
     // the name reads another definition (`Pi` assigned `3` in a block), is
@@ -3011,8 +3017,9 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     const canonical = this._canonicalToEvaluate();
     if (canonical) return canonical.evaluate(options);
 
-    // The variable of an operator that evaluates its formula.
-    if (isValueDef(this._def)) {
+    // The variable of an operator that evaluates its formula. The base that `Exp`
+    // makes is a constant also when the variable is `e`.
+    if (isValueDef(this._def) && !isQualifiedName(this)) {
       const variable = runningVariable(this._id, this._def.value);
       if (variable) return variable as Expression;
     }

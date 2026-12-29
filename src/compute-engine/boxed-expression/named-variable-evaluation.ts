@@ -12,6 +12,7 @@
  */
 import type {
   Expression,
+  FunctionInterface,
   IComputeEngine as ComputeEngine,
   Scope,
 } from '../global-types.js';
@@ -29,7 +30,7 @@ import { isFunctionForm } from './function-form.js';
 import { lazyViewActivationOf } from './lazy-view-activation.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import { variableNames } from './operand-evaluation.js';
-import { isSolverHead } from './quotation.js';
+import { formulaSpecs, isSolverHead } from './quotation.js';
 import { isBorrowedBindingScope, withCallableBinding } from './binders.js';
 import {
   CLAUSES,
@@ -82,6 +83,16 @@ export function _setCallsRecursiveFunction(
   fn: (e: Expression) => boolean
 ): void {
   callsRecursiveFunction = fn;
+}
+
+// The test is in `library/parameter-lists.ts`, a layer above this one.
+let readsListWhole: (
+  e: Expression,
+  names: ReadonlySet<string>
+) => boolean = () => false;
+/** @internal */
+export function _setReadsListWhole(fn: typeof readsListWhole): void {
+  readsListWhole = fn;
 }
 
 /** The last call that an operator was evaluated with (`evaluated`). The next evaluation
@@ -308,17 +319,6 @@ function evaluateFormula(
   );
 }
 
-/** The constants that a rule of evaluation reads by their name (`ln(e)` is 1), or that
- * are not a symbol in a canonical expression that holds them. */
-const FOLDED_CONSTANTS: ReadonlySet<string> = new Set([
-  'ExponentialE',
-  'ImaginaryUnit',
-  'NaN',
-  'PositiveInfinity',
-  'NegativeInfinity',
-  'ComplexInfinity',
-]);
-
 /** A part of a value that is not decided, such as a sum or a branch, keeps the names
  * that it reads. The rules of the operator need the value of a name that holds the
  * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`), and a derivative the one of a
@@ -335,6 +335,7 @@ function withHeldFormulas(
   );
   const formulas = new Map<string, Expression>();
   const heldBy = (x: Expression & { symbol: string }) => {
+    if (x.isConstant) return undefined;
     const variable = variables.get(x.symbol);
     // In the branch of a function that the formula calls, `x` is the one of the
     // program.
@@ -432,6 +433,21 @@ function withNames(
   return views.size === 0 ? renamed : renamed.subs(Object.fromEntries(views));
 }
 
+/** The operands of `Integrate(f, x, a, b)` as those of `Integrate(f, (x, a, b))`. */
+function withLimits(ops: Operands): Operands {
+  const specs = [...formulaSpecs('Integrate', ops)];
+  if (specs.length === ops.length - 1) return ops;
+  return [
+    ops[0],
+    ...specs.map((i, k) => {
+      const run = ops.slice(i, specs[k + 1]);
+      return run.length === 1
+        ? run[0]
+        : ops[0].engine._fn('Limits', run, { canonical: false });
+    }),
+  ];
+}
+
 function* namedVariableSteps(
   head: string,
   ops: Operands,
@@ -444,7 +460,10 @@ function* namedVariableSteps(
     const build = () => ce.function(head, args);
     return expression ? withCallableBinding(expression, build) : build();
   };
-  const resolved = yield* withComputedNames(head, ops);
+  const resolved = yield* withComputedNames(
+    head,
+    head === 'Integrate' ? withLimits(ops) : ops
+  );
   if (!Array.isArray(resolved)) return resolved as Expression;
   if (
     resolved.some((x, i) => x !== ops[i]) ||
@@ -478,12 +497,12 @@ function* namedVariableSteps(
       })
     );
   const hidden = definitionsOf(names);
-  // `ImaginaryUnit` is a number in any expression that is built with it, so a variable
-  // with that name has another one during the evaluation.
+  // A rule of evaluation reads a constant by its name (`ln(e)` is 1), and a function
+  // that the formula calls can read it, so a variable with the name of a constant has
+  // another one during the evaluation.
+  const isConstant = (n: string) => outside(() => ce.symbol(n)).isConstant;
   const ownNames = new Map(
-    names
-      .filter((n) => FOLDED_CONSTANTS.has(n))
-      .map((n) => [n, freeName(ce, n, ops)])
+    names.filter(isConstant).map((n) => [n, freeName(ce, n, ops)])
   );
   const variables = new Map(
     names.map((n) => [n, outside(() => variableOf(ownNames.get(n) ?? n))])
@@ -528,6 +547,12 @@ function* namedVariableSteps(
   if (!isNameOfFunction && isFunctionValue(formula, names))
     return ce.error('unexpected-argument', names.join(', '));
 
+  // A formula with no finite value has no derivative, and one with no value has no limit.
+  if (isNumber(formula)) {
+    if (head === 'D' && formula.isFinite === false) return ce.NaN;
+    if (head === 'Limit' && formula.isNaN) return formula;
+  }
+
   // The limit of another name is that name (`N` is a letter here, and not a function).
   if (
     head === 'Limit' &&
@@ -538,7 +563,8 @@ function* namedVariableSteps(
     return formula;
 
   // Each operand, given the function that writes the names of the code: the values of
-  // the arguments keep their names.
+  // the arguments keep their names. A bound that is a formula in `names` is evaluated
+  // already: an `e` in it is the constant, and not a variable `e`.
   type Rename = (x: Expression, names?: string[]) => Expression;
   const specs: ((rename: Rename) => Expression)[] = [];
   const read: Expression[] = [];
@@ -550,6 +576,7 @@ function* namedVariableSteps(
     return value;
   };
   const earlier: string[] = [];
+  const bounds: Expression[] = [];
   for (const spec of ops.slice(1)) {
     if (head === 'Limit') {
       const value =
@@ -566,9 +593,9 @@ function* namedVariableSteps(
     } else if (isFunction(spec, 'Limits')) {
       // The first limit is the outermost integral: a bound of a later one is a
       // formula in the variables before it, also through a stored formula or a call.
-      const [variable, ...bounds] = spec.ops;
+      const [variable, ...ownBounds] = spec.ops;
       const values: { value: Expression; names: string[] }[] = [];
-      for (const bound of bounds) {
+      for (const bound of ownBounds) {
         const names = isNumber(bound) ? [] : [...earlier];
         const value = isSymbol(bound, 'Nothing')
           ? bound
@@ -584,6 +611,7 @@ function* namedVariableSteps(
                 )
               );
         values.push({ value, names });
+        bounds.push(value);
       }
       if (isSymbol(variable)) earlier.push(variable.symbol);
       const failed = values.find(({ value }) => isError(value));
@@ -610,12 +638,16 @@ function* namedVariableSteps(
 
   // The code of the operator runs on the names as written, except the name of a
   // constant (`pi` is a constant in its results), one with a declared type that is not
-  // a number (the variable is not the `x` of the program), and one that an argument
-  // holds: the `x` of the point in `limit(x^2, x, x + 1)` is not the variable.
+  // a number (the variable is not the `x` of the program), one that an argument
+  // holds (the `x` of the point in `limit(x^2, x, x + 1)` is not the variable), and
+  // one that has a value where a function is still to be called: with `h(t) = x + t`,
+  // `if x > 1 { h(x) }` reads both.
   const isKept = (n: string): boolean => {
     const x = outside(() => ce.symbol(n));
     if (x.isConstant || x.operatorDefinition) return false;
     if (read.some((value) => value.has(n))) return false;
+    if (x.value !== undefined && [formula, ...bounds].some(callsFunction))
+      return false;
     return (
       x.type.isUnknown ||
       x.valueDefinition?.inferredType !== false ||
@@ -629,28 +661,25 @@ function* namedVariableSteps(
     ])
   );
   const hasOwnNames = names.some((n) => codeNames.get(n) !== n);
-  const inCode: Rename = (x, names = [...codeNames.keys()]) =>
+  const inCode: Rename = (x, formulaIn) =>
     withoutOwnPoints(
       outside(() =>
         formulaWithNames(
           head,
           x,
           new Map(
-            names.flatMap((n): [string, Expression][] => {
+            (formulaIn ?? names).map((n) => {
               const name = codeNames.get(n)!;
-              const symbol = ce.symbol(name);
-              return ownNames.has(n)
-                ? [
-                    [n, symbol],
-                    [name, symbol],
-                  ]
-                : [[n, symbol]];
+              return [
+                formulaIn && ownNames.has(n) ? name : n,
+                ce.symbol(name),
+              ] as const;
             })
           )
         )
       )
     );
-  formula = inCode(formula);
+  formula = inCode(formula, names);
   const operands = specs.map((spec) => spec(inCode));
 
   // The value of the operator on `formula`, at the point `point`.
@@ -683,6 +712,18 @@ function* namedVariableSteps(
       : head === 'Series'
         ? operands[1]
         : undefined;
+  // A limit at a list that has no value there is one limit for each point:
+  // `limit(1/t, t, [0, 1])`.
+  const atEachPoint = (formula: Expression, value: Expression): Expression => {
+    const points =
+      point && isFunction(value, head) ? elementsOf(point) : undefined;
+    return points && !readsListWhole(formula, new Set(codeNames.values()))
+      ? ce.function(
+          'List',
+          points.map((x) => valueAt(formula, x))
+        )
+      : value;
+  };
   // The value at a list is the one of the formula with the list in the place of `x`:
   // `[1, 2]*x` at `[3, 4]` is `[3, 8]`, and `[x, x^2]` is `[[3, 4], [9, 16]]`.
   const isPaired =
@@ -696,20 +737,9 @@ function* namedVariableSteps(
         (isPaired &&
           point &&
           atEachElement(formula, [point], (x, [p]) => valueAt(x, p))) ||
-        (!isPaired &&
-        isFunction(formula, 'List') &&
-        operands.some(
-          (x) =>
-            isFunction(x, 'Limits') &&
-            x.ops.slice(1).some((bound) => elementsOf(bound))
-        )
-          ? ce.function(
-              'List',
-              formula.ops.map((x) => valueAt(x))
-            )
-          : valueAt(formula, point)),
+        atEachPoint(formula, valueAt(formula, point)),
       'variable',
-      hidden
+      definitionsOf(names.filter((n) => codeNames.get(n) === n))
     )
   );
   if (!value.isValid) return value;
@@ -721,17 +751,25 @@ function* namedVariableSteps(
       x.subs(
         Object.fromEntries(names.map((n, i) => [codeNames.get(n)!, values[i]]))
       );
-    // The operators in `x` that have no other form are taken at the points.
-    const atPoints = (x: Expression, free: string[], points: Expression[]) =>
+    // `x` at `values`, where the operators in it that have no other form are taken at
+    // `points`.
+    const withPoints = (
+      x: Expression,
+      points: Expression[],
+      values: Expression[]
+    ) =>
       withOperatorsAt(
         x,
         free.map((n) => codeNames.get(n)!),
-        points
+        points,
+        values
       );
-    // A solution in another unknown: `[(3 - i, i)]`.
+    // A solution in another unknown: `[(3 - k, k)]`.
     const unknowns = isSolverHead(head)
       ? [...codeNames.keys()].filter((n) => value.has(codeNames.get(n)!))
       : [];
+    // The constant `e` is not the unknown `e`.
+    if (unknowns.some(isConstant)) return undefined;
     if (unknowns.length > 0 && !isFunction(value, head))
       return at(value, unknowns, unknowns.map(symbolOf));
     const free = open.filter((n) => value.has(codeNames.get(n)!));
@@ -744,11 +782,13 @@ function* namedVariableSteps(
     const names = symbols.map(
       (x, i) => (runningVariable(free[i], x.valueDefinition) as Expression) ?? x
     );
+    // A constant is written by its name: `pi`.
+    const valueOf = (x: Expression) => (x.isConstant ? undefined : x.value);
     // The operator found no other form: the call with the values of its operands.
     if (isFunction(value, head)) {
-      const points = symbols.map((x, i) => x.value ?? names[i]);
+      const points = symbols.map((x, i) => valueOf(x) ?? names[i]);
       if (symbols.some((x) => x.value !== undefined))
-        return at(atPoints(value, free, points), free, points);
+        return withPoints(value, points, points);
       if (hasOwnNames) return undefined;
       if (names.some((x, i) => x !== symbols[i])) return at(value, free, names);
       // A stored list holds the call in a scope that gives its variables: the `t` of
@@ -769,7 +809,7 @@ function* namedVariableSteps(
       return kept;
     }
     const points = symbols.map((x, i) =>
-      names[i] === x ? (x.value ?? x) : names[i]
+      names[i] === x ? (valueOf(x) ?? x) : names[i]
     );
     // A formula in another name, which has no value, is evaluated already, unless it
     // holds that name too: `2t*x` at `t = x` is `2x^2`.
@@ -787,9 +827,7 @@ function* namedVariableSteps(
         atEachElement(value, points, (x, values) =>
           at(x, free, values).evaluate({ numericApproximation })
         )) ||
-      at(atPoints(value, free, points), free, names).evaluate({
-        numericApproximation,
-      })
+      withPoints(value, points, names).evaluate({ numericApproximation })
     );
   });
 }
@@ -828,6 +866,13 @@ function withoutOwnPoints(e: Expression): Expression {
     ? e
     : e.engine.function(e.operator, ops);
 }
+
+/** Whether `e` holds a call of a function of the program. */
+const callsFunction = (e: Expression): boolean =>
+  isFunction(e) &&
+  (e.operator === 'Apply' ||
+    userFunctionLiteral(e) !== undefined ||
+    e.ops.some(callsFunction));
 
 /** A name `x_1`, `x_2`, … that no operand holds and that the program does not define,
  * as for a bound variable that gets another name. */
@@ -887,12 +932,14 @@ function forEachElement(
     .evaluate();
 }
 
-/** Whether `e` is the error of a condition that a variable decides. */
+/** Whether `e` is the error of a condition or of a loop that a variable decides. */
 function isUndecidedCondition(
   e: Expression,
   variables: ReadonlyMap<string, Expression>
 ): boolean {
-  if (!isFunction(e, 'Error') || !isFunction(e.op1, 'ErrorCode')) return false;
+  if (!isFunction(e, 'Error')) return false;
+  if (isString(e.op1) && e.op1.string === 'unresolved-loop-domain') return true;
+  if (!isFunction(e.op1, 'ErrorCode')) return false;
   const [code, type] = e.op1.ops;
   return (
     isString(code) &&
@@ -1050,50 +1097,53 @@ function withFractions(
   );
 }
 
-/** `e`, a formula in `names`, with each operator in it that has no other form taken at
- * `points`. In a sum with other terms in `names`, an operator at a list is the list of
- * its values: with `t = [1, 2]`, `int(q(t) dt) + t` has the elements `int(q(t) dt)` at
- * 1, plus 1, and `int(q(t) dt)` at 2, plus 2. Elsewhere it is taken at the whole list,
- * because its formula can read the list: `D(mean(t), t)`. */
+/** `e`, a formula in `names`, at `values`, with each operator in it that has no other
+ * form taken at `points`. An operator at a list is the list of its values, unless its
+ * formula reads the whole list: `D(mean(t), t)`. */
 function withOperatorsAt(
   e: Expression,
   names: ReadonlyArray<string>,
   points: ReadonlyArray<Expression>,
-  inSum = false
+  values: ReadonlyArray<Expression>
 ): Expression {
-  if (!isFunction(e) || !names.some((n) => e.has(n))) return e;
   const ce = e.engine;
-  const at = (values: ReadonlyArray<Expression>) =>
-    e.subs(Object.fromEntries(names.map((n, i) => [n, values[i]])));
-  if (GIVES_FORMULA.has(e.operator)) {
-    const lists = points.map((x, i) =>
-      inSum && e.has(names[i]) ? elementsOf(x) : undefined
+  // The operators get a name while the values are put in the rest of `e`: a point can
+  // hold one of `names`, which is the `t` of the caller in `g(t + 1)`.
+  const operators = new Map<string, Expression>();
+  const operatorAt = (x: Expression & FunctionInterface): Expression => {
+    const at = (values: ReadonlyArray<Expression>) =>
+      x.subs(Object.fromEntries(names.map((n, i) => [n, values[i]])));
+    if (readsListWhole(x.op1, new Set(names))) return at(points);
+    const lists = points.map((p, i) =>
+      x.has(names[i]) ? elementsOf(p) : undefined
     );
-    const count = lists.find((x) => x !== undefined)?.length;
-    if (!count || lists.some((x) => x && x.length !== count)) return at(points);
+    const count = lists.find((l) => l !== undefined)?.length;
+    if (!count || lists.some((l) => l && l.length !== count)) return at(points);
     return ce.function(
       'List',
       Array.from({ length: count }, (_, k) =>
-        at(points.map((x, i) => lists[i]?.[k] ?? x))
+        at(points.map((p, i) => lists[i]?.[k] ?? p))
       )
     );
-  }
-  inSum ||= e.operator === 'Add' && readsOutsideOperators(e, names);
-  const ops = e.ops.map((x) => withOperatorsAt(x, names, points, inSum));
-  return ops.every((x, i) => x === e.ops[i]) ? e : ce.function(e.operator, ops);
-}
-
-/** Whether `e` reads one of `names` in a place that is not in an operator whose value
- * is a formula. */
-function readsOutsideOperators(
-  e: Expression,
-  names: ReadonlyArray<string>
-): boolean {
-  if (isSymbol(e)) return names.includes(e.symbol);
-  return (
-    isFunction(e) &&
-    !GIVES_FORMULA.has(e.operator) &&
-    e.ops.some((x) => readsOutsideOperators(x, names))
+  };
+  const visit = (x: Expression): Expression => {
+    if (!isFunction(x) || !names.some((n) => x.has(n))) return x;
+    if (GIVES_FORMULA.has(x.operator)) {
+      const name = ce.temporaryName(`operator_${operators.size}`, e);
+      operators.set(name, operatorAt(x));
+      return ce.symbol(name);
+    }
+    const ops = x.ops.map(visit);
+    return ops.every((op, i) => op === x.ops[i])
+      ? x
+      : ce.function(x.operator, ops);
+  };
+  const named = visit(e);
+  return named.subs(
+    Object.fromEntries([
+      ...names.map((n, i) => [n, values[i]]),
+      ...operators.entries(),
+    ])
   );
 }
 
