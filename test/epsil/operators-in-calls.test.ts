@@ -51,6 +51,8 @@ describe('An operator with one operand is a function, before the operand is know
 
 describe('An asynchronous operand is awaited', () => {
   it.each<Case>([
+    ['D(evaluate(af())*x)', '(x) => 3'],
+    ['integrate(evaluate(af())*x, 0, 1)', '3/2'],
     ['nIntegrate(x^2, 0, af())', '9'],
     ['nIntegrate(x^2, (x, 0, af()))', '9'],
     ['nLimit(x^2, af())', '9'],
