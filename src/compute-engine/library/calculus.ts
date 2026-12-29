@@ -1,6 +1,7 @@
 import {
   formulaEvaluation,
   prepareQuotation,
+  aroundFrame,
 } from '../boxed-expression/prepare-quotation.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import {
@@ -100,7 +101,12 @@ import {
 import {
   ANONYMOUS_SLOT_NAMES,
   functionLiteralParameterName,
+  functionLiteralParameterType,
 } from '../boxed-expression/function-literal.js';
+import {
+  isUnivariateFunction,
+  takesOneNumber,
+} from '../boxed-expression/function-forms.js';
 import { errorValueWhere } from '../boxed-expression/error-value.js';
 import { isPureComputedEffects } from '../../common/type/effects.js';
 import {
@@ -1152,6 +1158,112 @@ function literalWithParameters(
     names,
     params.map((p) => (isFunction(p, 'Typed') ? p.op2 : undefined))
   );
+}
+
+/** The function literal that the function `f` of one variable stands for
+ * (`isUnivariateFunction()`): `f` itself, the literal that a name holds,
+ * `x ↦ Sin(x)` for a library function, or the value of `Derivative(f)`. */
+function literalOfFunction(
+  ce: ComputeEngine,
+  f: Expression
+): Expression | undefined {
+  if (isFunction(f) && f.operator !== 'Function') f = f.evaluate();
+  if (isSymbol(f)) {
+    // A name can hold the name of a function: `let q = Sin`.
+    const held = f.canonical.value;
+    if (isSymbol(held) && held.symbol !== f.symbol)
+      return literalOfFunction(ce, held);
+    f =
+      functionLiteralOf(ce, f.symbol)?.canonical ??
+      ce.expr(['Function', [f.symbol, 'x'], 'x']);
+  }
+  return isFunction(f, 'Function') && f.nops === 2 ? f : undefined;
+}
+
+/**
+ * The `evaluate` handler of `D`, `Integrate`, `Limit`, `Solve` or `NSolve`,
+ * where the operand can be a function of one variable with no variable written.
+ * The function supplies the variable.
+ *
+ * The parameter gets a new name, so that a function that the body calls cannot
+ * read it by its name. Without other operands, the operator is evaluated on the
+ * body, with that name as the written variable: `D(t ↦ t^2)` is `D(u^2, u)`. The
+ * value of `D` and of `Integrate` is then made a function of the same parameter;
+ * the roots of `Solve` do not hold the variable. With a point or with bounds, a
+ * function given by its name is replaced by its literal, which these operators
+ * read.
+ *
+ * The operator stays unevaluated when the operator in terms of the new name
+ * does.
+ */
+export function withFunctionForm(
+  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
+): NonNullable<EvaluateHandlerOptions['inherited']> {
+  return (ops, options) => {
+    const { engine: ce, expression } = options;
+    const [f, ...rest] = ops;
+    const head = expression?.operator;
+    // The type of a formula is read only where it can be a function alone: that
+    // read can request the value of a constant from the host.
+    const isForm =
+      rest.length === 0 ||
+      (!isFunction(f, 'Function') &&
+        (head === 'Limit' ||
+          (head === 'Integrate' &&
+            rest.length === 1 &&
+            isFunction(rest[0], 'Limits') &&
+            isSymbol(rest[0].op1, 'Nothing') &&
+            !isSymbol(rest[0].op2, 'Nothing') &&
+            !isSymbol(rest[0].op3, 'Nothing'))));
+    if (head === undefined || !isForm || !isUnivariateFunction(f))
+      return evaluate(ops, options);
+    const literal = literalOfFunction(ce, f);
+    if (!isFunction(literal, 'Function'))
+      return rest.length > 0 ? evaluate(ops, options) : undefined;
+    return aroundFrame(options, () => {
+      const param = literal.op2;
+      const parameter = functionLiteralParameterName(param);
+      const type = functionLiteralParameterType(param);
+      const name = ce.temporaryName('x', literal, ...rest);
+      ce.pushScope();
+      try {
+        ce.declare(name, {
+          type: type ?? 'unknown',
+          inferred: type === undefined,
+        });
+        const variable = ce.symbol(name);
+        const renamed = ce.function('Function', [
+          substituteParameters(ce, literal.op1, { [parameter]: variable }),
+          variable,
+        ]);
+        // A body of several statements stays in its literal.
+        const body = liftIntegrand(renamed);
+        const formula =
+          body === renamed ? ce.function('Apply', [literal, variable]) : body;
+        const value = ce
+          .function(
+            head,
+            rest.length > 0 ? [renamed, ...rest] : [formula, variable]
+          )
+          .evaluate(options);
+        if (value.getSubexpressions(head).some((x) => x.has(name)))
+          return undefined;
+        return rest.length === 0 && (head === 'D' || head === 'Integrate')
+          ? literalWithParameters(ce, value, [name], [param])
+          : value;
+      } finally {
+        ce.popScope();
+      }
+    });
+  };
+}
+
+/** `calculusEvaluation()` for an operator whose operand can be a function alone
+ * (`withFunctionForm()`). */
+function functionCalculusEvaluation(
+  ...[evaluate, ...rest]: Parameters<typeof calculusEvaluation>
+) {
+  return calculusEvaluation(withFunctionForm(evaluate), ...rest);
 }
 
 /**
@@ -2698,7 +2810,7 @@ function canonicalImplicitLimitFunction(
  * the single candidate of the canonical `formula`, or `x` among several.
  *
  * None is chosen for a function literal, which writes its own variable
- * (`writesOwnVariable()`): `D(j ↦ a·j)` stays unevaluated, as `D(j ↦ 2j)` does.
+ * (`writesOwnVariable()`): `withFunctionForm()` reads `D(j ↦ a·j)`.
  */
 function singleImplicitVariable(formula: Expression): string | undefined {
   if (writesOwnVariable(formula)) return undefined;
@@ -4241,6 +4353,8 @@ volumes
     D: {
       description: [
         'Differentiate a formula with respect to one or more variables.',
+        'A function of one variable alone supplies the variable, and the result',
+        'is a function: `D(t => t^2)` → `t => 2t`.',
         'A single name supplies its value. Inside a compound formula,',
         'function arguments supply values and other coefficients stay symbolic.',
         'Use Evaluate to insert a coefficient or ReleaseHold to splice a formula.',
@@ -4260,9 +4374,25 @@ volumes
       operands: operandRolesFrom([RAW_ROLE], BOUND_ROLE),
       lazy: true,
       signature: '(expression, variables:symbol*) -> expression',
-      type: ([body], context) => {
+      type: ([body, ...variables], context) => {
         if (!body) return undefined;
         const { engine } = context;
+        // The derivative of a function given alone is a function.
+        const signature = body.type;
+        if (
+          variables.length === 0 &&
+          typeof signature === 'object' &&
+          signature.kind === 'signature' &&
+          takesOneNumber(signature)
+        )
+          return BoxedType.forResult(
+            {
+              ...signature,
+              optArgs: undefined,
+              result: stripNumericRangesThroughAliases(signature.result),
+            },
+            engine._typeResolver
+          );
         // A stored formula stays in the caller until evaluation. Its
         // parameter can supply a number or a point on successive calls.
         // A free name of a top type gets `number | tuple` below (CE-3862).
@@ -4499,8 +4629,11 @@ volumes
         // If the first argument is a function symbol (e.g., f where f(x):=2x),
         // apply it to the differentiation variables to produce a function call.
         // e.g., ['D', 'f', 'x'] → ['D', ['f', 'x'], 'x']
+        // With no variable, the function supplies it (`withFunctionForm()`).
         if (isFunctionSymbol && isSymbol(ops[0])) {
           const vars = ops.slice(1);
+          if (vars.length === 0)
+            return ce._fn('D', [ops[0].canonical], { scope });
           const fCall =
             callOfFormulaName('D', ops) ?? ce.function(ops[0].symbol, vars);
           return ce._fn('D', [fCall.canonical, ...vars], { scope });
@@ -4528,7 +4661,7 @@ volumes
 
         return ce._fn('D', [f, ...ops!.slice(1)], { scope });
       },
-      ...calculusEvaluation(
+      ...functionCalculusEvaluation(
         (ops, { engine: ce, expression, numericApproximation }) => {
           // Guard against a malformed `D` with no operand (see the canonical
           // handler above): there is nothing to differentiate, so leave it
@@ -5361,6 +5494,9 @@ volumes
     Integrate: {
       description: [
         'Integrate a formula with respect to the named variable.',
+        'A function of one variable supplies the variable: `Integrate(f)` is an',
+        'antiderivative, a function, and `Integrate(f, a, b)` is the integral',
+        'of f from a to b.',
         'A single name supplies the integrand. Function arguments also',
         'supply values inside a compound integrand.',
         'Use Evaluate to insert a value or ReleaseHold to splice a formula.',
@@ -5392,14 +5528,19 @@ volumes
       // A list integrand of any rank gives a tensor of the same shape
       // (`integralTypeOf`): `tensor` admits a vector and a matrix of
       // integrals alike, where `list<number>` admits a vector only.
-      signature: '(function, limits+) -> number | tensor | tuple | list<tuple>',
-      examples: ['Integrate(x^2, x)', 'Integrate(Sin(x), (x, 0, Pi))'],
+      signature:
+        '(function, limits*) -> number | tensor | tuple | list<tuple> | function',
+      examples: [
+        'Integrate(x^2, x)',
+        'Integrate(Sin(x), (x, 0, Pi))',
+        'Integrate(t => t^2, 0, 1)',
+      ],
       // By position: the limits are a rest parameter.
       parameters: [
         { description: 'The integrand.', sample: 'x => x^2' },
         {
           description:
-            'The variable of integration, alone for an antiderivative or with its bounds as `(x, a, b)`; several limits give a multiple integral.',
+            'The variable of integration, alone for an antiderivative or with its bounds as `(x, a, b)`; several limits give a multiple integral. After a function of one variable, the two bounds.',
         },
       ],
       // An integral where a lower or upper bound is a LIST
@@ -5454,6 +5595,21 @@ volumes
         // list of integrals, a scalar arm gives a number, and an absence arm
         // gives nothing.
         const integrandType = derived ?? declared;
+        // The antiderivative of a function given alone is a function.
+        if (
+          ops.length === 1 &&
+          typeof sig === 'object' &&
+          sig.kind === 'signature' &&
+          takesOneNumber(sig)
+        )
+          return BoxedType.forResult(
+            {
+              ...sig,
+              optArgs: undefined,
+              result: integralTypeOf(integrandType),
+            },
+            engine._typeResolver
+          );
         const shape = listIntegrandShape(integrandType);
         const listTypes: Type[] = shape
           ? [
@@ -5581,6 +5737,8 @@ volumes
                   { liftedBody: true }
           );
         if (!f) return null;
+        // The type of the integral reads the function.
+        if (isSymbol(f) && isUnivariateFunction(f)) f = f.canonical;
 
         // When no limit names a variable (`\int_0^1 \sqrt{x}`, with no
         // `dx`), the parameters of the literal are the implicit variables:
@@ -5612,7 +5770,7 @@ volumes
         return ce._fn('Integrate', nameIntegralLimits([f, ...limits]));
       },
 
-      ...calculusEvaluation(
+      ...functionCalculusEvaluation(
         (args, { engine: ce, numericApproximation, expression }) =>
           withSymbolicIntegrand(args, numericApproximation, expression, (ops) =>
             valueOfIntegral(
@@ -6080,8 +6238,11 @@ volumes
       description: [
         'Limit of a function.',
         'Limit(f, x, a) is the limit of f as x approaches a.',
-        'Limit(f, a) does not write the variable: it is the first, in sorted',
-        'order (an uppercase letter before a lowercase one), of the symbols',
+        'A function of one variable supplies the variable: Limit(f, a) and',
+        'Limit(f, a, direction).',
+        'When f is an expression, Limit(f, a) does not write the variable: it',
+        'is the first, in sorted order (an uppercase letter before a lowercase',
+        'one), of the symbols',
         'that the expression f reads from outside: not a constant, a library',
         'name, a function, or a symbol bound inside f such as the index of a',
         'Sum. A symbol with an assigned value is a candidate too, so an',
@@ -6213,7 +6374,7 @@ volumes
         if (dir === undefined) return engine._fn('Limit', [fn, x.canonical]);
         return engine._fn('Limit', [fn, x.canonical, dir.canonical]);
       },
-      ...calculusEvaluation(
+      ...functionCalculusEvaluation(
         (ops, { engine, expression, numericApproximation }) => {
           const [operand, x, dir] = ops;
           if (!operand || !x) return undefined;

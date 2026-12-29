@@ -1242,7 +1242,7 @@ N(exp(100), (positiveInfinity, 20))
 
 MathJSON `NSolve` · `(any, any*) -> list`
 
-- argument 1 — The equation, an expression read as `= 0`, or a list of equations. Sample: `x^2 == 2`.
+- argument 1 — The equation, an expression read as `= 0`, a function of one variable, or a list of equations. Sample: `x^2 == 2`.
 - arguments 2, … — An unknown, a list of unknowns, or a domain spec as for `Solve`; by default, the free variable of the equation. Sample: `x`.
 
 NSolve(equation, unknown): the solutions of an equation as floats.
@@ -1731,7 +1731,7 @@ simplify(sqrt(x^2), x > 0)
 
 MathJSON `Solve` · `(any, any*) -> list`
 
-- argument 1 — An equation, a bare expression read as `= 0`, or a list of equations. Sample: `x^2 - 1 == 0`.
+- argument 1 — An equation, a bare expression read as `= 0`, a function of one variable, or a list of equations. Sample: `x^2 - 1 == 0`.
 - arguments 2, … — The unknown, or a list of unknowns for a system; by default, the equation's single free variable. Sample: `x`.
 
 Solve(equation, unknown): the list of solutions of an equation for the unknown. The equation may be an `Equal` expression or a bare expression (read as `= 0`), e.g. `solve(x^2 - 1 == 0, x)` or `solve(x^2 - 1, x)`.
@@ -1739,6 +1739,8 @@ Solve(equation, unknown): the list of solutions of an equation for the unknown. 
 The unknown may be omitted: it defaults to the equation's single free variable, or to `x` when there are several and one of them is `x`.
 
 When no unknown can be chosen, Solve stays unevaluated.
+
+A function of one variable supplies the unknown, so that `solve(t => t^2 - 4)` gives `[2, -2]`.
 
 A bare first name supplies its value once, including a stored system.
 

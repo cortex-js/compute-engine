@@ -734,6 +734,7 @@ const OTHER_FORM: Record<string, string> = {
   'Latex(Sqrt(x) / 2)': 'the text of the approximated operand',
   '[Exp(1), Exp(Ln(x)), N(Exp(2))]': '2.718…^ln(x) in place of x',
   'Integrate(Sin(x), (x, 0, Pi))': 'an estimate with its error',
+  'Integrate(t => t^2, 0, 1)': 'an estimate with its error',
   'Binomial(n, 2)': 'not expanded',
 };
 

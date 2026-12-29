@@ -1030,18 +1030,18 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
 
     // A symbol declared `function` has a value definition, not an operator
     // definition. `D` reads it as a function symbol, as it reads a function
-    // defined with `g(x) := x^2`: it applies the symbol to the variables, and
-    // no implicit variable is chosen.
+    // defined with `g(x) := x^2`: it applies the symbol to the written
+    // variables, and a function alone supplies the variable.
     test('D of a symbol declared function', () => {
       const ce = new ComputeEngine();
       ce.parse('g(x) := x^2').evaluate();
       ce.declare('f', 'function');
       ce.declare('h', 'function');
       ce.assign('h', ce.box(['Function', ['Power', 't', 3], 't']));
-      expect(ce.box(['D', 'g']).json).toEqual(['D', ['g']]);
-      expect(ce.box(['D', 'f']).json).toEqual(['D', ['f']]);
-      expect(ce.box(['D', 'h']).json).toEqual(['D', ['h']]);
-      expect(ce.parse('f \\rhd D').evaluate().toString()).toBe('D(f())');
+      expect(ce.box(['D', 'g']).json).toEqual(['D', 'g']);
+      expect(ce.box(['D', 'f']).json).toEqual(['D', 'f']);
+      expect(ce.box(['D', 'h']).json).toEqual(['D', 'h']);
+      expect(ce.parse('f \\rhd D').evaluate().toString()).toBe('D(f)');
       expect(ce.box(['D', 'g', 'x']).evaluate().toString()).toBe('2x');
       expect(ce.box(['D', 'f', 'x']).evaluate().toString()).toBe(
         'Apply(Derivative(f, 1), x)'

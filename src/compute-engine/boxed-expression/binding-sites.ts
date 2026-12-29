@@ -27,6 +27,7 @@ import {
   functionLiteralParameterName,
   functionLiteralParameterNames,
 } from './function-literal.js';
+import { isUnivariateFunction } from './function-forms.js';
 import { tuplePatternNames } from './tuple-pattern.js';
 import { collectCaptures } from './pattern-utils.js';
 import { isAssignedLocal } from './declared-local.js';
@@ -1662,6 +1663,7 @@ function integralLimitParts(l: Expression): IntegralLimitParts | undefined {
 export function nameIntegralLimits(
   ops: ReadonlyArray<Expression>
 ): ReadonlyArray<Expression> {
+  ops = withFunctionBounds(ops);
   let f: Expression | undefined = ops[0];
   while (isFunction(f, 'Delimiter')) f = f.op1;
   if (!isFunction(f, 'Function')) return ops;
@@ -1705,6 +1707,32 @@ export function nameIntegralLimits(
       );
     }),
   ];
+}
+
+/**
+ * The operands `ops` of an `Integrate` call as written, where the two bounds
+ * after a function of one variable are one limit: `Integrate(f, a, b)` is
+ * `Integrate(f, Limits(Nothing, a, b))`. The function supplies the variable, so
+ * `a` is a bound also when it is a name.
+ *
+ * A literal followed by the name of its own parameter keeps the reading as a
+ * written variable: `Integrate(x ↦ x^2, x, y)` is an integral in `x` and `y`.
+ */
+export function withFunctionBounds(
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  const [f, lower, upper] = ops;
+  if (
+    ops.length !== 3 ||
+    [lower, upper].some((x) => isClause(x) || x.operator === 'Error') ||
+    !isUnivariateFunction(f) ||
+    (isFunction(f, 'Function') &&
+      isSymbol(lower, functionLiteralParameterName(f.op2)))
+  )
+    return ops;
+  const ce = f.engine;
+  const nothing = ce.symbol('Nothing', { canonical: false });
+  return [f, ce._fn('Limits', [nothing, lower, upper], { canonical: false })];
 }
 
 /** The names of the parameters of the function literal `f` that none of the

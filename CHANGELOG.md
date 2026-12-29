@@ -2,6 +2,19 @@
 
 ### Behavior Changes
 
+- **`D`, `Integrate`, `Limit`, `Solve` and `NSolve` accept a function alone.**
+  The function supplies the variable, and a literal and the name of a function
+  give the same result. With `let f = t => t^2`, `D(f)` is the function
+  `t => 2t`, so `D(f)(3)` is 6, `integrate(f)` is the function `t => 1/3 * t^3`,
+  `integrate(f, 0, 1)` is 1/3 and `limit(f, 2)` is 4. With
+  `let h = t => t^2 - 4`, `solve(h)` is `[2, -2]`. These stayed unevaluated or
+  were type errors. The operands after the function are values:
+  `integrate(t => t^2, a, b)` is the integral from `a` to `b`, and was
+  `a * b * t^2`. The type of `D(f)` and of `integrate(f)` is a function, so
+  `D(f) + 1` is a type error. The integral of an expression with no variable,
+  `integrate(x^2)`, reads the expression as `x => x^2`: it stayed unevaluated and
+  is now `x => 1/3 * x^3`. A function of several parameters stays unevaluated.
+
 - **A set-builder reads the variables of its interval and of its condition.**
   With `let p = 3`, `Set(2 * k, Element(k, Interval(0, p)))` stayed as it is and
   is now `Set(0, 2, 4, 6)`. A set-builder that a function or a block returns has
@@ -262,6 +275,12 @@
   CE-5125, CE-5127, CE-5129, CE-5283).
 
 ### Resolved Issues
+
+- **CE-5447: the numeric value of a double integral that overflows no longer runs
+  for minutes.** `N()` of the integral of `e^(x - y)` over `0 < y < x` gives `+oo`
+  in about a second. Where the integrand is too large for a float on a part of a
+  finite inner range and the integral is finite, the value is `NaN`; `evaluate()`
+  gives the exact value.
 
 - **An integral in a function called with a symbol that has the name of another
   parameter reads the right variable.** With

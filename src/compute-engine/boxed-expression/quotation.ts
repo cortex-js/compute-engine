@@ -1118,8 +1118,9 @@ function isFunctionWithoutVariable(formula: Expression): boolean {
  * a function with no variable written (`D(j => a*j)`, `2*integrate(f)`), and
  * has no free name outside of it.
  *
- * Such a formula stays unevaluated and its free names are coefficients, so an
- * application of `expr` must keep its argument. With a free name outside of
+ * Such a formula has a function as its value, or stays unevaluated, and its
+ * free names are coefficients, so an application of `expr` must keep its
+ * argument. With a free name outside of
  * the formula, `expr` is a shorthand function of that name:
  * `x^2 + D(j => 2*j)` applied to 3 is `9 + D(j => 2*j)`.
  *

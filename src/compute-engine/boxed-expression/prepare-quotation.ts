@@ -4,6 +4,7 @@ import {
   parameterActivationValue,
   readsActivation,
 } from './binders.js';
+import { withFunctionBounds } from './binding-sites.js';
 import { activationOnLinks } from './ambient-chain.js';
 import { inFormulaCaller, isEnclosingCoefficient } from './hidden-values.js';
 import { repeatsWithoutEffect } from './transitive-purity.js';
@@ -574,8 +575,14 @@ function* formulaParts(
       ))
         // The call by name keeps the names of the function apart from the
         // variables (`apartFromCallees()`).
+        // A function with its two bounds has no written variable
+        // (`withFunctionBounds()`).
         args[0] =
-          (value.type.matches('function')
+          (value.type.matches('function') &&
+          !(
+            call.operator === 'Integrate' &&
+            withFunctionBounds([value, ...args.slice(1)]).length < args.length
+          )
             ? callOfFormulaName(call.operator, args)
             : undefined) ?? value;
     }
@@ -1065,7 +1072,10 @@ function valueWithLists(
  * `D(t^2 * Max(...xs), t)`, would not be the parameter of
  * `t => D(t^2 * Max(...xs), t)`, and would not get its value.
  */
-function aroundFrame<T>(options: EvaluateHandlerOptions, run: () => T): T {
+export function aroundFrame<T>(
+  options: EvaluateHandlerOptions,
+  run: () => T
+): T {
   // An operator with no scope of its own has no frame.
   if (options.expression?.localScope === undefined) return run();
   const ce = options.engine;

@@ -2277,7 +2277,7 @@ describe('the name of a function as the formula (CE-5185)', () => {
     ['D(f, v)', '10t'],
     ['D(f, evaluate(v))', '10t'],
     ['D(f, [x, 2])', '10'],
-    ['D(f)', 'D((z) => 5z^2)'],
+    ['D(f)', '(z) => 10z'],
     ['integrate(f, (x, 0, 1))', '5/3'],
     ['Series(f, x)', '5x^2 + BigO(x^6)'],
     ['[D(f, k) for k in 1..2]', '[10,20]'],
