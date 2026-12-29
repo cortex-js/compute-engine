@@ -19,7 +19,6 @@ import {
   partsBelow,
   someOperandPart,
   declaredBinders,
-  flatBoundIndexAt,
   flatLimitsSpan,
   mapOperandParts,
   parenthesizedTupleOperands,
@@ -574,7 +573,7 @@ function namesBoundIn(call: Call, i: number): ReadonlySet<string> {
   }
   const binders = declaredBinders(call);
   if (!binders) return NO_NAMES;
-  return namesInOperand(call, i, binders);
+  return namesInOperand(i, binders);
 }
 
 type BoundPart = readonly [part: Expression, names: ReadonlySet<string>];
@@ -2571,18 +2570,13 @@ function renamableIndexes(node: Expression): readonly string[] {
   return [...(declaredBinders(node)?.clauseLocal ?? [])];
 }
 
-/** The names of `binders`, those of `node`, that are in scope in operand `i`. In
+/** The names of `binders` that are in scope in operand `i`. In
  * a clause (`outsidePartsAt()`), its own index is in this set, and is not in
  * scope in the bounds. */
-function namesInOperand(
-  node: Call,
-  i: number,
-  binders: DeclaredBinders
-): Set<string> {
-  const flat = flatBoundIndexAt(node, i, binders);
+function namesInOperand(i: number, binders: DeclaredBinders): Set<string> {
   return new Set(
-    [...binders.visibleFrom.keys()].filter(
-      (name) => name !== flat && binderBoundAt(binders, name, i)
+    [...binders.visibleFrom.keys()].filter((name) =>
+      binderBoundAt(binders, name, i)
     )
   );
 }
@@ -2609,7 +2603,7 @@ function mapScopedOperands(
   const binders = declaredBinders(node);
   if (!binders) return node.ops.map((op) => visit(op, NO_NAMES));
   return node.ops.map((op, i) => {
-    const here = namesInOperand(node, i, binders);
+    const here = namesInOperand(i, binders);
     const parts = outsidePartsAt(node, i, binders);
     if (!parts) return visit(op, here);
     const clause = mapOperandParts(
@@ -3580,6 +3574,7 @@ const BINDS_NO_NAME: ReadonlySet<string> = new Set([
   'List',
   'Set',
   'Condition',
+  'Limits',
   'Matrix',
   'Delimiter',
   'InvisibleOperator',
@@ -4167,7 +4162,7 @@ export function requestComputedNames(
         const call = node as Expression & FunctionInterface;
         const { bound, binders, block } = visit;
         const boundIn: BoundIn = binders
-          ? (i) => new Set([...bound, ...namesInOperand(call, i, binders)])
+          ? (i) => new Set([...bound, ...namesInOperand(i, binders)])
           : block
             ? (i) => new Set([...bound, ...block.parts[i].names])
             : () => bound;

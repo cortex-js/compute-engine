@@ -73,3 +73,19 @@ test('a substitution keeps the domain of a nested conjunction', () => {
   expect(set.subs({ p: 1 }).evaluate().json).toEqual(['Set', 2, 3]);
   expect(set.subs({ p: 1 }).count).toEqual(2);
 });
+
+test.each([
+  [['k', 1, 'k']],
+  [[['Limits', 'k', 1, 'k']]],
+  [[['Tuple', 'k', 1, 'k']]],
+  [[['Element', 'k', ['Range', 1, 'k']]]],
+])('the bound of the clause %j reads the enclosing name', (clause) => {
+  const ce = new ComputeEngine();
+  const sum = ['Sum', 'k', ...clause] as any;
+  const raw = ce.expr(sum, { form: 'raw' });
+  expect(raw.freeVariables).toEqual(['k']);
+  expect(raw.subs({ k: 3 }).evaluate().json).toEqual(6);
+  // In the formula of a calculus operator, the parameter is not the index.
+  const f = ['Function', ['D', ['Multiply', 't', sum], 't'], 'k'];
+  expect(ce.expr(['Apply', f, 3] as any).evaluate().json).toEqual(6);
+});

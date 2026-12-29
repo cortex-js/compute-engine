@@ -835,6 +835,10 @@ export interface DeclaredBinders {
    * stay in scope to the last operand. Read it with `binderBoundAt()` or
    * `binderShadowAt()`. */
   readonly scopeEnd?: number;
+  /** The operands that are a bound of a flat clause (`flatBounds()`), each with
+   * the index of the clause, which is not in scope there. Read it with
+   * `binderBoundAt()` or `binderShadowAt()`. */
+  readonly flatBounds?: ReadonlyMap<number, string>;
 }
 
 /**
@@ -951,6 +955,7 @@ export function declaredBinders(
         firstClause,
         clauseLocal,
         scopeEnd: expr.operator === 'Series' ? 2 : undefined,
+        flatBounds: flatBounds(expr, firstClause, boundAt),
       };
 }
 
@@ -1175,6 +1180,7 @@ export function binderBoundAt(
   if (from === undefined) return false;
   if (binders!.scopeEnd !== undefined && operandIndex >= binders!.scopeEnd)
     return false;
+  if (binders!.flatBounds?.get(operandIndex) === name) return false;
   return operandIndex < binders!.firstClause || from <= operandIndex;
 }
 
@@ -2125,7 +2131,7 @@ const ELEMENT_COLLECTION = (j: number): boolean => j === 1;
  * the scope of the index too: in `Sum(k, Tuple(k, 1, k))`, the upper bound
  * `k` is the enclosing `k`, as in `Sum(k, Limits(k, 1, k))`. The flat
  * spelling, whose bounds are operands of the binder, is handled by
- * `flatBoundIndexAt()`.
+ * `DeclaredBinders.flatBounds`.
  *
  * The canonical form binds such an operand to the enclosing symbol
  * (`withOwnBoundsUnbound()`, `box.ts`), and every walk that tracks the names
@@ -2225,49 +2231,42 @@ export function ownIndexClauseAt(
 }
 
 /**
- * When operand `operandIndex` of the binder `expr`, a node of an operator of
- * `OWN_INDEX_OUTSIDE_BINDERS`, is a bound of a clause in the flat spelling
- * (`Sum(k, k, 1, n)`, whose clause is the index `k` followed by its bounds
- * `1` and `n`), the name of the index of that clause. Otherwise `undefined`.
- * `binders` is the clause ordering of `expr`.
+ * The operands of the binder `expr` that are a bound of a clause in the flat
+ * spelling (`Sum(k, k, 1, n)`, whose clause is the index `k` followed by its
+ * bounds `1` and `n`), each with the index of that clause. `undefined` when
+ * there is none. `firstClause` and `boundAt` are the clause ordering of `expr`.
  *
  * The canonical form reads the flat clause as `Limits(k, 1, n)`, whose
- * bounds are outside the scope of the index (`ownIndexClause()`). A bound of
- * the flat clause is an operand of the binder, so the walks that track the
- * names a binder shadows remove the name from the names bound in that
- * operand: in `Sum(k, k, 1, k)`, the upper bound `k` is the enclosing `k`.
- * The span of the clause is that of `flatLimitsSpan()`, which the canonical
- * form reads too.
- *
+ * bounds are outside the scope of the index (`ownIndexClause()`): in
+ * `Sum(k, k, 1, k)`, the upper bound `k` is the enclosing `k`.
  * Only the operators whose canonical form reads a flat clause are in
  * `FLAT_CLAUSE_BINDERS`. `NDSolveFunction` is not: it reads operand 2 alone
  * as its limits and operand 3 as its initial value, so in
  * `NDSolveFunction(x, y, x, x + 1)` the `x` of the initial value is not a
  * bound of a flat clause.
  */
+function flatBounds(
+  expr: Expression & { ops: ReadonlyArray<Expression> },
+  firstClause: number,
+  boundAt: ReadonlyMap<string, number>
+): ReadonlyMap<number, string> | undefined {
+  if (!FLAT_CLAUSE_BINDERS.has(expr.operator)) return undefined;
+  const ops = expr.ops;
+  let result: Map<number, string> | undefined;
+  for (let i = firstClause; i < ops.length; i++) {
+    const op = ops[i];
+    if (!isSymbol(op) || boundAt.get(op.symbol) !== i) continue;
+    const end = i + flatLimitsSpan(ops, i);
+    while (i + 1 < end) (result ??= new Map()).set(++i, op.symbol);
+  }
+  return result;
+}
+
 const FLAT_CLAUSE_BINDERS: ReadonlySet<string> = new Set([
   'Sum',
   'Product',
   'Integrate',
 ]);
-
-export function flatBoundIndexAt(
-  expr: Expression,
-  operandIndex: number,
-  binders: DeclaredBinders | undefined
-): string | undefined {
-  if (binders === undefined || !isFunction(expr)) return undefined;
-  if (!FLAT_CLAUSE_BINDERS.has(expr.operator)) return undefined;
-  const ops = expr.ops;
-  for (let i = binders.firstClause; i < operandIndex && i < ops.length; i++) {
-    const op = ops[i];
-    if (!isSymbol(op) || binders.boundAt.get(op.symbol) !== i) continue;
-    const span = flatLimitsSpan(ops, i);
-    if (operandIndex < i + span) return op.symbol;
-    i += span - 1;
-  }
-  return undefined;
-}
 
 /** The parts of an operand of a binder that are outside the scope of some of its
  * variables. */
@@ -2395,6 +2394,7 @@ export function binderShadowAt(
   let visible: Set<string> | undefined;
   for (const [name, from] of binders.visibleFrom) {
     if (from > limit || outer?.has(name)) continue;
+    if (binders.flatBounds?.get(operandIndex) === name) continue;
     visible ??= new Set(outer);
     visible.add(name);
   }

@@ -82,7 +82,6 @@ import {
   bindsStatementTargets,
   declaredBinders,
   implicitFormulaVariables,
-  flatBoundIndexAt,
   integralPointVariables,
   nodeAtPath,
   outsidePartsAt,
@@ -2567,16 +2566,9 @@ function collectReferences(
   // recognized index; for a clause site, from its own clause onward and in
   // the body (every operand before the first clause) — the clause ordering
   // `bindBindingSites` canonicalized against (`binderBoundAt`).
-  // A bound of a clause in the flat spelling (`Sum(k, k, 1, k)`) is outside
-  // the scope of the index of that clause (`flatBoundIndexAt()`).
-  const flatOwner =
-    sites === undefined
-      ? undefined
-      : expr.ops.map((_, i) => flatBoundIndexAt(expr, i, sites));
   const boundIn = (name: string, i: number): boolean =>
     !indefinite?.has(name) &&
-    (sites === undefined ||
-      (binderBoundAt(sites, name, i) && flatOwner?.[i] !== name));
+    (sites === undefined || binderBoundAt(sites, name, i));
   const localVars = new Set<string>();
   const block = bindsStatementTargets(expr);
   if (block) addBlockLocals(expr.ops, expr.localScope, localVars, memo, mode);

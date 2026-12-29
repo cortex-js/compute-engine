@@ -108,7 +108,6 @@ import {
   someOperandPart,
   declaredBinders,
   type DeclaredBinders,
-  flatBoundIndexAt,
   OWN_INDEX_OUTSIDE_BINDERS,
   rangeElementIndexType,
 } from '../boxed-expression/binding-sites.js';
@@ -7223,12 +7222,6 @@ export function useBeforeDeclarationCheck(
   ): ReturnType<typeof findUse> => {
     if (!isFunction(e)) return undefined;
     const op = e.ops[j];
-    // A bound of a clause in the flat spelling (`Sum(k, k, 1, k)`) reads the
-    // enclosing binding of the index (`flatBoundIndexAt()`).
-    const flat =
-      clauses === undefined ? undefined : flatBoundIndexAt(e, j, clauses);
-    if (flat !== undefined && scope.has(flat) && !outer.has(flat))
-      return findUse(op, limit, new Set([...scope].filter((n) => n !== flat)));
     const parts = outsidePartsAt(e, j, clauses);
     if (parts === undefined) return findUse(op, limit, scope);
     let found: ReturnType<typeof findUse>;

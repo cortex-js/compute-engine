@@ -31,6 +31,10 @@
   stayed unevaluated, because the conjunction of three conditions is written as
   two nested ones.
 
+- **The derivative of a formula with a `Limits` clause that reads a parameter is
+  evaluated.** `Function(D(t * Sum(k, Limits(k, 1, k)), t), k)` applied to 3 is 6.
+  It stayed the sum, and the other spellings of the clause were evaluated.
+
 - **Products preserve the written order of factors that can be matrices.**
   Untyped function parameters can receive matrices in interpreted and
   structured Epsil programs. Cellwise derivatives keep their meaning when

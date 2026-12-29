@@ -109,7 +109,6 @@ import {
 import {
   binderBoundAt,
   declaredBinders,
-  flatBoundIndexAt,
   mapOperandParts,
   outsidePartsAt,
   matchCaseCaptureNames,
@@ -15129,7 +15128,7 @@ type HeldUnreadNode = { node: Expression; enclosing: ReadonlySet<string> };
  * a scope (`heldStatementTargets()`), each in every operand; and the indexes
  * of the clauses of a binder in each spelling (`heldBoundNames()`), each in
  * the operands where it is in scope (`binderBoundAt()`), so not in a bound
- * of its own clause (`ownIndexClauseAt()`, `flatBoundIndexAt()`): the upper
+ * of its own clause (`outsidePartsAt()`): the upper
  * bound `k` of `Sum(k, Limits(k, 1, k))` reads the enclosing `k`. Nor is a
  * name in an operand that `heldNotReadOperands()` skips (a target, a key, a
  * type), in a `bound` operand, in the key of an entry of a `Dictionary`, or
@@ -15230,16 +15229,13 @@ function heldUnreadCallerLocal(
     const inner = names.length === 0 ? hidden : new Set([...hidden, ...names]);
     // The indexes of the clauses of a binder, each hidden in the operands
     // where it is in scope (`binderBoundAt()`), but not in a bound of its
-    // own clause (`outsidePartsAt()`, `flatBoundIndexAt()`), which reads
+    // own clause (`outsidePartsAt()`), which reads
     // the enclosing scope: in `Sum(k, Limits(k, 1, k))`, the upper bound is
     // the enclosing `k`.
     const binders = isBlock ? undefined : declaredBinders(x, 'pre');
     const indexes = isBlock ? [] : heldBoundNames(x);
     const hiddenAt = (i: number): ReadonlySet<string> => {
-      const flat = flatBoundIndexAt(x, i, binders);
-      const here = indexes.filter(
-        (name) => binderBoundAt(binders, name, i) && name !== flat
-      );
+      const here = indexes.filter((name) => binderBoundAt(binders, name, i));
       return here.length === 0 ? inner : new Set([...inner, ...here]);
     };
     const skip = heldNotReadOperands(x);

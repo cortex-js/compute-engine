@@ -50,7 +50,6 @@ import { assertLiveBinding, isTombstoned } from './binding-tombstone.js';
 import {
   binderBoundAt,
   declaredBinders,
-  flatBoundIndexAt,
   mapOperandParts,
   matchCaseCaptureNames,
   outsidePartsAt,
@@ -1153,7 +1152,7 @@ function isLiftedPipeStage(stage: Expression): boolean {
  * in scope in its operand `i`: the index of an iterator clause shadows its own
  * clause and the later ones (each clause of `Sum` and `Product`), and not the
  * collection or the guard of an earlier clause, nor a bound of its own clause
- * in the flat spelling (`flatBoundIndexAt()`). There the name denotes the
+ * in the flat spelling (`DeclaredBinders.flatBounds`). There the name denotes the
  * enclosing binding.
  *
  * `binders` is the clause ordering of `expr`. A name that it does not list (a
@@ -1170,12 +1169,11 @@ export function shadowedInOperand(
   if (binds.length === 0) return shadowed;
   let here = binds;
   if (binders !== undefined) {
-    const flat = flatBoundIndexAt(expr, i, binders);
     const isAfterScope =
       binders.scopeEnd !== undefined && i >= binders.scopeEnd;
     here = binds.filter((name) =>
       binders.visibleFrom.has(name)
-        ? name !== flat && binderBoundAt(binders, name, i)
+        ? binderBoundAt(binders, name, i)
         : !isAfterScope || !expr.localScope?.bindings.has(name)
     );
   }

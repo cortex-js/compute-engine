@@ -409,7 +409,6 @@ import {
   implicitFormulaVariables,
   implicitFormulaParameters,
   writeImplicitVariables,
-  flatBoundIndexAt,
   integralPointVariables,
   rawClauseOrdering,
   type DeclaredBinders,
@@ -32392,9 +32391,7 @@ function subsBinderView(expr: Expression):
           localVars.has(n) ||
           (i === 0 && implicit.has(n)) ||
           (indexVars.has(n) &&
-            (sites === undefined ||
-              (binderBoundAt(sites, n, i) &&
-                flatBoundIndexAt(expr, i, sites) !== n)))
+            (sites === undefined || binderBoundAt(sites, n, i)))
       ),
     readsFunctionBody,
     outerAssigned: () =>
