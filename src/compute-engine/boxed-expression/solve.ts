@@ -3794,8 +3794,8 @@ function solveByZeroProduct(
  * positive integer exponent and the operand of a `Negate` or of a `Divide` by
  * an `x`-free denominator are peeled, and each other sub-expression with `x`
  * is a base. A factor free of `x` has no root; it is dropped only when it has
- * no unknown (`a·p(x)` is zero for each `x` when `a = 0`). Returns `false` when
- * such a factor has an unknown.
+ * no unknown. Returns `false` when such a factor has an unknown. A zero factor
+ * with an assigned value is caught by `univariateRoots()` before this.
  */
 function factorBases(
   expr: Expression,
@@ -5719,6 +5719,21 @@ function univariateRoots(
       return node;
     };
     expr = stripBaseForm(expr);
+  }
+
+  // A left side that is zero for every `x` with the assigned values (`a·p(x)`
+  // at `a = 0`), or that divides by such a zero (`p(x)/a` at `a = 0`), has no
+  // root set: the equation is undecided, not solved.
+  if (
+    isFunction(expr, 'Equal') &&
+    expr.op2.is(0) &&
+    (expr.op1.evaluate().is(0) ||
+      (isFunction(expr.op1, 'Divide') &&
+        !expr.op1.op2.has(x) &&
+        expr.op1.op2.evaluate().is(0)))
+  ) {
+    if (stats) stats.undecided = true;
+    return [];
   }
 
   // Whether the equation, or the equation that it was made from, holds a
