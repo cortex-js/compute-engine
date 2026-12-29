@@ -423,6 +423,41 @@ let G = x^2
 To use a formula many times, name its variable each time, or store a function:
 `let G = x => x^2`.
 
+### A function that takes a formula
+
+The rule about the named variable also applies to a formula that a function receives
+as an argument. A transform uses this: `laplace` names `t`, and the caller gives it a
+formula in `t`.
+
+```epsil
+laplace(f) = integrate(f * exp(-s*t), (t, 0, Infinity))
+laplace(t^2)
+// ➔ If(0 < s, 2 / s^3)
+```
+
+In other functions the variable is only a detail of the computation, and the argument
+can have the same name by accident. The `t` of `F(t)` is then the variable of the
+integral, and the result is the integral of `t * t`:
+
+```epsil
+F(x) = integrate(t*x, (t, 0, 1))
+(F(u), F(t))
+// ➔ (1/2 * u, 1/3)
+```
+
+To keep the variable private, write the formula as a function. Its parameter is
+separate from every name of the caller:
+
+```epsil
+F(x) = integrate(t => t*x, 0, 1)
+(F(u), F(t))
+// ➔ (1/2 * u, 1/2 * t)
+```
+
+Name the variable when the caller gives a formula in it, and say which name it is.
+Write a function in all other cases. The same choice applies to `D`, `limit`,
+`nIntegrate` and the other operators with a named variable.
+
 The variable of `D`, `integrate`, `limit`, `series` and polynomial operations
 such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
 `0`. Write `D(x^3, Evaluate(v))` for `3x^2`. The request runs before the
