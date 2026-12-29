@@ -1829,8 +1829,8 @@ export function rebindToBindings(
         !shadowed?.has(name) &&
         options?.accept?.(name) !== false;
       const free = node.freeVariables;
-      if (![...(pointVariableNames(node) ?? free)].some(isReplaced))
-        return undefined;
+      const pointVariables = pointVariableNames(node);
+      if (![...(pointVariables ?? free)].some(isReplaced)) return undefined;
       // The body of another function: another name that means something else there
       // keeps the node where it is.
       if (
@@ -1840,7 +1840,8 @@ export function rebindToBindings(
           !free.every(
             (x) =>
               isReplaced(x) ||
-              shadowed?.has(x) ||
+              // The variable of an operator around this one.
+              (pointVariables && shadowed?.has(x)) ||
               bindingOf(x, around) === bindingOf(x, scope)
           ))
       )

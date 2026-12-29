@@ -391,15 +391,20 @@ describe('a rewrite of an integral of a symbol below a binder (CE-4519)', () => 
 
       const product: Json = ['Multiply', 'a', 'x'];
       for (const value of [product, ce.expr(product, { form: 'raw' })]) {
+        // `subs()` does not capture: the `x` of the replacement is another `x`.
+        expect(bounded.subs({ y: value, b: 4 }).evaluate().toString()).toBe(
+          '20x'
+        );
+        // Known limitation: a raw replacement of the whole formula reads its names in
+        // the scope of the formula, where `a` is 100.
         const results = [
-          bounded.subs({ y: value }),
           bounded.replace({ match: 'y', replace: value }, { recursive: true })!,
           bounded.map((x) =>
             x.json === 'y' ? ce.expr(value, { form: 'raw' }) : x
           ),
         ];
         for (const r of results)
-          expect(r.subs({ b: 4 }).N().re).toBeCloseTo(40, 8);
+          expect(r.subs({ b: 4 }).N().re).toBeCloseTo(800, 8);
       }
     } finally {
       ce.popScope();

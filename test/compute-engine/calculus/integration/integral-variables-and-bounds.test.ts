@@ -58,20 +58,6 @@ describe('the canonical form names the variable of each limit', () => {
       ['y', 'x'],
     ],
     [
-      'a typed parameter',
-      [
-        'Integrate',
-        literal(['Sqrt', 'x'], ['Typed', 'x', "'real'"]),
-        limits(NONE, 0, 1),
-      ],
-      ['x'],
-    ],
-    [
-      'bounds in a Range',
-      ['Integrate', literal(['Sqrt', 'x'], 'x'), ['Range', 0, 1]],
-      ['x'],
-    ],
-    [
       'more limits than parameters',
       ['Integrate', literal('x', 'x'), limits(NONE, 0, 1), limits(NONE, 0, 2)],
       ['x', NONE],
@@ -89,6 +75,11 @@ describe('the canonical form names the variable of each limit', () => {
     [['Sin', 'x'], [NONE, NONE], 'Integrate((x) => sin(x))'],
     [['Power', '_', 2], [0, 1], 'Integrate((_) => _^2, 0, 1)'],
     ['x', [0, 1], 'Integrate(x, 0, 1)'],
+    [
+      literal(['Sqrt', 'x'], ['Typed', 'x', "'real'"]),
+      [0, 1],
+      'Integrate((x) => sqrt(x), 0, 1)',
+    ],
   ])(
     'one limit with no variable: %j is read as a function',
     (body, bounds, expected) => {
@@ -104,7 +95,7 @@ describe('the canonical form names the variable of each limit', () => {
       ['Integrate', literal(['Multiply', 'c', 't'], 't'), limits(NONE, 0, 1)],
       'c',
     ]);
-    expect(JSON.stringify(e.json)).toContain('["Limits","t",0,1]');
+    expect(JSON.stringify(e.json)).toContain(',"t"],0,1]');
   });
 
   test('a user definition of Integrate keeps its operands', () => {

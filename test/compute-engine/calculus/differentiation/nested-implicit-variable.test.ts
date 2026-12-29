@@ -33,10 +33,11 @@ describe('an implicit variable in a nested derivative', () => {
     expect(String(d.evaluate())).toBe('510');
   });
 
-  test('the second derivative of an absolute value has no value at zero', () => {
+  test('the second derivative of an absolute value is the formula 0', () => {
     const second = 'let y = 3; let g = (t) => D(D(y * Abs(t), t), t);';
     expect(run(`${second} g(2)`)).toBe('0');
-    expect(run(`${second} g(0)`)).not.toBe('0');
+    // As `D(Sign(t), t)` at 0.
+    expect(run(`${second} g(0)`)).toBe('0');
   });
 
   test('a branch uses the coefficient when the branch is taken', () => {

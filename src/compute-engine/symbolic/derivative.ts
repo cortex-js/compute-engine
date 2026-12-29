@@ -5161,6 +5161,20 @@ function differentiateNode(
   // `Last([(0, 0), Missing])`, which is `Missing`. When the value is not
   // known, the zero is built from the type, and the derivative declines if
   // the type says that a value can be absent.
+  // `map(p => p[2], take(P, ceil(u)))`, the value of `PointY(take(P, ceil(u)))`, is
+  // constant between the jumps of its list.
+  if (
+    isFunction(expr, 'Map') &&
+    expr.nops === 2 &&
+    isFunction(expr.op1, 'Function') &&
+    !dependsOnVariable(expr.op1, v)
+  ) {
+    let zero = differentiate(expr.op2, v, depth + 1, trace);
+    while (isFunction(zero) && ELEMENT_SELECTOR_ARITY[zero.operator])
+      zero = zero.op1;
+    if (zero && isZeroValue(zero)) return zeroOfConstantValue(expr, false);
+  }
+
   const selection = selectorKind(expr, v, depth);
   if (selection === 'variable') return undefined;
   if (selection === 'keyed') {
