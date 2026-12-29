@@ -74,7 +74,7 @@ export function withHeldValues(
     if (isSymbol(x)) {
       const value = own.includes(x.symbol) ? undefined : heldBy(x);
       if (value === undefined || isSymbol(value, x.symbol)) return x;
-      const name = ce.temporaryName(x.symbol, e);
+      const name = ce.temporaryName(x.symbol, e, ...values.keys());
       values.set(name, value);
       return ce.symbol(name);
     }
