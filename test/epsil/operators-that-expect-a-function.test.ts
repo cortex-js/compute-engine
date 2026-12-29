@@ -85,6 +85,22 @@ describe('A function that the formula calls runs as usual', () => {
     ['let x = 5\nfunction g(t) { x + t }\nlimit(g(x) + 1, x, 0)', '6'],
     ['let x = 5\nfunction f(t) { t*x }\nD(f(3), x)', '0'],
     ['function f(t) { t*x }\nD(f(3), x)', '3'],
+    // The value of the call is the variable alone.
+    ['f(z) = z*x\n[limit(f(1), x, 3), nLimit(f(1), x, 3)]', '[3,3]'],
+    ['f(z) = z*x\n[limit(f(1), x, y), limit(f(1), x, [3, 4])]', '[y,[3,4]]'],
+    ['f(z) = z*x\n[integrate(f(1), (x, 0, 1)), D(f(1), x)]', '[1/2,1]'],
+    [
+      'f(z) = z*x\n[integrate(f(1), x), series(f(1), x, 0, 3)]',
+      '[1/2 * x^2,x]',
+    ],
+    ['f(z) = z*x\nsolve(f(1) == 2, x)', '[2]'],
+    ['f(z) = z*x\nh(a) = (t => limit(f(1), x, a*t))\nh(3)(2)', '6'],
+    ['f(z) = z*x\nlet x = 5\n[limit(f(1), x, 3), limit(f(2), x, 3)]', '[5,10]'],
+    ['f(z) = z*y\nlimit(f(1), x, 3)', 'y'],
+    [
+      'let g = x\n[limit(g, x, 3), integrate(g, (x, 0, 1)), D(g, x)]',
+      '[3,1/2,1]',
+    ],
   ]);
 });
 
