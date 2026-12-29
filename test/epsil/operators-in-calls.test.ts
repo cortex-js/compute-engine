@@ -1,5 +1,5 @@
 import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil';
 
 // docs/SCOPING-MODEL.md, "Operators that expect a function": the functions that a
 // formula calls run as usual, also when they use the same operator.
@@ -47,4 +47,23 @@ describe('An operator with one operand is a function, before the operand is know
     [g('D(D(p))(2)'), '12'],
     [g('let q = integrate(p); q(2)'), '4'],
   ]);
+});
+
+describe('An asynchronous operand is awaited', () => {
+  it.each<Case>([
+    ['nIntegrate(x^2, 0, af())', '9'],
+    ['nIntegrate(x^2, (x, 0, af()))', '9'],
+    ['nLimit(x^2, af())', '9'],
+    ['nLimit(x^2, x, af())', '9'],
+    ['round(nd(x^2, af()))', '6'],
+    ['round(nd(x^2, x, af()))', '6'],
+  ])('%s gives %s', async (source, value) => {
+    const ce = new ComputeEngine();
+    ce.declare('af', {
+      signature: '() -> number',
+      evaluateAsync: async () => ce.number(3),
+    });
+    const { value: result } = await executeEpsilAsync(ce, source);
+    expect(result.toString()).toBe(value);
+  });
 });
