@@ -253,6 +253,12 @@
 
 ### Resolved Issues
 
+- **An integral in a function called with a symbol that has the name of another
+  parameter reads the right variable.** With
+  `f(n, b) = Integrate(x^n, Limits(x, 1, b))`, the condition in the value of
+  `f(b, 2)` was `2 != -1` and is now `b != -1`. `f(b, -1)` was `NaN`, and has now
+  the value of `f(c, -1)` with `b` for `c` (CE-5457).
+
 - **`IndexOf`, `Count` and `Contains` always answer when the value searched for is
   an `If` whose condition is not decided.** It is a different expression from every
   element, as a variable with no value is: `IndexOf([1, 2], If(0 < t, 1, 3))` is `0`

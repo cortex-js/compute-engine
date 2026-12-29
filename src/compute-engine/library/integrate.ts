@@ -30,6 +30,7 @@ import {
   callsImpureHostOperator,
   formulaSymbols,
   withAppliedBodiesReadingVariables,
+  valueDefinitionOfOccurrence,
 } from '../boxed-expression/utils.js';
 import {
   isFunction,
@@ -62,7 +63,6 @@ import {
   readsActivationHalf,
   rewriteWithBinders,
   sameBindingDef,
-  valueDefinitionInContext,
 } from '../boxed-expression/binders.js';
 import {
   inFormulaCaller,
@@ -159,6 +159,7 @@ import {
   isRealOnInterval,
   interiorPoleScreen,
   interiorPoleVerdict,
+  occurrenceOf,
   symbolicExponentBaseZeros,
   symbolicPoleMayBeInside,
   type PoleVerdict,
@@ -1056,7 +1057,7 @@ function withConstantValues(
     shadowed: ReadonlySet<string> | undefined
   ): Expression => {
     if (shadowed?.has(s.symbol)) return s;
-    const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
+    const def = valueDefinitionOfOccurrence(s);
     if (def === undefined || def._hasValueProvider) return s;
     const isConstant = def.isConstant;
     if (!isConstant && !readsActivationHalf(def)) return s;
@@ -2951,7 +2952,11 @@ function powerRuleParameterGuard(
             c1,
           ])
           .evaluate();
-        return ce.function('NotEqual', [ce.symbol(unknowns[0]), at]);
+        // The symbol of the exponent, not a new one: in the body of `f(n, b)`,
+        // the `b` of the argument in `f(b, 2)` is not the parameter `b`.
+        const unknown = occurrenceOf(exponent, unknowns[0]);
+        if (unknown !== undefined)
+          return ce.function('NotEqual', [unknown, at]);
       }
     }
   }
