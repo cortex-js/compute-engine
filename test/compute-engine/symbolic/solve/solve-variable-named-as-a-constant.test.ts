@@ -211,7 +211,9 @@ describe('an unknown with the name of a constant (CE-4303)', () => {
         ['List', 'y', v],
       ] as any);
       // Limitation: the name in `(3 - i, i)` is the unknown, and reads as the constant.
-      expect(e.evaluate().op1.op2.json).toBe(v);
+      expect(e.evaluate().op1.op2.json).toEqual(
+        new ComputeEngine().box(v).json
+      );
       expect(evaluated(['Solve', ['List', equation], ['List', v, 'y']])).toBe(
         '[(3 - y, y)]'
       );

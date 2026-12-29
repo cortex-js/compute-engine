@@ -1957,13 +1957,13 @@ function parseFraction(
     // own (`∂²f/∂x` reads as `∂²f/∂x²`). When the denominator has several
     // variables, a numerator degree that does not match their number
     // (`∂⁵f/∂x∂y`) is ignored, and the result is `D(f, x, y)`.
-    // A variable that is an order pair (`["Set", x, n]`, see
+    // A variable that is an order pair (`["List", x, n]`, see
     // `derivativeOrder()`) has a count of its own. A symbolic numerator
     // degree is the order of the variable: `∂ⁿf/∂x` is `D(f, {x, n})`.
     const markerOrder = operand(numerMarker, 2);
     if (
       vars.length === 1 &&
-      operator(vars[0]) !== 'Set' &&
+      operator(vars[0]) !== 'List' &&
       markerOrder !== null &&
       markerOrder !== 'Nothing'
     )
@@ -1975,7 +1975,7 @@ function parseFraction(
       // also in the operand
       const names = new Set<string>();
       for (const v of vars) {
-        const name = symbol(operator(v) === 'Set' ? operand(v, 1) : v);
+        const name = symbol(operator(v) === 'List' ? operand(v, 1) : v);
         if (name !== null) names.add(name);
       }
       fn = parser.rebindSubscripts(fn, names) ?? fn;
@@ -2132,7 +2132,7 @@ function parseFraction(
       // collection are that variable (see `collectVars()` above)
       const names = new Set<string>();
       for (const v of vars) {
-        const name = symbol(operator(v) === 'Set' ? operand(v, 1) : v);
+        const name = symbol(operator(v) === 'List' ? operand(v, 1) : v);
         if (name !== null) names.add(name);
       }
       fn = parser.rebindSubscripts(fn, names) ?? fn;
