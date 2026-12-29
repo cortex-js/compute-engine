@@ -62,6 +62,10 @@ export function runningVariable(
   return undefined;
 }
 
+export function hasRunningVariable(): boolean {
+  return hidden.some((shield) => shield.symbols !== undefined);
+}
+
 /** True when the value of the definition `def` is hidden. */
 export function valueIsHidden(def: object): boolean {
   if (hidden.length === 0) return false;

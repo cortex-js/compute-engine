@@ -388,3 +388,32 @@ describe('A part of the formula that is not decided has the values of its names'
     ).toBe('9');
   });
 });
+
+describe('A formula that waits for its variable is used as it is written', () => {
+  check([
+    [
+      'function f(x) { let c = 1; if x < 1/2 { c = 2 }; c*x }\n[integrate(f(x), (x, 0, 1)), D(f(x), x), limit(f(x), x, 3)]',
+      '[int_(0)^(1)(f(x) dx),D(f(x), x),3]',
+    ],
+    // The size of the value of `f(x)` doubles at each step.
+    [
+      `function f(x) { let c = x; ${'c = c*c - c/3 + x/4; '.repeat(9)}c }\nintegrate(f(x), (x, 0, 1))`,
+      'int_(0)^(1)(f(x) dx)',
+    ],
+    // Code that builds an expression by name reads the variable.
+    ['let x = 7\nf(z) = z + x\nD(expand(f(1)*x), x)', '8'],
+    [
+      'function g(c) { D(if x > 0 { let w = x*c; w } else { c }, x) }\ng(x)',
+      'If(0 < x, 2x, 1)',
+    ],
+  ]);
+
+  it('keeps the variable of a derivative in a branch that waits', () => {
+    const ce = new ComputeEngine();
+    const program =
+      'function g(x) { if u > 0 { D(expand(x*(x + 1)), x) } else { 0 } }\ng(7)';
+    const result = executeEpsil(ce, program).value;
+    ce.assign('u', 1);
+    expect(result.evaluate().toString()).toBe('15');
+  });
+});
