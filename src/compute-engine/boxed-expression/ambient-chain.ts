@@ -295,8 +295,16 @@ export function markClosedDefinition(def: object): void {
 /** Whether no scope holds the definition of the symbol `x`. Its name does not denote
  * it, so a copy or a call by that name is another expression. */
 export function isClosedSymbol(x: Expression): boolean {
+  return closedValue(x) !== undefined;
+}
+
+/** The value of the symbol `x` when no scope holds its definition: what the symbol is
+ * written as, because its name means nothing elsewhere. */
+export function closedValue(x: Expression): Expression | undefined {
   const def = x.valueDefinition;
-  return def !== undefined && closedDefinitions.has(def);
+  return def !== undefined && closedDefinitions.has(def)
+    ? def.value
+    : undefined;
 }
 
 /** The scope around a node that was written in the scope `written` and is evaluated

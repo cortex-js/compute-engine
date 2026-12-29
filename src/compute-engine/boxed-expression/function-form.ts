@@ -6,6 +6,7 @@ import type {
 import { isFunction, isSymbol } from './type-guards.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import { functionLiteralParameterName } from './function-literal.js';
+import { copyContextStack } from './evaluation-epoch.js';
 
 /**
  * The function forms: `D(f)`, `Integrate(f)`, `Integrate(f, a, b)`, `Solve(f)`
@@ -285,9 +286,24 @@ function plan(
       call: ce.function('Limit', [call, ...variables, ...bounds]),
       result: (x) => {
         if (!x.has('Limit') && !x.isNaN) return x;
+        // One limit for each point of a list, with or without a closed form.
+        const [points, ...rest] = bounds;
+        if (
+          isFunction(x, 'List') &&
+          isFunction(points, 'List') &&
+          x.nops === points.nops
+        )
+          return ce.function(
+            'List',
+            x.ops.map((value, i) => {
+              if (!value.has('Limit')) return value;
+              const limit = ce._fn('Limit', [f, points.ops[i], ...rest]);
+              return numericApproximation ? limit.N() : limit;
+            })
+          );
         if (!numericApproximation) return undefined;
         // With no closed form, the limit of the samples of the function.
-        return limitOfSamples?.(f, bounds);
+        return limitOfSamples?.(f, bounds) ?? (x.isNaN ? x : undefined);
       },
     };
   const formula = call.evaluate();
@@ -403,32 +419,34 @@ export function withFunctionForms<T extends Evaluation>(
     ...(evaluateAsync && {
       evaluateAsync: async (ops: ReadonlyArray<Expression>, options: any) => {
         if (!isForm(ops)) return evaluateAsync(ops, options);
-        const { signal, numericApproximation, effects } = options;
+        const { engine: ce, numericApproximation } = options;
+        // After an `await`, the code runs in the context of the call again.
+        const context = <V>(run: () => V): V =>
+          ce.withEvaluationContext(options, run);
+        const valueOf = (x: Expression, isNumeric = false) =>
+          context(() =>
+            x.evaluateAsync({
+              signal: options.signal,
+              numericApproximation: isNumeric,
+              _effects: options.effects,
+              _contextStack: copyContextStack(ce._evalContextStack),
+              _precisionWindow: options._precisionWindow,
+            })
+          );
         const values: Expression[] = [];
-        for (const x of ops)
-          values.push(await x.evaluateAsync({ signal, _effects: effects }));
+        for (const x of ops) values.push(await valueOf(x));
         const [f, ...bounds] = values;
         if (!f.isValid) return f;
-        const p = isHeld?.(f)
-          ? undefined
-          : plan(
-              head,
-              f,
-              bounds,
-              options.engine,
-              numericApproximation,
-              limitOfSamples
-            );
+        const p = context(() =>
+          isHeld?.(f)
+            ? undefined
+            : plan(head, f, bounds, ce, numericApproximation, limitOfSamples)
+        );
         if (p !== undefined && !isPlan(p)) return p;
-        const value = p
-          ? p.result(
-              await p.call.evaluateAsync({
-                signal,
-                numericApproximation,
-                _effects: effects,
-              })
-            )
-          : sample(f, bounds, options);
+        const result = p && (await valueOf(p.call, numericApproximation));
+        const value = context(() =>
+          p ? p.result(result!) : sample(f, bounds, options)
+        );
         return value ?? onValues(ops, values);
       },
     }),

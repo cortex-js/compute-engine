@@ -488,7 +488,7 @@ describe('A value at a list is the one of the formula with the list in its place
   check([
     ['limit(t => [t^2, t], [1, 2])', '[[1,4],[1,2]]'],
     ['let p = [t, 2*t]\nlimit(p, t, [3, 4])', '[[3,4],[6,8]]'],
-    ['let p = [x, 1]\nintegrate(p, (x, 0, [3, 4]))', '[[9/2,8],[3,4]]'],
+    ['let p = [x, 1]\nintegrate(p, (x, 0, [3, 4]))', '[9/2,4]'],
     ['let p = [1, 2]\nintegrate(x*p, (x, 0, p))', '[1/2,4]'],
     // The formula reads the whole list.
     [

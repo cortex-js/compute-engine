@@ -2924,7 +2924,18 @@ function collectNestedLiteralWrites(
     }
     return;
   }
-  for (const op of ops) collectNestedLiteralWrites(op, out, skip, seen);
+  // The formula of `limit(e, x, a)` runs during the call, as the body does.
+  const formula =
+    activeQuotationOperands(expr)?.formula && isFunction(ops[0], 'Function')
+      ? ops[0]
+      : undefined;
+  for (const op of ops)
+    collectNestedLiteralWrites(
+      op,
+      out,
+      op === formula ? new Set([...skip, formula]) : skip,
+      seen
+    );
 }
 
 /** Collect, as {@link collectWritesMasked} does under the mask `mask`, the

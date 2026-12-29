@@ -79,7 +79,8 @@ describe('a variable with the name of a constant (CE-4089)', () => {
       ],
       [
         'an iterated integral',
-        ['Integrate', ['Multiply', v, 'y'], 'y', v],
+        // `'y', v` is one variable with the bound `v`, as in `'y', 10`.
+        ['Integrate', ['Multiply', v, 'y'], ['Tuple', 'y'], ['Tuple', v]],
         ['Multiply', ['Rational', 1, 4], ['Power', v, 2], ['Power', 'y', 2]],
       ],
       ['a derivative', ['D', cube(v), v], ['Multiply', 3, ['Power', v, 2]]],

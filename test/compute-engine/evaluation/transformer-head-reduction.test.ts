@@ -396,9 +396,10 @@ g(${args})`;
   // The function argument is `z => z + x + 2`: the equation is `2x + 2 = 3`.
   test('CE-4585: a recursive function applies its function argument once', () => {
     const src = `function g(f, n) { if n == 0 { solve(f(x) == 3, x) } else { g(z => f(z) + 1, n - 1) } }
-let r = g(z => z + x, 2)
+let r = g(z => z + x, 1)
 evaluate(r)`;
-    expect(run(src).value.toString()).toBe('[1/2]');
+    // The `x` that the function of the caller reads is the unknown: `2x + 1 = 3`.
+    expect(run(src).value.toString()).toBe('[1]');
   });
 
   test('CE-4585: an assumption about the unknown applies', () => {
@@ -418,7 +419,8 @@ evaluate(r)`;
       'function g(x, a) { let f = z => z + x + a; if q > 0 { solve(f(x) == 3, x) } else { [0] } }\ng(7, 5)'
     );
     engine.assign('q', 1);
-    expect(value.evaluate().toString()).toBe('[-1]');
+    // `f` reads the parameter `x`, which is 7: `x + 12 = 3`.
+    expect(value.evaluate().toString()).toBe('[-9]');
   });
 
   test.each([

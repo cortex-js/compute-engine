@@ -219,8 +219,8 @@ print(h(s + 1))`)
       printed(`function g(c) { z => sum(c*D(c^3*s, c, s), (s, 1, 3)) }
 print(g(s)(1))
 function h(c) { let L = map(j => sum(c*D(c^3*s, c, s), (s, 1, 3)), 1..oo); c = 9; L[1] }
-print(h(s))`)
-    ).toEqual(['9s^3', '9s^3']);
+print(h(t))`)
+    ).toEqual(['9s^3', '9t^3']);
   });
 
   test.each(['', 't = 9;'])(
@@ -497,7 +497,7 @@ print(v(integrate(q(t), t))(t))
 function f(t) { x => integrate(x, t) }
 print(f(integrate(q(t), t))(t))`)
     ).toEqual([
-      '((t) => int(q(t) dt))|_(5) + int(q(t) dt)',
+      'int(q(t) dt) + ((t) => int(q(t) dt))|_(5)',
       'int(q(t) dt) + 25/2',
       '((t) => int(q(t) dt))|_(int(q(t) dt))',
       '1/2 * int(q(t) dt)^2',

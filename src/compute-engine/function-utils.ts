@@ -6,6 +6,7 @@ import {
 import {
   namesItsVariable,
   variableNamesOf,
+  variableParts,
 } from './boxed-expression/named-variable.js';
 import {
   isConstructedQuotation,
@@ -5899,11 +5900,21 @@ export function snapshotRunVariables(
     // The names in each function that `over` puts in place that rename a variable
     // of `e`.
     const callerNames = new Map<Expression, ReadonlySet<string>>();
+    const namesOfInnerVariables = (): string[] => {
+      const bound = boundVariableNames(e);
+      return bound.length === 0
+        ? []
+        : namedVariablesIn(e).filter((name) => bound.includes(name));
+    };
     const over = (held: Expression, def?: BoxedValueDefinition): Expression => {
       const next = overScope(held);
       // A function that a formula calls does not read the variable of the operator.
+      // In `map(x => D(f(1), x), L)`, the name `x` of the operator stays.
       if (isFunction(next, 'Function')) {
-        const variables = [...variablesAround, ...ownVariables];
+        const variables = [
+          ...variablesAround,
+          ...(holdsFormula ? ownVariables : namesOfInnerVariables()),
+        ];
         return variables.length > 0 && hasReferencedName(next, variables)
           ? closedSymbol('f', next)
           : next;
@@ -8378,19 +8389,22 @@ export function closedValuesFor(
   let variables: string[] | undefined;
   return (name, value) => {
     if (!isFunction(value, 'Function')) return value;
-    if (variables === undefined) {
-      const names = new Set<string>();
-      eachNodeOnce(expr, (e) => {
-        if (!isFunction(e) || !namesItsVariable(e)) return;
-        for (const name of variableNamesOf(e.operator, e.ops) ?? [])
-          names.add(name);
-      });
-      variables = [...names];
-    }
+    variables ??= namedVariablesIn(expr);
     return variables.length > 0 && readsName(value, variables)
       ? closedSymbol(name, value)
       : value;
   };
+}
+
+/** The names that the operators in `expr` give to their variables. */
+function namedVariablesIn(expr: Expression): string[] {
+  const names = new Set<string>();
+  eachNodeOnce(expr, (e) => {
+    if (!isFunction(e) || !namesItsVariable(e)) return;
+    for (const name of variableNamesOf(e.operator, e.ops) ?? [])
+      names.add(name);
+  });
+  return [...names];
 }
 
 /** Whether the function `f`, or a function value that it calls, reads one of `names`. */
@@ -9967,7 +9981,7 @@ function callScopeOf(scope: Scope): Scope | undefined {
  * name is the variable of a calculus operator that calls it
  * (`docs/SCOPING-MODEL.md`, "The arguments of a call"), and must not rename it. */
 function freeNamesOfArgument(value: Expression): ReadonlySet<string> {
-  return freeNamesOf(value, true, false, undefined, valueBinderNames);
+  return freeNamesOf(value, true, undefined, valueBinderNames);
 }
 
 /** The free names of the value of `sub`. */
@@ -10384,16 +10398,15 @@ const SUBSTITUTES = { substitutes: true };
  * its name is then counted as free too. That can only cause a rename that is
  * not necessary, never a capture.
  *
- * With `pointVariables` set, a variable of a `D`, `Series` or indefinite
- * `Integrate` node (`pointVariableNames()`) that no binder above the node
- * binds is free too, as `subs()` reads it: the value of the node is a
- * function of the variable. The occurrences of the variable in the operands
+ * A variable of a `D`, `Series` or indefinite `Integrate` node
+ * (`pointVariableNames()`) that no binder above the node binds is free too, as
+ * `subs()` reads it: the value of the node is a function of the variable. The
+ * occurrences of the variable in the operands
  * of the node are still bound by the node.
  */
 function freeNamesOf(
   expr: Expression,
   operators = true,
-  pointVariables = false,
   onFree?: (sym: Expression & { symbol: string }) => void,
   bindsNames?: typeof valueBinderNames
 ): ReadonlySet<string> {
@@ -10425,13 +10438,11 @@ function freeNamesOf(
         names.add(app.operator);
       return undefined;
     },
-    pointVariables
-      ? (node, shadowed) => {
-          for (const name of pointVariableNames(node) ?? [])
-            if (shadowed?.has(name) !== true) names.add(name);
-          return undefined;
-        }
-      : undefined,
+    (node, shadowed) => {
+      for (const name of pointVariableNames(node) ?? [])
+        if (shadowed?.has(name) !== true) names.add(name);
+      return undefined;
+    },
     bindsNames
   );
   return names;
@@ -11074,7 +11085,7 @@ export function keepWrittenFormulas(
     // The free symbols of the node have the bindings that the rewrite replaces.
     const values = new Map<string, Expression>();
     if (waiting.size > 0)
-      freeNamesOf(node, false, false, (sym) => {
+      freeNamesOf(node, false, (sym) => {
         if (!waiting.has(sym.symbol)) return;
         const value = valueOf(sym);
         if (value !== undefined) values.set(sym.symbol, value);
@@ -12257,7 +12268,7 @@ export function freeNamesForSubs(
   operators = true,
   onFree?: (sym: Expression & { symbol: string }) => void
 ): ReadonlySet<string> {
-  return freeNamesOf(expr, operators, true, onFree);
+  return freeNamesOf(expr, operators, onFree);
 }
 
 /**
@@ -12334,7 +12345,7 @@ export function namesReadIn(
   expr: Expression,
   onFree?: (sym: Expression & { symbol: string }) => void
 ): ReadonlySet<string> {
-  return freeNamesOf(expr, false, true, onFree, valueBinderNames);
+  return freeNamesOf(expr, false, onFree, valueBinderNames);
 }
 
 /**
@@ -15226,8 +15237,9 @@ function heldUnreadCallerLocal(
       ? formulaReads('Integrate', x.ops, 0, true, true)
       : activeQuotationOperands(x);
     if (reads !== undefined) {
+      const inFormula = withFormulaVariables(x, hidden);
       for (const arg of reads) {
-        const name = find(arg, hidden, false);
+        const name = find(arg, isFormulaOf(x, arg) ? inFormula : hidden, false);
         if (name !== undefined) return name;
       }
       if (!integral) return undefined;
@@ -15318,6 +15330,23 @@ function heldUnreadCallerLocal(
   }
   return undefined;
 }
+
+/** `names` with the variables that the operator `x` names: its formula reads them. */
+function withFormulaVariables(
+  x: Expression & FunctionInterface,
+  names: ReadonlySet<string>
+): ReadonlySet<string> {
+  const variables = (variableParts(x.operator, x.ops) ?? []).flatMap((v) =>
+    isSymbol(v) ? [v.symbol] : []
+  );
+  return variables.length === 0 ? names : new Set([...names, ...variables]);
+}
+
+/** Whether `e` is the formula of the operator `x`. */
+const isFormulaOf = (
+  x: Expression & FunctionInterface,
+  e: Expression
+): boolean => e === x.op1 || (isFunction(x.op1, 'Function') && e === x.op1.op1);
 
 /**
  * The names that a statement in the node `e`, which is not canonical, can
@@ -15468,7 +15497,9 @@ function heldUnreadNodes(expr: Expression): HeldUnreadNode[] {
     seen.add(e);
     const reads = activeQuotationOperands(e);
     if (reads !== undefined) {
-      for (const arg of reads) visit(arg, enclosing);
+      const inFormula = withFormulaVariables(e, enclosing);
+      for (const arg of reads)
+        visit(arg, isFormulaOf(e, arg) ? inFormula : enclosing);
       return;
     }
     // A set-builder that is not canonical has no scope: its variables are names
