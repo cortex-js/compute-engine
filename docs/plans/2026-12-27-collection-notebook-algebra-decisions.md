@@ -201,3 +201,45 @@ Two partial results matter for future verification. In
 In [CE-5409](../../issues/CE-5409.md), `PlusMinus` shares its two
 operands correctly. The explicit `Zip` preview still repeats the filter.
 Neither case warrants bringing back the old binding or operand order.
+
+### Cost of evaluating an effectful collection
+
+The table gives median evaluation time in milliseconds. Calls count
+executions of the host callback `tick` during one evaluation. It increments
+a counter and returns its input. For `r = Range(1,n)` and `m = Map(tick,r)`,
+the first revision is the parent of the rewrite. The second includes later
+changes, so small timing differences cannot be attributed to the rewrite.
+
+| Expression | n | 76fd9b153 (ms) | bf6211115 (ms) | Calls before → after |
+| --- | ---: | ---: | ---: | ---: |
+| `Length(m)` | 100 | 0.25 | 2.69 | 0 → 100 |
+| `Length(m)` | 1,000 | 0.14 | 15.18 | 0 → 1,000 |
+| `Length(m)` | 10,000 | 0.16 | 114.46 | 0 → 10,000 |
+| `Length(Map(x => x+1,r))` | 10,000 | 0.23 | 0.23 | 0 → 0 |
+| `First(m)` | 10,000 | 112.62 | 112.06 | 10,000 → 10,000 |
+| `ListFrom(m)` | 10,000 | 113.77 | 111.15 | 10,000 → 10,000 |
+| `At(Scan(r,(a,x) => a+tick(x),0),Range(2,4))` | 10,000 | 396.65 | 399.15 | 10,000 → 10,000 |
+
+Keep the rule. Computing the mapped value before asking for its length
+now costs linear work and storage. Skipping those calls would change the
+counter observed by the next operand. When only the size matters and the
+effects are unwanted, ask for `Length(r)` directly. Pure maps retain the
+cheap size query. Indexed running totals gave `[3,6,10]` on both revisions.
+
+Measured under the box lock on Windows, Ryzen 7 9800X3D, Node 26.13.1.
+Load both TypeScript sources in one process with a machine-precision engine
+per revision, JIT off. Declare `tick` as an impure `(number) -> number`.
+Alternate revision order, box each expression afresh, time only
+`.evaluate()` with `performance.now()`, then check values and counts.
+Discard four warmups per case and revision and take the median of nine runs.
+
+### Complete suite
+
+At `24b13236d` type checks and all 4,131 snapshots passed. The nightly
+run had 124,605 passing tests and 12 failures in six files. Six near-tie
+checks were subsequently replaced by the numerical rules work. Four
+other failures (derivative, limit, conditional set and append cost) passed
+in isolated probes at both the parent and the rewrite and failed later.
+The bioinformatics example passed after formatting. Signal processing
+already failed before the rewrite. A later, separately reproducible filter
+failure is tracked in [CE-5477](../../issues/CE-5477.md).

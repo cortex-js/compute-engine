@@ -113,6 +113,24 @@ export function inFormulaCaller<T>(run: () => T): T {
   }
 }
 
+let hiddenValueReads = 0;
+
+/**
+ * The number of times the value of a coefficient that a shield hides was read
+ * (`inFormulaCaller()`), for the process. The record of a derivative compares
+ * the count before and after an attempt: a result that needed such a value
+ * depends on the variables that the value reads.
+ */
+export function hiddenValueReadCount(): number {
+  return hiddenValueReads;
+}
+
+/** Count a read of a hidden value, or a use of a recorded derivative that
+ * needed one. */
+export function noteHiddenValueRead(): void {
+  hiddenValueReads += 1;
+}
+
 /** Run `fn` with the values of the definitions `defs` visible, except those
  * that a `HoldValues` of the program hides. The variable of an integral has
  * the name of a variable of the program, and the shield of the integral hides

@@ -25,6 +25,7 @@ import { restrictionParts } from '../boxed-expression/conditional-value.js';
 import {
   inFormulaCaller,
   isEnclosingCoefficient,
+  noteHiddenValueRead,
   valueIsHidden,
 } from '../boxed-expression/hidden-values.js';
 import {
@@ -465,25 +466,6 @@ let derivativeKeyUses = 0;
  */
 export function derivativeKeyUseCount(): number {
   return derivativeKeyUses;
-}
-
-let hiddenValueReads = 0;
-
-/**
- * The number of times a differentiation read the value of a coefficient that
- * the evaluation of `D` hides (`zeroOfHiddenValue()`), for the process. The
- * record of a derivative compares the count before and after an attempt: a
- * result that needed such a value depends on the variables that the value
- * reads.
- */
-export function hiddenValueReadCount(): number {
-  return hiddenValueReads;
-}
-
-/** Count a read of a hidden value: `zeroOfHiddenValue()` made one, or a
- * recorded derivative that needed one is used again. */
-export function noteHiddenValueRead(): void {
-  hiddenValueReads += 1;
 }
 
 /**
