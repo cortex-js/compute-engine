@@ -1,4 +1,5 @@
 import { withFunctionForms } from '../boxed-expression/function-form.js';
+import { withNamedVariable } from '../boxed-expression/named-variable-evaluation.js';
 import { openPolynomial } from '../boxed-expression/polynomial-value.js';
 import {
   registerResultStorage,
@@ -11949,7 +11950,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const current = scope.bindings.get(name);
           if (
             previous &&
-            (!current || (isValueDef(current) && current.value.storedValue === undefined))
+            (!current ||
+              (isValueDef(current) && current.value.storedValue === undefined))
           )
             scope.bindings.set(name, previous);
           if (e instanceof RedefinitionError)
@@ -13260,7 +13262,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // An undecided test keeps the list it made (`[x, 1]` from
           // `map(f, [a, 1])`), so that a later evaluation does not list the
           // collection again and run its functions again.
-          return v === value && !(subject.canonical.isLazyCollection && !v.isLazyCollection)
+          return v === value &&
+            !(subject.canonical.isLazyCollection && !v.isLazyCollection)
             ? undefined
             : ce._fn('Conforms', [v, ...protocols]);
         }
@@ -21659,7 +21662,11 @@ function solverForms(
   ]
 ): ReturnType<typeof formulaEvaluation> {
   const prepared = withFunctionForms(head, { evaluate }).evaluate;
-  return withFunctionForms(head, formulaEvaluation(prepared, ...rest));
+  return withNamedVariable(
+    head,
+    evaluate,
+    withFunctionForms(head, formulaEvaluation(prepared, ...rest))
+  );
 }
 
 /** `solvePrepared()` for an equation whose called functions have no free name

@@ -1,7 +1,9 @@
 import {
   isHiddenAfterCall,
   valueIsHidden,
+  inOrdinaryCall,
 } from './boxed-expression/hidden-values.js';
+import { namesItsVariable } from './boxed-expression/named-variable.js';
 import {
   isConstructedQuotation,
   isConstructedRule,
@@ -9733,7 +9735,17 @@ function parameterSubBinds(
   subs: ReadonlyArray<ParameterSub>,
   foreign?: ReadonlySet<Expression>
 ): (node: Expression, names: readonly string[]) => readonly string[] {
+  // A formula that is put in `Integrate(e, (x, 0, 1))` reads the variable `x`:
+  // the operator and the literal of its formula hide no name of it. The walk
+  // meets the operator first.
+  const named = new Set<Expression>();
   return (node, names) => {
+    if (!foreign?.has(node) && node.isCanonical && namesItsVariable(node)) {
+      if (isFunction(node) && isFunction(node.op1, 'Function'))
+        named.add(node.op1);
+      return [];
+    }
+    if (named.has(node)) return [];
     // A node that another call captured binds every parameter for the
     // substitution (see `bindingKeyedSubs`).
     if (foreign?.has(node)) {
@@ -10028,9 +10040,19 @@ function captureAvoidingBinderVisitor(
   // parameter is the variable of the operator. The walk meets the operator
   // first.
   const formulas = new Set<Expression>();
+  const named = new Set<Expression>();
   return (node, shadowed) => {
     const calculus =
       isFormulaHead(node.operator) && isLibraryOperator(node, node.operator);
+    // The names that a formula brings into `D(e, x)` are its variable too. A
+    // function keeps its names, so an operator that binds its variable, as an
+    // integral with bounds, takes another name.
+    if (calculus && namesItsVariable(node)) {
+      if (isFunction(node) && isFunction(node.op1, 'Function'))
+        named.add(node.op1);
+      named.add(node);
+    }
+    const isNamed = named.has(node);
     if (calculus && isFunction(node) && isFunction(node.op1, 'Function'))
       formulas.add(node.op1);
     const mathematical = calculus || formulas.has(node);
@@ -10051,7 +10073,9 @@ function captureAvoidingBinderVisitor(
     const bound = held
       ? new Set(heldBoundNames(node))
       : new Set([
-          ...binds(node, boundVariableNames(node)),
+          ...(isNamed
+            ? boundVariableNames(node)
+            : binds(node, boundVariableNames(node))),
           ...blockLocalNames(block),
         ]);
     // The target of an `Assign` of a held block may or may not be a local
@@ -10085,7 +10109,8 @@ function captureAvoidingBinderVisitor(
         (sub, i) =>
           free![i].has(name) &&
           shadowed?.has(sub[1]) !== true &&
-          !isIdentity(sub, name)
+          !isIdentity(sub, name) &&
+          (!isNamed || isFunction(sub[2], 'Function'))
       );
       if (capturing.length === 0) return false;
       return (
@@ -11512,7 +11537,11 @@ function closeFormula(
     // A function that a value calls is written in the formula later.
     for (const names of callerNames?.values() ?? [])
       for (const name of names) used.add(name);
-    for (const value of values)
+    // A formula that is put in `Solve(e, x)` reads the unknown. A function keeps
+    // its names.
+    const isNamed = namesItsVariable(node);
+    for (const value of values) {
+      if (isNamed && !isFunction(value, 'Function')) continue;
       for (const name of callerNames?.get(value) ?? freeNamesOf(value)) {
         if (!variables.includes(name) || fresh.has(name)) continue;
         let i = 1;
@@ -11520,6 +11549,7 @@ function closeFormula(
         used.add(`${name}_${i}`);
         fresh.set(name, `${name}_${i}`);
       }
+    }
   }
   const rename = (sym: Expression & { symbol: string }): Expression => {
     const id = fresh.get(sym.symbol);
@@ -18187,7 +18217,7 @@ function makeLambda(
   // frame of that function is large, and it has left the JavaScript stack
   // when the body runs, so that a recursion can go deeper before the stack is
   // full (`EngineRuntimeState.enterRecursion()`).
-  const invoke = (
+  const run = (
     args: ReadonlyArray<Expression>,
     options?: ApplyOptions,
     iterationStatements?: ReadonlyArray<Expression>
@@ -18205,6 +18235,7 @@ function makeLambda(
     }
     return prepared.conclude();
   };
+  const invoke: typeof run = (...args) => inOrdinaryCall(() => run(...args));
 
   // `invoke` applies `lambda` again when an application waited for another
   // one (see `asyncInFlight`), so that the recursion guards count it.

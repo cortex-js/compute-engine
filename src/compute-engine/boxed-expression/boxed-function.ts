@@ -68,6 +68,7 @@ import { matchesSymbol } from '../../math-json/utils.js';
 import { moduleOfName } from '../module-registry.js';
 import { walkInvariantValue } from './walk-invariant-values.js';
 import { sharedJsonOf } from './shared-json.js';
+import { namedLimitAsWritten } from './named-variable.js';
 import {
   detachEagerSourceValues,
   keptEagerSourceValue,
@@ -3185,7 +3186,11 @@ export class BoxedFunction
     // The structural form of a list of numbers is the list. The JSON of each
     // number is written from the store, without boxing the usual ones.
     const s = store === undefined ? this.structural : undefined;
-    const canonicalOps = isFunction(s) ? s.ops : store ? [] : this._ops;
+    const written = isFunction(s) ? s.ops : store ? [] : this._ops;
+    const canonicalOps =
+      this._operator === 'Limit'
+        ? (namedLimitAsWritten(written) ?? written)
+        : written;
     const ops =
       this._operator === 'Program'
         ? programSourceOrder(this)
@@ -16898,11 +16903,7 @@ function regroupConditionalCells(
 ): Expression {
   // Data holds no conditional cell. The answer is kept with the list, and a loop
   // that appends to a list continues it (`_continueAnswersOf()`).
-  if (
-    !isFunction(x, 'List') ||
-    x._isValueData() ||
-    !holdsConditionalCell(x)
-  )
+  if (!isFunction(x, 'List') || x._isValueData() || !holdsConditionalCell(x))
     return x;
   const memo: OutcomesMemo = { lists: new Map(), repeated: false };
   const outcomes = listOutcomes(ce, x, held, memo);

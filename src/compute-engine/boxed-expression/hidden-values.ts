@@ -14,6 +14,9 @@ type Shield = {
   equation: boolean;
   /** The program asks for the names to stay symbols (`HoldValues`). */
   held: boolean;
+  /** The value is the one of the variable that an operator names. A function
+   * that the formula calls reads it (`inOrdinaryCall()`). */
+  variable: boolean;
   /** The values are hidden after the end of their call too
    * (`isHiddenAfterCall()`). */
   ended: boolean;
@@ -22,9 +25,24 @@ const hidden: Shield[] = [];
 
 /** What a shield hides the values for: the coefficients of a formula, the
  * coefficients of an equation, which is a formula that is solved, the names
- * that a `HoldValues` of the program holds, or the variables that a function
- * reads in the activation of a call that has ended. */
-export type ShieldMode = 'formula' | 'equation' | 'held' | 'ended';
+ * that a `HoldValues` of the program holds, the variables that a function
+ * reads in the activation of a call that has ended, or the variable that an
+ * operator names (`named-variable.ts`). */
+export type ShieldMode = 'formula' | 'equation' | 'held' | 'ended' | 'variable';
+
+/** Run the body of a function of the program: `D(f(3), x)` does not hide the
+ * `x` that `f` reads. */
+export function inOrdinaryCall<T>(run: () => T): T {
+  if (!hidden.some((shield) => shield.variable)) return run();
+  const outer = hidden.splice(0);
+  hidden.push(...outer.filter((shield) => !shield.variable));
+  try {
+    return run();
+  } finally {
+    hidden.length = 0;
+    hidden.push(...outer);
+  }
+}
 
 /** True when the value of the definition `def` is hidden. */
 export function valueIsHidden(def: object): boolean {
@@ -88,6 +106,7 @@ export function withHiddenValues<T>(
     equation: mode === 'equation',
     held: mode === 'held',
     ended: mode === 'ended',
+    variable: mode === 'variable',
   });
   try {
     return fn();

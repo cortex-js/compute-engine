@@ -1300,10 +1300,20 @@ export function rewriteQuotedOperand(
     const qualified = expr.operator === 'Apply';
     // In an already prepared formula a splice can have inserted
     // literal escape syntax, which does not become a new request.
-    if (!qualified && expr.isCanonical && !pendingFormula(expr))
+    if (!qualified && expr.isCanonical && !pendingFormula(expr)) {
+      // The order of a derivative is an ordinary argument.
+      const order =
+        head === 'D' && index > 0 ? formulaOrder(operand) : undefined;
+      if (order && isFunction(operand)) {
+        const value = rewriteValue(order);
+        return value === order
+          ? operand
+          : expr.engine._fn(operand.operator, [operand.op1, value]);
+      }
       return index === 0 && bindsWrittenVariable(expr, head)
         ? undefined
         : operand;
+    }
     if (
       index === (qualified ? 1 : 0) &&
       isSymbol(operand) &&

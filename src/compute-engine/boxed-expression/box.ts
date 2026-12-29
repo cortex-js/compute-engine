@@ -225,6 +225,7 @@ import {
   requiredParameterCount,
 } from './function-literal.js';
 import { isFunctionForm } from './function-form.js';
+import { namesKnownVariable } from './named-variable.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
   declaredBinderNamesOf,
@@ -5247,7 +5248,13 @@ function makeCanonicalFunctionCore(
       ...withNamedLimits(ce, head, boxRawOperands(ce, ops)),
     ]);
   // A function form has no formula to wait for: its operands are ordinary.
-  if (formula && isFunctionForm(name, formula)) head = formula = undefined;
+  // An operator that names its variable evaluates its formula itself
+  // (`named-variable.ts`): it waits only for a name that is computed.
+  if (
+    formula &&
+    (isFunctionForm(name, formula) || namesKnownVariable(name, formula))
+  )
+    head = formula = undefined;
   const slotIsVariable = formula !== undefined && bindsSlot(name, formula);
   // `inSlotFormula`: a formula below this one binds the slots (`bindsSlot()`).
   const isParameter = (

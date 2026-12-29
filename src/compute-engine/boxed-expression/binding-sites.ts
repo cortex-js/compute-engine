@@ -238,9 +238,9 @@ function siteFor(
  *
  * - A `bound` operand is a site when it is a symbol, also one that a `Hold`
  *   wraps: `D(f, x, y)` binds `x` and `y`, and `Series(f, x)` binds `x`.
- *   Any other operand (a higher-order specification `Set(x, 2)` of `D`,
- *   which the canonical handler expands) gives no site: the `'post'` phase
- *   reads the expanded form.
+ *   `D(f, [x, n])` binds `x` too: the canonical handler of `D` keeps an order
+ *   that has no value. Any other operand (`Set(x, 2)`, which that handler
+ *   expands) gives no site: the `'post'` phase reads the expanded form.
  * - A run of consecutive `clause` operands is read as the indexing sets of
  *   `Sum`: each operand is a clause (`Limits`, `Element`, `Tuple`, a
  *   parenthesized tuple, a symbol, or one of these held), and its index is a
@@ -260,7 +260,11 @@ export function operandRoleSites(
   for (let i = 0; i < ops.length; i++) {
     const role = roles[i];
     if (role?.kind === 'bound') {
-      const site = siteFor(ops[i], [i], role.type);
+      const op = ops[i];
+      const site =
+        isFunction(op, 'List') && op.nops === 2
+          ? siteFor(op.op1, [i, 0], role.type)
+          : siteFor(op, [i], role.type);
       if (site) (sites ??= []).push(site);
     } else if (role?.kind === 'clause') {
       let end = i + 1;

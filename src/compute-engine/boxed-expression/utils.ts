@@ -2309,10 +2309,7 @@ export function collectBinderNames(
   expr: Expression,
   acc: Set<string> = new Set(),
   seen: Set<Expression> = new Set(),
-  bindsNames?: (
-    node: Expression,
-    names: readonly string[]
-  ) => readonly string[]
+  bindsNames?: (node: Expression, names: readonly string[]) => readonly string[]
 ): Set<string> {
   // A node reached through several operands is walked once, and a numeric store
   // holds only numbers.
@@ -4466,7 +4463,7 @@ export function withValueShield<T>(
     const def = assignedBindingOutsideBinders(
       ce,
       name,
-      mode === 'held' || mode === 'ended' ? undefined : mode
+      mode === 'formula' || mode === 'equation' ? mode : undefined
     );
     if (def !== undefined && 'value' in def) found.add(def.value);
   }

@@ -74,6 +74,12 @@ export function isFunctionForm(
         head === 'NSolve') &&
       denotesFunction(ops[0].engine, ops[0])
     );
+  // `Limit(x ↦ e, a)`. With a fourth operand, the limit names its variable
+  // (`namedLimit()`).
+  if (head === 'Limit')
+    return (
+      ops.length <= 3 && isFunction(ops[0], 'Function') && ops[0].nops === 2
+    );
   return head === 'Integrate' && isFunctionWithBounds(ops);
 }
 
@@ -221,8 +227,15 @@ function plan(
     spellings.push(spelling);
     variables.push(ce.symbol(spelling));
   }
-  const formula = ce.function('Apply', [f, ...variables]).evaluate();
-  if (head !== 'Integrate')
+  const call = ce.function('Apply', [f, ...variables]);
+  // The limit evaluates its formula itself.
+  if (head === 'Limit')
+    return {
+      call: ce.function('Limit', [call, ...variables, ...bounds]),
+      result: (x) => (x.has('Limit') ? undefined : x),
+    };
+  const formula = call.evaluate();
+  if (head === 'Solve' || head === 'NSolve')
     return {
       call: ce.function(head, [formula, ...variables]),
       result: (x) =>

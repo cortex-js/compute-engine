@@ -13,6 +13,7 @@ import {
   deferFormula,
   formulaBinder,
   formulaNameRequest,
+  formulaOrder,
   formulaSpecs,
   formulaVariableNames as formulaOperatorVariables,
   hasQuotationRequests,
@@ -283,6 +284,11 @@ import {
   isLibraryOperator,
   withLibraryBindings,
 } from '../library-shadowing.js';
+import {
+  isNamedLimit,
+  namedLimit,
+} from '../boxed-expression/named-variable.js';
+import { withNamedVariable } from '../boxed-expression/named-variable-evaluation.js';
 // Self-registers the `expr.explain('D')` driver (see explain.ts)
 import '../symbolic/explain-derivative.js';
 import {
@@ -2870,6 +2876,14 @@ function numericalEvaluation(
   operator: 'ND' | 'NIntegrate' | 'NLimit',
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
 ): NonNullable<EvaluateHandlerOptions['inherited']> {
+  const compute = evaluate;
+  // A name with no value has no number: the call waits for one.
+  evaluate = (ops, options) => {
+    const value = compute(ops, options);
+    return value?.isNaN === true && ops.some(readsNameWithNoValue)
+      ? undefined
+      : value;
+  };
   return (ops, options) => {
     const [operand, ...rest] = ops;
     if (operand === undefined) return evaluate(ops, options);
@@ -4430,8 +4444,20 @@ volumes
         // need a symbol for each variable: a function symbol `f` was made a
         // function literal with the pair as a parameter, an
         // `expected-a-symbol` error.
-        if (ops.slice(1).some((o) => isOrderSpec(o) || o.operator === 'Error'))
+        if (ops.slice(1).some((o) => o.operator === 'Error'))
           return ce._fn('D', [ops[0].canonical, ...ops.slice(1)], { scope });
+        if (ops.slice(1).some((o) => formulaOrder(o) !== undefined)) {
+          const specs = ops.slice(1).map((o) => {
+            if (!isFunction(o) || formulaOrder(o) === undefined) return o;
+            // The order is an ordinary argument, read around the derivative.
+            const order = ce._inScope(
+              scope?.parent ?? undefined,
+              () => o.op2.canonical
+            );
+            return ce._fn('List', [o.op1, order]);
+          });
+          return ce._fn('D', [ops[0].canonical, ...specs], { scope });
+        }
 
         // If the first argument is a function symbol (e.g., f where f(x):=2x),
         // apply it to the differentiation variables to produce a function call.
@@ -4896,7 +4922,7 @@ volumes
         );
       },
 
-      ...formulaEvaluation((ops, options) => {
+      ...jacobianHandlers((ops, options) => {
         const { engine: ce, expression, numericApproximation } = options;
         let target = ops[0]?.canonical;
         if (target === undefined || !target.isValid) return undefined;
@@ -6145,6 +6171,10 @@ volumes
             ? [ops[0], ops[1].op1, point, direction]
             : [ops[0], ops[1].op1, point];
         }
+        if (isNamedLimit(ops)) {
+          const [f, point, direction] = ops.map((x) => x.canonical);
+          return namedLimit(f, point, direction);
+        }
         const [f, x, dir] = ops;
         // Wolfram-style form `Limit(expr, var, point[, direction])`: when the
         // middle operand is a symbol, bind it explicitly as the expansion
@@ -6165,20 +6195,13 @@ volumes
           // A bare symbol that names a function (`Limit(Sin, a, 1)`) keeps
           // the implicit form: its variable is the parameter of the function,
           // so the symbol in second position is the point. A symbol that
-          // contains the variable (`Limit(x, x, 0)`) is this form. An
-          // operand that cannot be a number (`Limit("s", x, 1)`) keeps the
-          // implicit form too, whose signature check refuses it. A constant
+          // contains the variable (`Limit(x, x, 0)`) is this form. A constant
           // (`Pi`, `ExponentialE`) is never a variable: `Limit(1/x, Pi, 1)`
           // is the limit at the point π from above.
           const body = f.canonical;
-          const type = body.type;
           if (
             !x.canonical.isConstant &&
-            (body.has(x.symbol) ||
-              (!limitOperandNamesFunction(engine, body) &&
-                (type.isUnknown ||
-                  type.matches('number') ||
-                  engine.type('number').matches(type))))
+            (body.has(x.symbol) || !limitOperandNamesFunction(engine, body))
           ) {
             const fn = canonicalFunctionLiteralArguments(engine, [f, x], {
               liftedBody: true,
@@ -6187,11 +6210,7 @@ volumes
             // The variable of the limit takes one number at a time, as the
             // integration variable of `Integrate` does.
             recordScalarBinderParameters(fn, f);
-            return engine._fn('Limit', [
-              fn,
-              ops[2].canonical,
-              ...(ops.length === 4 ? [ops[3].canonical] : []),
-            ]);
+            return namedLimit(fn, ops[2].canonical, ops[3]?.canonical);
           }
         }
         const fn = canonicalImplicitLimitFunction(engine, f, true);
@@ -6200,10 +6219,13 @@ volumes
         if (dir === undefined) return engine._fn('Limit', [fn, x.canonical]);
         return engine._fn('Limit', [fn, x.canonical, dir.canonical]);
       },
-      ...calculusEvaluation(
+      ...calculusHandlers(
+        'Limit',
         (ops, { engine, expression, numericApproximation }) => {
-          const [operand, x, dir] = ops;
+          const [operand, x, direction] = ops;
           if (!operand || !x) return undefined;
+          const dir =
+            direction && isSymbol(direction, 'Nothing') ? undefined : direction;
           // A call whose head was declared as a data symbol after the call was
           // boxed: the limit is the `expected-function` error that the same
           // expression boxed after the declaration gives, not `NaN`
@@ -6678,7 +6700,8 @@ volumes
         ]);
         return ce._fn('Series', [f, x, x0, n]);
       },
-      ...calculusEvaluation(
+      ...calculusHandlers(
+        'Series',
         (ops, { engine: ce, expression, numericApproximation }) => {
           const [f, xSym, x0, nExpr] = ops;
           const x = sym(xSym);
@@ -6956,6 +6979,52 @@ function derivativeFunctionType(
   );
 }
 
+/** The handlers of a calculus operator that can name its variable. Its code
+ * builds its results by the names of the library operators. */
+function namedVariableForms(
+  head: string,
+  evaluate: Parameters<typeof calculusEvaluation>[0],
+  handlers: ReturnType<typeof calculusEvaluation>
+): ReturnType<typeof calculusEvaluation> {
+  return withNamedVariable(
+    head,
+    (ops, options) =>
+      withLibraryBindings(options.engine, ops, () => evaluate(ops, options)),
+    handlers
+  );
+}
+
+/** Whether a variable that `e` reads has no value. */
+function readsNameWithNoValue(e: Expression): boolean {
+  return [...e.unknowns].some((name) => {
+    const x = e.engine.symbol(name);
+    return x.value === undefined && !x.type.matches('function');
+  });
+}
+
+/** The handlers of `Limit` and `Series`. */
+function calculusHandlers(
+  head: 'Limit' | 'Series',
+  ...rest: Parameters<typeof calculusEvaluation>
+): ReturnType<typeof calculusEvaluation> {
+  return namedVariableForms(
+    head,
+    rest[0],
+    withFunctionForms(head, calculusEvaluation(...rest))
+  );
+}
+
+/** The handlers of `JacobianMatrix`. */
+function jacobianHandlers(
+  evaluate: Parameters<typeof formulaEvaluation>[0]
+): ReturnType<typeof formulaEvaluation> {
+  return namedVariableForms(
+    'JacobianMatrix',
+    evaluate,
+    formulaEvaluation(evaluate)
+  );
+}
+
 /** The handlers of a calculus operator with a function form. A name that turns
  * out to hold a function gives one after the operands are prepared. */
 function calculusForms(
@@ -6967,7 +7036,11 @@ function calculusForms(
   ]
 ): ReturnType<typeof calculusEvaluation> {
   const prepared = withFunctionForms(head, { evaluate }).evaluate;
-  return withFunctionForms(head, calculusEvaluation(prepared, ...rest));
+  return namedVariableForms(
+    head,
+    evaluate,
+    withFunctionForms(head, calculusEvaluation(prepared, ...rest))
+  );
 }
 
 /** Whether the body of a function literal, as a type handler sees it, is a

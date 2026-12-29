@@ -3214,6 +3214,27 @@ const parseNegate = numberListHandler(
   }
 );
 
+/** The LaTeX of the limit of `body` as `variable` tends to `point`. A direction
+ * (1 or -1) is a `^{+}` or `^{-}` marker on the point. */
+function serializeLimit(
+  serializer: Serializer,
+  body: MathJsonExpression | null,
+  variable: MathJsonExpression | null,
+  point: MathJsonExpression | null,
+  direction: MathJsonExpression | null
+): string {
+  const dir = machineValue(direction);
+  const marker = dir === 1 ? '^{+}' : dir === -1 ? '^{-}' : '';
+  return joinLatex([
+    '\\lim_{',
+    serializer.serialize(variable),
+    '\\to',
+    serializer.serialize(point) + marker,
+    '}',
+    serializer.serialize(body),
+  ]);
+}
+
 export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
   // Constants
   // Catalan's constant is conventionally written `G`, but a bare `G` is far
@@ -4476,28 +4497,36 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // the marker of the last term onto the whole point. Only the limit point
       // is read this way: elsewhere, `1^+` keeps its meaning.
       const [point, direction] = liftDirectionMarker(operand(base, 2));
-      // Keep a single formula name visible to Limit. Wrapping it in a
-      // Function would turn it into a literal coefficient (CE-3850).
+      // The notation names the variable, as `Limit(e, x, a)` does. The name of
+      // a function is that function, whose limit is taken at `a`. A constant in
+      // the second operand of `Limit` is a point.
       const name = symbol(expr);
+      const isNameOfFunction =
+        name !== null &&
+        name !== limitVar &&
+        (parser.isLibraryFunction(name) ||
+          parser.resolveSymbol(name)?.type.matches('function') === true);
       if (
         point !== null &&
-        name &&
-        limitVar &&
-        name !== limitVar &&
-        !parser.isLibraryFunction(name) &&
-        !parser.resolveSymbol(name)?.type.matches('function')
+        limitVar !== null &&
+        symbol(operand(base, 1)) !== null &&
+        !['Pi', 'ExponentialE', 'ImaginaryUnit'].includes(limitVar) &&
+        operator(expr) !== 'Function' &&
+        !isNameOfFunction
       )
         return direction === undefined
           ? ['Limit', expr, limitVar, point]
           : ['Limit', expr, limitVar, point, direction];
       const fn = (
-        limitVar !== null && symbol(operand(base, 1)) === null
-          ? [
-              'Function',
-              parser.rebindSubscripts(expr, new Set([limitVar])) ?? expr,
-              limitVar,
-            ]
-          : ['Function', expr, operand(base, 1)]
+        isNameOfFunction
+          ? expr
+          : limitVar !== null && symbol(operand(base, 1)) === null
+            ? [
+                'Function',
+                parser.rebindSubscripts(expr, new Set([limitVar])) ?? expr,
+                limitVar,
+              ]
+            : ['Function', expr, operand(base, 1)]
       ) as MathJsonExpression;
       if (direction === undefined)
         return ['Limit', fn, point] as MathJsonExpression;
@@ -4510,6 +4539,19 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // function or holds a formula, `InverseFunction(Sin)`, the body of a
       // `Limit` that is not canonical) is written as a call of `Limit`, which
       // reads back as the same operand: `\mathrm{Limit}(\sin, 0)`.
+      const isNamed =
+        nops(expr) >= 3 &&
+        operator(fn) !== 'Function' &&
+        symbol(operand(expr, 2)) !== null &&
+        (symbol(fn) === null || symbol(fn) === symbol(operand(expr, 2)));
+      if (isNamed)
+        return serializeLimit(
+          serializer,
+          fn,
+          operand(expr, 2),
+          operand(expr, 3),
+          operands(expr)[3] ?? null
+        );
       if (operator(fn) !== 'Function')
         return serializer.serializeFunction(expr);
       const fnVar = operand(fn, 2);
@@ -4521,19 +4563,13 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       );
       if (name && name !== symbol(fnVar))
         return serializer.serializeFunction(expr);
-      const to = operand(expr, 2);
-      // A direction operand (1 / -1) serializes as a `^{+}` / `^{-}` marker
-      // on the limit point.
-      const dir = machineValue(operand(expr, 3));
-      const dirMarker = dir === 1 ? '^{+}' : dir === -1 ? '^{-}' : '';
-      return joinLatex([
-        '\\lim_{',
-        serializer.serialize(fnVar),
-        '\\to',
-        serializer.serialize(to) + dirMarker,
-        '}',
-        serializer.serialize(operand(fn, 1)),
-      ]);
+      return serializeLimit(
+        serializer,
+        operand(fn, 1),
+        fnVar,
+        operand(expr, 2),
+        operand(expr, 3)
+      );
     },
   },
 

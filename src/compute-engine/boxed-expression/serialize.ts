@@ -1,4 +1,5 @@
 import { Complex } from 'complex.js';
+import { namedLimitAsWritten } from './named-variable.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 
 import type { MathJsonExpression } from '../../math-json/types.js';
@@ -768,6 +769,8 @@ function serializeJsonFunction(
   metadata?: Metadata
 ): MathJsonExpression {
   const exclusions = options.exclude;
+  if (name === 'Limit' && args.every((x) => x !== undefined))
+    args = namedLimitAsWritten(args) ?? args;
   // The non-pretty route reaches here directly; the pretty route has
   // already stripped the inferred annotations (`withoutInferredAnnotations`).
   if (

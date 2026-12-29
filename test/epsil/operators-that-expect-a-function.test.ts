@@ -1,0 +1,266 @@
+import { ComputeEngine } from '../../src/compute-engine';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil';
+
+// docs/SCOPING-MODEL.md, "Operators that expect a function". A function is an
+// ordinary argument, with parameters of its own. A named variable is that name
+// everywhere in the formula, also in the formulas that it reads; the formula is
+// evaluated with no value for it, and a function that it calls runs as usual.
+
+type Case = [source: string, value: string];
+
+function valueOf(source: string): string {
+  const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return value.toString();
+}
+
+const check = (cases: Case[]) =>
+  it.each(cases)('%s gives %s', (source, value) => {
+    expect(valueOf(source)).toBe(value);
+  });
+
+describe('A named variable is that name in the formulas that are read', () => {
+  check([
+    ['let G = x^2\nD(G, x)', '2x'],
+    ['let G = x^2\nD(3*G, x)', '6x'],
+    ['let G = x^2\nintegrate(G, (x, 0, 1))', '1/3'],
+    ['let G = x^2\nlimit(G, x, 3)', '9'],
+    ['let G = x^2\nlimit(2*G, x, 3)', '18'],
+    ['let G = exp(x)\nseries(G, x, 0, 1)', '1 + x + BigO(x^2)'],
+    ['let p = x^2\nsolve(p == 4, x)', '[2,-2]'],
+    ['let eqs = [x + y == 3, x - y == 1]\nsolve(eqs, [x, y])', '[(2, 1)]'],
+    [
+      'let e = [y - lam, x - lam, x + y - 10]\nsolve(e, [x, y, lam])',
+      '[(5, 5, 5)]',
+    ],
+    [
+      'let F = [x^2*y, x + y]\njacobianMatrix(F, [x, y])',
+      '[[2x * y,x^2],[1,1]]',
+    ],
+    ['function g(p) { D(2*p, x) }\ng(x^2)', '4x'],
+    ['function g(p) { limit(p, x, 3) }\ng(x^2)', '9'],
+    ['function g(p) { [D(p, t) for k in 1..1] }\ng(t^2)', '[2t]'],
+    ['function g(p) { () => D(D(2*u*t*p, u), t) }\ng(t)()', '4t'],
+  ]);
+});
+
+describe('The parameter of a function is separate from a stored formula', () => {
+  check([
+    ['let G = x^2\nintegrate(x => G, 0, 1)', 'x^2'],
+    ['let G = x^2\nD(x => G)(x)', '0'],
+    ['let p = x^2\nlimit(x => p, 3)', 'x^2'],
+    ['function g(p) { limit(x => p, 3) }\ng(x^2)', 'x^2'],
+    ['limit(x => sin(x)/x, 0)', '1'],
+  ]);
+});
+
+describe('The other names have their values', () => {
+  check([
+    ['let a = 3\nD(a*x^2, x)', '6x'],
+    ['let k = 2\nintegrate(k*x, (x, 0, 1))', '1'],
+    ['let a = 5\nsolve(x - a, x)', '[5]'],
+    // The value during the call, also after another assignment.
+    ['let t = 2\nlet r = [D(t*x^2, x) for k in 1..2]\nt = 9\nr', '[4x,4x]'],
+  ]);
+});
+
+describe('The variable has no value in the formula', () => {
+  check([
+    ['let x = 7\nsolve(x^2 == 4, x)', '[2,-2]'],
+    ['let x = 5\nlimit(x^2, x, 3)', '9'],
+    ['let x = 5\nintegrate(x^2, (x, 0, 3))', '9'],
+    ['let x = 5\nD(sum(map(t => t*x^2, [1, 2])), x)', '30'],
+    // The value is a formula in `x`, which has its value outside the operator.
+    ['let x = 5\nD(x^2, x)', '10'],
+    ['let x = 5\nintegrate(x^2, x)', '125/3'],
+    ['let x = 5\nfunction g(p) { D(2*p, x) }\ng(x^2)', '0'],
+    ['let r = D(x^2, x)\nlet x = 4\nr', '8'],
+  ]);
+});
+
+describe('A function that the formula calls runs as usual', () => {
+  check([
+    ['let x = 5\nfunction g(t) { x + t }\nintegrate(g(x), (x, 0, 1))', '11/2'],
+    ['let x = 5\nfunction g(t) { x + t }\nD(g(x)*x, x)', '15'],
+    ['let x = 5\nfunction g(t) { x + t }\nlimit(g(x) + 1, x, 0)', '6'],
+    ['let x = 5\nfunction f(t) { t*x }\nD(f(3), x)', '0'],
+    ['function f(t) { t*x }\nD(f(3), x)', '3'],
+  ]);
+});
+
+describe('Bounds, points and orders are ordinary arguments', () => {
+  check([
+    ['let x = 5\nintegrate(x^2, (x, 0, x))', '125/3'],
+    ['let x = 5\nlimit(x^2, x, x)', '25'],
+    ['let n = 2\nD(t^5, [t, n])', '20t^3'],
+    ['let x = 3\nD(t^5, [t, x])', '60t^2'],
+    // A bound of a later limit reads the variables before it.
+    ['integrate(x*y, (x, 0, 1), (y, 0, x))', '1/8'],
+  ]);
+});
+
+describe('A computed name', () => {
+  check([
+    [
+      'function gradient(f, vars) { [D(f, evaluate(v)) for v in vars] }\ngradient(x^2*y, [x, y])',
+      '[2x * y,x^2]',
+    ],
+    ['let v = y\nintegrate(x*y^2, (evaluate(v), 0, 1))', '1/3 * x'],
+    ['let v = y\nlimit(x*y^2, evaluate(v), 2)', '4x'],
+    [
+      'let vs = [x, y]\nsolve([x + y == 3, x - y == 1], evaluate(vs))',
+      '[(2, 1)]',
+    ],
+  ]);
+});
+
+describe('The name of a constant, a type and an assumption', () => {
+  check([
+    ['solve(i^2 == 4, i)', '[2,-2]'],
+    ['solve(pi == 4, pi)', '[4]'],
+    ['D(i^3, i)', '-3'],
+    ['let u: integer<0..5>\nsolve(u^2 == 4, u)', '[2]'],
+    ['assume(column > 0)\nsolve(column^2 == 4, column)', '[2]'],
+  ]);
+});
+
+describe('A function and a named variable', () => {
+  it('is an error', () => {
+    expect(valueOf('function g(f, v) { D(f, v) }\ng(z => 5*z^2, t)')).toMatch(
+      /^Error\("unexpected-argument"/
+    );
+  });
+
+  it('is the formula f(x) for the name of a function', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('z \\mapsto z^2'));
+    expect(ce.parse('\\frac{df}{dx}').evaluate().toString()).toBe('2x');
+  });
+});
+
+describe('The value of the formula', () => {
+  check([
+    // The terms of a limit cancel exactly.
+    ['limit(sqrt(0.1*x + 1) - sqrt(0.1*x), x, oo)', '0'],
+    ['let a = 0.1\nlimit(sqrt(a*x + 1) - sqrt(a*x), x, oo)', '0'],
+    ['limit(0.5*x, x, 1)', '0.5'],
+    ['limit(sin(x)^5/x^(9/2), x, 0, 1)', '0'],
+    // An equation stays an equation.
+    ['solve(x == x, x)', '[ArbitraryConstant(1)]'],
+    ['solve(x == x + 1, x)', '[]'],
+    ['let p = x == x\nsolve(p, x)', '[ArbitraryConstant(1)]'],
+    // The lists of the formula and of a bound are paired.
+    ['let p = [1, 2]\nintegrate(x*p, (x, 0, p))', '[1/2,4]'],
+    // An operator that samples a function waits for the value of a name.
+    ['nIntegrate(t => t*x^2, 0, 1)', 'NIntegrate((t) => t * x^2, 0, 1)'],
+  ]);
+});
+
+describe('A limit keeps its form', () => {
+  const engine = () => {
+    const ce = new ComputeEngine();
+    ce.assign('p', ce.parse('x^2'));
+    return ce;
+  };
+
+  it.each([
+    ['a named variable', ['Limit', 'p', 'x', 3], '9'],
+    ['a function', ['Limit', ['Function', 'p', 'x'], 3], 'x^2'],
+  ])('%s', (_name, json, value) => {
+    const ce = engine();
+    const limit = ce.box(json as any);
+    expect(limit.evaluate().toString()).toBe(value);
+    const again = ce.box(limit.json);
+    expect(again.isSame(limit)).toBe(true);
+    expect(again.evaluate().toString()).toBe(value);
+  });
+
+  it('names its variable in LaTeX', () => {
+    const limit = engine().parse('\\lim_{x\\to 3} 2p');
+    expect(limit.evaluate().toString()).toBe('18');
+  });
+});
+
+describe('Lists', () => {
+  check([
+    // `[1, 2]*x` at `x = [3, 4]`, as outside the operator.
+    ['limit([1, 2]*x, x, [3, 4])', '[3,8]'],
+    ['let p = [1, 2]\nlimit(p*x, x, [3, 4])', '[3,8]'],
+    ['let x = [3, 4]\nD([1, 2]*x^2, x)', '[6,16]'],
+    ['let p = [1, 2]\nintegrate(p*x, (x, 0, [3, 4]))', '[9/2,16]'],
+    // The elements of a written list are formulas of their own.
+    ['limit([x, x^2], x, [3, 4])', '[[3,4],[9,16]]'],
+    [
+      'let p = 1..205\nlet r = integrate(p*x, (x, 0, p))\n(r[1], r[205])',
+      '(1/2, 8615125/2)',
+    ],
+  ]);
+});
+
+describe('An operator with no closed form', () => {
+  check([
+    [
+      'function f(t) { integrate(q(t), t) }\nf(5)',
+      '((t) => int(q(t) dt))|_(5)',
+    ],
+    ['let a = 3\nlet r = integrate(a*q(t), t)\na = 4\nr', '3int(q(t) dt)'],
+    ['let a = 3\nlet r = solve(h(x) == a, x)\na = 4\nr', 'Solve(h(x) == 3, x)'],
+    ['integrate(q(t), t) == integrate(q(t), t)', 'True'],
+  ]);
+});
+
+describe('An operator in a branch that is decided after the call', () => {
+  const later = (source: string, x: number): string => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(ce, source);
+    ce.assign('u', 1);
+    ce.assign('x', x);
+    return value.evaluate().toString();
+  };
+  it.each([
+    // The order and the point are the arguments of the call.
+    ['a, n', 'D(a*x^5, [x, n])', '2, 3', 1, '120'],
+    ['x, n', 'D(x^5, [x, n])', '2, 3', 1, '240'],
+    // A formula is read in the variable. A function keeps its own `x`.
+    ['a', 'integrate(a*x, (x, 0, 1))', 'x', 5, '1/3'],
+    ['g', 'integrate(g(x), (x, 0, 1))', 't => t + x', 5, '11/2'],
+    ['g', 'D(g(x)*x, x)', 't => t + x', 5, '15'],
+    ['g', 'limit(g(x) + 1, x, 0)', 't => t + x', 5, '6'],
+  ])('f(%s) = %s at (%s)', (params, body, args, x, value) => {
+    const source = `function f(${params}) { if u > 0 { ${body} } else { 0 } }\nf(${args})`;
+    expect(later(source, x)).toBe(value);
+  });
+
+  check([
+    [
+      'function g(c) { let t = c; let L = map(j => D(t^2, t), 1..oo); t = 9; L[1] }\ng(t)',
+      '2t',
+    ],
+    ['function g(c) { let t = 9; limit(t, t, c) }\ng(t)', 't'],
+  ]);
+});
+
+describe('The routes agree', () => {
+  it.each([
+    ['let x = 5\nD(x^2, x)', '10'],
+    ['let x = 5\nintegrate(x^2, (x, 0, x))', '125/3'],
+    ['let G = x^2\nlimit(G, x, 3)', '9'],
+    ['let n = 2\nD(t^5, [t, n])', '20t^3'],
+    ['let p = x^2\nsolve(p == 4, x)', '[2,-2]'],
+  ])('asynchronous: %s gives %s', async (source, value) => {
+    const result = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(result.value.toString()).toBe(value);
+  });
+
+  it('approximates a bound that has the name of the variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const e = ce.box([
+      'Integrate',
+      ['Multiply', 2, 'x'],
+      ['Limits', 'x', 0, 'x'],
+    ]);
+    expect(e.N().re).toBeCloseTo(25);
+    expect(ce.box(['D', ['Power', 'x', 3], 'x']).N().re).toBeCloseTo(75);
+  });
+});

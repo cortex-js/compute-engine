@@ -1,0 +1,146 @@
+/**
+ * How an operator that expects a function names its variable: `D(e, x)`,
+ * `Integrate(e, (x, a, b))`, `Limit(e, x, a)`, `Series(e, x, a)`, `Solve(e, x)`,
+ * `NSolve(e, x)`, `JacobianMatrix(e, [x, y])` (`docs/SCOPING-MODEL.md`, "Operators
+ * that expect a function"). `named-variable-evaluation.ts` evaluates these calls.
+ */
+import type { Expression } from '../global-types.js';
+import { isFunctionForm } from './function-form.js';
+import { isForcedOperand } from './operand-evaluation.js';
+import { isComputedNameCall } from './quotation.js';
+import { isFunction, isString, isSymbol } from './type-guards.js';
+
+type Operands = ReadonlyArray<Expression>;
+const HEADS: ReadonlySet<string> = new Set([
+  'D',
+  'Integrate',
+  'JacobianMatrix',
+  'Limit',
+  'NSolve',
+  'Series',
+  'Solve',
+]);
+
+export const CLAUSES: ReadonlySet<string> = new Set([
+  'Limits',
+  'Tuple',
+  'Pair',
+  'Triple',
+]);
+
+/**
+ * The fourth operand of a canonical `Limit` whose variable is named. The canonical
+ * form of `Limit(p, x, 3)` is `Limit(Function(p, x), 3, Nothing, "variable")` and
+ * the one of `Limit(x ↦ p, 3)` is `Limit(Function(p, x), 3)`: the parameter `x` of
+ * the second is not the `x` of a formula that `p` holds.
+ */
+const NAMED_LIMIT = 'variable';
+
+export function namedLimit(
+  literal: Expression,
+  point: Expression,
+  direction: Expression | undefined
+): Expression {
+  const ce = literal.engine;
+  return ce._fn('Limit', [
+    literal,
+    point,
+    direction ?? ce.Nothing,
+    ce.string(NAMED_LIMIT),
+  ]);
+}
+
+/** Whether `ops` are the operands of `namedLimit()`. */
+export function isNamedLimit(ops: Operands): boolean {
+  return ops.length === 4 && isString(ops[3]) && ops[3].string === NAMED_LIMIT;
+}
+
+/** The operands `[e, x, a]` or `[e, x, a, direction]` of the canonical limit
+ * with the operands `ops`, when it names its variable. */
+export function namedLimitAsWritten(ops: Operands): Operands | undefined {
+  if (!isNamedLimit(ops)) return undefined;
+  const [f, point, direction] = ops;
+  if (!isFunction(f, 'Function') || f.nops !== 2) return undefined;
+  const written = [bodyOf(f), f.op2, point];
+  return isSymbol(direction, 'Nothing') ? written : [...written, direction];
+}
+
+/** The expression whose value a function literal, or a block of one statement,
+ * gives. */
+export function bodyOf(f: Expression): Expression {
+  if (isFunction(f, 'Function')) f = f.op1;
+  return isFunction(f, 'Block') && f.nops === 1 ? f.op1 : f;
+}
+
+/** Whether `x`, in the place of a variable, is a call that gives its name:
+ * `evaluate(v)`, `symbol(nm)`. */
+export const isRequest = (x: Expression): boolean =>
+  isForcedOperand(x) || isComputedNameCall(x);
+
+/** The parts of the operands `ops` of `head` that give the names of the
+ * variables, or `undefined` when `ops` name no variable. */
+export function variableParts(
+  head: string,
+  ops: Operands
+): Expression[] | undefined {
+  const parts: Expression[] = [];
+  const specs = ops.slice(1);
+  if (head === 'Limit') {
+    if (isNamedLimit(ops) && isFunction(ops[0], 'Function'))
+      parts.push(ops[0].op2);
+    else if (ops.length >= 3 && isRequest(ops[1])) parts.push(ops[1]);
+    else if (isFunction(ops[1], 'To')) parts.push(ops[1].op1);
+  } else if (head === 'Series') parts.push(...specs.slice(0, 1));
+  else
+    for (const spec of specs) {
+      if (!isFunction(spec) || isRequest(spec)) parts.push(spec);
+      else if (CLAUSES.has(spec.operator) || spec.operator === 'Element')
+        parts.push(spec.op1);
+      else if (spec.operator !== 'List') parts.push(spec);
+      else if (head === 'D') parts.push(spec.op1);
+      else
+        parts.push(
+          ...spec.ops.map((x) => (isFunction(x, 'Element') ? x.op1 : x))
+        );
+    }
+  return parts.length > 0 ? parts : undefined;
+}
+
+/** The names of the variables of the operator `head`, whose operands `ops` hold
+ * no request for one. */
+export function variableNamesOf(
+  head: string,
+  ops: Operands
+): string[] | undefined {
+  const names = new Set<string>();
+  for (const x of variableParts(head, ops) ?? []) {
+    if (!isSymbol(x) || x.symbol === 'Nothing') return undefined;
+    names.add(x.symbol);
+  }
+  return names.size > 0 ? [...names] : undefined;
+}
+
+/** Whether `node` is an operator that names its variable. A value that is put in
+ * its formula and holds that name reads the variable: the variable is not renamed
+ * to keep the two apart. */
+export function namesItsVariable(node: Expression): boolean {
+  return (
+    isFunction(node) &&
+    HEADS.has(node.operator) &&
+    !isFunctionForm(node.operator, node.ops) &&
+    variableParts(node.operator, node.ops) !== undefined
+  );
+}
+
+/** Whether the operands `ops` of `head`, as written, name a variable, and none
+ * of the names is computed: the operator does not wait for its formula. */
+export function namesKnownVariable(head: string, ops: Operands): boolean {
+  if (!HEADS.has(head) || isFunctionForm(head, ops)) return false;
+  if (head === 'Limit') {
+    if (isNamedLimit(ops)) return true;
+    if (isFunction(ops[0], 'Function')) return false;
+    if (isFunction(ops[1], 'To')) return isSymbol(ops[1].op1);
+    return ops.length >= 3 && isSymbol(ops[1]);
+  }
+  return variableNamesOf(head, ops) !== undefined;
+}
