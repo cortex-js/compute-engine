@@ -10,6 +10,7 @@
  * operator then runs on the evaluated formula, and a result that is a formula in
  * `x` is taken at the value of `x`.
  */
+import { flatLimitsSpan } from './binding-sites.js';
 import type {
   Expression,
   FunctionInterface,
@@ -231,6 +232,24 @@ function* withComputedNames(
   }
   if (from < ops.length)
     result.splice(from, Math.min(to, ops.length) - from, ...specs);
+  return head === 'Integrate' ? withClauses(result) : result;
+}
+
+/** The operands of `Integrate` with each `x, a, b` in one clause. The variable was a
+ * request, and the canonical form did not tell it from a bound. */
+function withClauses(ops: Operands): Expression[] {
+  const result = ops.slice(0, 1);
+  const specs = ops.slice(1);
+  for (let i = 0; i < specs.length;) {
+    const span = isSymbol(specs[i]) ? flatLimitsSpan(specs, i) : 1;
+    const clause = specs.slice(i, i + span);
+    result.push(
+      span === 3
+        ? specs[i].engine._fn('Tuple', clause, { canonical: false })
+        : specs[i]
+    );
+    i += span === 3 ? 3 : 1;
+  }
   return result;
 }
 
@@ -290,7 +309,7 @@ function evaluateFormula(
         return values.find(isError) ?? ce._fn(x.operator, values);
       }
     }
-    const value = x.evaluate();
+    const value = x.evaluate().canonical;
     // The value of `x = x` in a variable is `True`: an equation again.
     if (isSolver && (isSymbol(value, 'True') || isSymbol(value, 'False')))
       return ce._fn('Equal', [
@@ -317,6 +336,26 @@ function evaluateFormula(
     hidden,
     variables
   );
+}
+
+/** `e` with the name that each `symbol(nm)` in it gives. */
+function withResolvedNames(
+  e: Expression,
+  variables: ReadonlyMap<string, Expression>
+): Expression {
+  if (!isFunction(e)) return e;
+  const ce = e.engine;
+  if (e.operator === 'Symbol') {
+    // `symbol("x{k}")` waits for the index of the sum that it is in.
+    if (e.unknowns.length > 0) return e;
+    const parts = e.ops.map((x) => x.evaluate());
+    const name = ce.function('Symbol', parts);
+    return isSymbol(name) ? (variables.get(name.symbol) ?? name) : e;
+  }
+  const ops = e.ops.map((x) => withResolvedNames(x, variables));
+  return ops.every((x, i) => x === e.ops[i])
+    ? e
+    : ce.function(e.operator, ops, { scope: e.localScope });
 }
 
 /** A part of a value that is not decided, such as a sum or a branch, keeps the names
@@ -531,18 +570,23 @@ function* namedVariableSteps(
   // value cancel at a point (`legendreP(60, x)` at 0.95). The value of a call that
   // waits for an argument (`p(k)`, with `p(n) = if n <= 0 { 1 } else { x*p(n - 1) }`)
   // is one more step of the recursion each time.
-  const waits = isUndecidedCondition(formula, variables);
+  // A sum up to the variable is a step function, and its closed form is not.
+  const waits =
+    isUndecidedCondition(formula, variables) ||
+    ((head === 'Integrate' || head === 'Limit') && sumsTo(written, names));
   if (isError(formula) && !waits) return formula;
-  if (
+  const isWritten =
     waits ||
     isMostlyRepeated(formula) ||
     callsRecursiveFunction(formula) ||
-    (head === 'Limit' && written.has(EXPANDED_POLYNOMIALS))
-  )
+    (head === 'Limit' && written.has(EXPANDED_POLYNOMIALS));
+  if (isWritten)
     formula = outside(() => formulaWithNames(head, written, variables));
   // An equation that has no value while its unknown has none can have one later.
   if (isSolverHead(head) && holdsNaN(formula)) return undefined;
   // A branch that is not decided can still compute a name.
+  if (formula.has('Symbol'))
+    formula = outside(() => withResolvedNames(formula, variables));
   if (formula.has('Symbol')) return undefined;
   if (!isNameOfFunction && isFunctionValue(formula, names))
     return ce.error('unexpected-argument', names.join(', '));
@@ -729,6 +773,21 @@ function* namedVariableSteps(
   const isPaired =
     ![...codeNames.values()].some((n) => formula.has(n)) ||
     !outside(() => isWrittenList(written));
+  // The integral of the formula as it is written, when its value has none: the terms of
+  // `sum(n*x^n, (n, 0, oo))` have integrals, and `If(|x| < 1, x/(1 - x)^2)` has not.
+  const integralOf = (formula: Expression): Expression | undefined => {
+    if (head !== 'Integrate' || isWritten || !isFunction(written))
+      return undefined;
+    if (!formula.isValid) return undefined;
+    const value = valueAt(formula);
+    if (!value.has('Integrate')) return value;
+    const other = inCode(
+      outside(() => formulaWithNames(head, written, variables))
+    );
+    if (other.isSame(formula) || !other.isPure) return value;
+    const integral = valueAt(other);
+    return integral.isValid && !integral.has('Integrate') ? integral : value;
+  };
   const value = outside(() =>
     withValueShield(
       ce,
@@ -737,7 +796,21 @@ function* namedVariableSteps(
         (isPaired &&
           point &&
           atEachElement(formula, [point], (x, [p]) => valueAt(x, p))) ||
-        atEachPoint(formula, valueAt(formula, point)),
+        atEachPoint(
+          formula,
+          !isPaired &&
+            isFunction(formula, 'List') &&
+            operands.some(
+              (x) =>
+                isFunction(x, 'Limits') &&
+                x.ops.slice(1).some((bound) => elementsOf(bound))
+            )
+            ? ce.function(
+                'List',
+                formula.ops.map((x) => valueAt(x))
+              )
+            : (integralOf(formula) ?? valueAt(formula, point))
+        ),
       'variable',
       definitionsOf(names.filter((n) => codeNames.get(n) === n))
     )
@@ -803,7 +876,12 @@ function* namedVariableSteps(
         return home && ce._inScope(home, () => make(value.ops));
       }
       // The call itself keeps the scope where it was written.
-      if (expression?.isSame(value)) return expression;
+      if (
+        expression &&
+        (expression.isSame(value) ||
+          isSameCall(expression, value, [...codeNames.values()]))
+      )
+        return expression;
       const kept = make(value.ops);
       lastCalls.set(kept, value);
       return kept;
@@ -948,6 +1026,23 @@ function isUndecidedCondition(
     type.string === 'boolean' &&
     [...variables.values()].some((x) => isSymbol(x) && e.has(x.symbol))
   );
+}
+
+/** Whether `e` holds a sum or a product with a bound that reads one of `names`. */
+function sumsTo(e: Expression, names: ReadonlyArray<string>): boolean {
+  if (!isFunction(e)) return false;
+  if (e.operator === 'Sum' || e.operator === 'Product')
+    if (
+      e.ops
+        .slice(1)
+        .some(
+          (x) =>
+            isFunction(x, 'Limits') &&
+            x.ops.slice(1).some((bound) => names.some((n) => bound.has(n)))
+        )
+    )
+      return true;
+  return e.ops.some((x) => sumsTo(x, names));
 }
 
 /** The operators whose value in a variable is an expanded polynomial. */

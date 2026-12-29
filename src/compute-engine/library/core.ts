@@ -1442,7 +1442,15 @@ function knownRuleStage(
       ? binding.operator.signature.type
       : undefined;
   const arms = signatureArms(signature);
-  if (arms && isFunction(stage) && implicitTopicArityFits(arms, stage.nops))
+  if (
+    arms &&
+    isFunction(stage) &&
+    (implicitTopicArityFits(arms, stage.nops) ||
+      holdsOnlyBounds(
+        stage.operator,
+        stage.ops.map((x) => describe(x))
+      ))
+  )
     return false;
   const type =
     (binding && 'operator' in binding && !isLibraryOperator(stage)
@@ -1496,7 +1504,8 @@ function isRefutablePipeTarget(f: Expression): boolean {
  * - the written argument count must be below every signature arm's minimum
  *   arity — required parameters plus a one-or-more variadic's minimum (the
  *   call is incomplete however it is read) — and the completed count must
- *   fit some arm's arity.
+ *   fit some arm's arity. `integrate((x, 0, 1))` and `integrate(0, 1)` have
+ *   the bounds and not the function (`holdsOnlyBounds`).
  *
  * The placeholder fills a slot that qualifies twice over: its declared type
  * is one the topic provably satisfies, and the written arguments still fit
@@ -1585,7 +1594,14 @@ function pipeStageWithImplicitTopic(
       : undefined;
   const arms = member?.signatures ?? signatureArms(opDef?.signature.type);
   if (arms === undefined) return undefined;
-  if (!implicitTopicArityFits(arms, written.length)) return undefined;
+  if (
+    !implicitTopicArityFits(arms, written.length) &&
+    !holdsOnlyBounds(
+      name,
+      written.map((x) => describe(x))
+    )
+  )
+    return undefined;
   const at =
     member?.receiver === true
       ? 0
@@ -1686,6 +1702,22 @@ function implicitTopicArityFits(
       a.variadicArg !== undefined ? Infinity : req + (a.optArgs?.length ?? 0);
     return n + 1 <= max;
   });
+}
+
+/** Whether the arguments `args` of `Integrate` start with bounds, `(x, 0, 1)` or a
+ * number: the function that it expects before them is missing. */
+function holdsOnlyBounds(
+  head: string,
+  args: ReadonlyArray<OperandDescriptor>
+): boolean {
+  if (head !== 'Integrate') return false;
+  const st = args[0]?.structureOf?.();
+  if (st?.kind === 'number') return true;
+  return (
+    st?.kind === 'tuple' &&
+    st.arity === 3 &&
+    st.elements[0].structureOf?.()?.kind === 'symbol'
+  );
 }
 
 /**
@@ -4288,7 +4320,11 @@ function pipeImplicitTopicCallType(
         context.engine.lookupDefinition(call.head)?.operator?.signature.type
     );
   if (arms === undefined) return undefined;
-  if (!implicitTopicArityFits(arms, written.length)) return undefined;
+  if (
+    !implicitTopicArityFits(arms, written.length) &&
+    !holdsOnlyBounds(call.head, written)
+  )
+    return undefined;
   const at =
     member?.receiver === true
       ? 0

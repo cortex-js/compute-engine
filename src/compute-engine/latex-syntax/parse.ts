@@ -193,8 +193,8 @@ function isFactorHead(list: MathJsonExpression, name: string): boolean {
 
 /** The binders that the parser makes, and that bind the names after their
  * first operand: the index of `Sum` and `Product`, the variable of
- * `Integrate`, the parameters of `Function` (which also holds the variable
- * of `Limit`). In the body of `\sum_{k=1}^{2}`, a joined name `x_k` that one
+ * `Integrate`, the parameters of `Function`. The variable of `Limit` is before
+ * its point (`innerBoundNames()`). In the body of `\sum_{k=1}^{2}`, a joined name `x_k` that one
  * of these binds stays one name.
  *
  * `D` is not in the list: its variable is free in its value, so `x_k` there
@@ -222,6 +222,7 @@ const BOUND_NAME_WRAPPERS = new Set([
  * `Integrate(f, x, 0, b)`) is read as a name too, which only keeps that name
  * as it is. */
 function innerBoundNames(fn: ReadonlyArray<MathJsonExpression>): string[] {
+  if (fn[0] === 'Limit' && fn.length > 3) fn = ['Function', fn[1], fn[2]];
   if (typeof fn[0] !== 'string' || !PARSED_BINDERS.has(fn[0])) return [];
   const result: string[] = [];
   for (const op of fn.slice(2)) {

@@ -447,6 +447,10 @@ function implicitIntegralVariables(
   const result = new Set<string>();
   const visit = (e: Expression): void => {
     if (!isFunction(e)) return;
+    if (e.operator === 'Integrate' && isFunction(e.op1, 'Function'))
+      for (const parameter of e.op1.ops.slice(1))
+        if (isSymbol(parameter) && !written.has(parameter.symbol))
+          result.add(parameter.symbol);
     if (e.operator === 'Integrate')
       for (const limit of e.ops.slice(1))
         if (

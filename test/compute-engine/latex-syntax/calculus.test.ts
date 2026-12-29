@@ -2037,7 +2037,7 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
     // as it is, instead of `n` copies of the variable. An order of 1000 is
     // still written as copies.
     const raw = (latex: string) => ce.parse(latex, { form: 'raw' }).json;
-    const pair = (v: string, n: number | object) => ['Set', v, n];
+    const pair = (v: string, n: number | object) => ['List', v, n];
     expect(raw('\\partial_x^{1000000000} f')).toEqual([
       'D',
       'f',
@@ -2078,58 +2078,58 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
     // The canonical form keeps the pair: the derivative stays inert.
     expect(
       ce.parse('\\frac{d^{2000}}{dx^{2000}} \\sin(x)').evaluate().json
-    ).toEqual(['D', ['Sin', 'x'], ['Set', 'x', 2000]]);
+    ).toEqual(['D', ['Sin', 'x'], ['List', 'x', 2000]]);
   });
 
   test('an order pair that is not expanded keeps the derivative inert', () => {
     // A function symbol with a large order: the canonical form keeps the
     // pair, instead of an `expected-a-symbol` error.
-    expect(ce.box(['D', 'f', ['Set', 'x', 2000]]).json).toEqual([
+    expect(ce.box(['D', 'f', ['List', 'x', 2000]]).json).toEqual([
       'D',
       'f',
-      ['Set', 'x', 2000],
+      ['List', 'x', 2000],
     ]);
     const e = ce.parse('\\partial_x^{2000} f');
-    expect(e.json).toEqual(['D', 'f', ['Set', 'x', 2000]]);
-    expect(e.evaluate().json).toEqual(['D', 'f', ['Set', 'x', 2000]]);
+    expect(e.json).toEqual(['D', 'f', ['List', 'x', 2000]]);
+    expect(e.evaluate().json).toEqual(['D', 'f', ['List', 'x', 2000]]);
   });
 
   test('a symbolic order is an order pair, not dropped', () => {
     const raw = (latex: string) => ce.parse(latex, { form: 'raw' }).json;
-    expect(raw('\\partial_x^{n} f')).toEqual(['D', 'f', ['Set', 'x', 'n']]);
+    expect(raw('\\partial_x^{n} f')).toEqual(['D', 'f', ['List', 'x', 'n']]);
     expect(raw('\\frac{\\partial^{n} f}{\\partial x}')).toEqual([
       'D',
       'f',
-      ['Set', 'x', 'n'],
+      ['List', 'x', 'n'],
     ]);
     expect(raw('\\frac{\\partial^{n} f}{\\partial x^{n}}')).toEqual([
       'D',
       'f',
-      ['Set', 'x', 'n'],
+      ['List', 'x', 'n'],
     ]);
     expect(raw('\\frac{\\partial^2 f}{\\partial x\\partial y^{n}}')).toEqual([
       'D',
       'f',
       'x',
-      ['Set', 'y', 'n'],
+      ['List', 'y', 'n'],
     ]);
     expect(raw('\\frac{\\partial^2 f}{\\partial^{n}x\\partial y}')).toEqual([
       'D',
       'f',
-      ['Set', 'x', 'n'],
+      ['List', 'x', 'n'],
       'y',
     ]);
     // The operand `f(x)` reads as a call or a product with the state of
     // the shared engine: only the order pair is checked.
     expect((raw('\\frac{d^n}{dx^n} f(x)') as unknown[])[2]).toEqual([
-      'Set',
+      'List',
       'x',
       'n',
     ]);
     // The derivative stays inert
     const e = ce.parse('\\partial_x^{n} {\\sin(x)}');
-    expect(e.json).toEqual(['D', ['Sin', 'x'], ['Set', 'x', 'n']]);
-    expect(e.evaluate().json).toEqual(['D', ['Sin', 'x'], ['Set', 'x', 'n']]);
+    expect(e.json).toEqual(['D', ['Sin', 'x'], ['List', 'x', 'n']]);
+    expect(e.evaluate().json).toEqual(['D', ['Sin', 'x'], ['List', 'x', 'n']]);
   });
 
   test('an order of 0 is no differentiation, a negative order is an error', () => {
@@ -2139,13 +2139,13 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
       'D',
       'f',
       'x',
-      ['Set', 'y', 0],
+      ['List', 'y', 0],
     ]);
     expect(raw('\\frac{\\partial^2 f}{\\partial x\\partial y^{-3}}')).toEqual([
       'D',
       'f',
       'x',
-      ['Set', 'y', ['Negate', 3]],
+      ['List', 'y', ['Negate', 3]],
     ]);
     // The canonical form removes a pair of order 0
     expect(
@@ -2171,21 +2171,21 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
     // An exact nonzero order is not zero, even when its double
     // approximation underflows to 0
     const tiny = ['Divide', 1, ['Power', 10, 400]];
-    const d = ce.box(['D', 'f', ['Set', 'x', tiny]]);
-    expect(d.json).toEqual(['D', 'f', ['Set', 'x', tiny]]);
+    const d = ce.box(['D', 'f', ['List', 'x', tiny]]);
+    expect(d.json).toEqual(['D', 'f', ['List', 'x', ce.box(tiny as any).json]]);
     expect(d.operator).toBe('D');
     expect(d.evaluate().operator).toBe('D');
     // A symbolic order keeps the pair, even when the symbol has the value
     // 0: canonicalization does not read the value of a symbol
     const ce2 = new ComputeEngine();
     ce2.assign('n', 0);
-    const e = ce2.box(['D', 'f', ['Set', 'x', 'n']]);
-    expect(e.json).toEqual(['D', 'f', ['Set', 'x', 'n']]);
+    const e = ce2.box(['D', 'f', ['List', 'x', 'n']]);
+    expect(e.json).toEqual(['D', 'f', ['List', 'x', 'n']]);
     // A non-integer literal order keeps the pair too
-    expect(ce.box(['D', 'f', ['Set', 'x', 2.5]]).json).toEqual([
+    expect(ce.box(['D', 'f', ['List', 'x', 2.5]]).json).toEqual([
       'D',
       'f',
-      ['Set', 'x', 2.5],
+      ['List', 'x', 2.5],
     ]);
   });
 
@@ -2215,7 +2215,7 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
     expect(raw('\\frac{d^{101}}{dx^{101}} \\sin(x)')).toEqual([
       'D',
       ['Sin', 'x'],
-      ['Set', 'x', 101],
+      ['List', 'x', 101],
     ]);
     const e = ce.parse('\\frac{d^{1000}}{dx^{1000}} \\sin(x)');
     expect(e.evaluate().json).toEqual(['Sin', 'x']);

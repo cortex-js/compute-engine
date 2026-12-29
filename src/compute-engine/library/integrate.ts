@@ -6181,6 +6181,8 @@ function integralKnownFromLimit(limit: DefiniteLimit): Expression | undefined {
     const sign = orientation();
     return sign === 1 ? infinite : sign === -1 ? infinite.neg() : inert();
   }
+  const scaled = integralOfInfiniteMultiple(limit);
+  if (scaled !== undefined) return scaled;
   // A limit that names no variable, for an integrand with no parameter for it:
   // the integrand does not depend on the variable, and the integral is
   // `integrand·(upper − lower)`. Without this, the integrand was integrated
@@ -6189,6 +6191,35 @@ function integralKnownFromLimit(limit: DefiniteLimit): Expression | undefined {
   if (variable === 'Nothing')
     return constantIntegral(ce, integrand, lower, upper, numeric) ?? inert();
   return undefined;
+}
+
+/** The integral of `±∞·g`, or `undefined`. It is infinite when `g` has one sign on
+ * the interval, that is when `|∫g|` is `∫|g|` and is not 0: `∫₀² ∞·y dy` is `∞`, and
+ * `∫₋₁² ∞·y dy` has no value. */
+function integralOfInfiniteMultiple(
+  limit: DefiniteLimit
+): Expression | undefined {
+  const { ce, variable, lower, upper } = limit;
+  const integrand = limit.integrand.canonical;
+  if (!isFunction(integrand, 'Multiply')) return undefined;
+  const isInfinite = (x: Expression) =>
+    isNumber(x) && x.isInfinity === true && decidedSign(x) !== undefined;
+  const infinite = integrand.ops.filter(isInfinite);
+  if (infinite.length === 0) return undefined;
+  const rest = ce.function(
+    'Multiply',
+    integrand.ops.filter((x) => !isInfinite(x))
+  );
+  if (!rest.has(variable)) return undefined;
+  const over = (g: Expression) =>
+    unevaluatedIntegral(g, variable, lower, upper).evaluate();
+  const value = over(rest);
+  const sign = decidedSign(value);
+  if (value.has('Integrate') || (sign !== 1 && sign !== -1)) return undefined;
+  const size = over(ce.function('Abs', [rest]));
+  if (decidedSign(ce.function('Subtract', [size.abs(), value.abs()])) !== 0)
+    return undefined;
+  return ce.function('Multiply', [...infinite, ce.number(sign)]).evaluate();
 }
 
 /** The integral over `limit` as a sum over the parts of the interval, or

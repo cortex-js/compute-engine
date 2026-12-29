@@ -1,6 +1,6 @@
 import { parseType } from '../../common/type/parse.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
-import type { Expression } from '../global-types.js';
+import type { Expression, FunctionInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { flatLimitsSpan, parenthesizedTupleOperands } from './binding-sites.js';
 import { isVariableRequest, quotationOperator } from './operand-evaluation.js';
@@ -30,6 +30,9 @@ export const PIPE_RULE_TYPE = parseType(
 interface QuotationReads extends Iterable<Expression> {
   /** A symbolic formula also contributes mathematical free variables. */
   readonly formula?: FormulaHead;
+  /** The function that the operator calls, when its formula is one. Its body is read;
+   * the effects on the locals of the function stay in it. */
+  readonly literal?: Expression & FunctionInterface;
   /** A replacement can call these predicates in addition to producing them. */
   readonly predicates?: readonly Expression[];
   /** A computed rule can supply code that the analysis cannot inspect. */
@@ -85,9 +88,16 @@ export function activeQuotationOperands(
   if (head === 'IsSame') return activeReads(expr.ops, start);
   if (isFormulaHead(head)) {
     const pending = start !== 0 || !expr.isCanonical || pendingFormula(expr);
+    const body = expr.ops[start];
     return Object.assign(
       formulaReads(head, expr.ops, start, pending, reference !== undefined),
-      { formula: head } as const
+      {
+        formula: head,
+        literal:
+          isFunction(body, 'Function') && body.has('Declare')
+            ? body
+            : undefined,
+      } as const
     );
   }
   if (head === 'Rule') {

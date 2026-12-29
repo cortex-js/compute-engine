@@ -3323,7 +3323,10 @@ class Walker {
       if (reads !== undefined) {
         if (reads.unknownRules) this.noteContributorEffects('any');
         if (reads.predicates) this.projectOperands('Rule', reads.predicates, 0);
-        for (const arg of reads) this.visit(arg, ctx);
+        for (const arg of reads)
+          if (reads.literal && arg === reads.literal.op1)
+            this.expandLiteral(reads.literal);
+          else this.visit(arg, ctx);
         return;
       }
     }

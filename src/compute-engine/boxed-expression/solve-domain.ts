@@ -339,6 +339,9 @@ export function canonicalSolve(
   ops: ReadonlyArray<Expression>,
   head: 'Solve' | 'NSolve' = 'Solve'
 ): Expression {
+  // An empty list names no variable.
+  if (ops.length === 2 && isFunction(ops[1], 'List') && ops[1].nops === 0)
+    ops = [ops[0]];
   if (ops.length === 1) {
     // `Solve([i^2 = k, i ∈ 1..5])` names its unknown.
     const bundled = new Set(

@@ -11,9 +11,9 @@ import {
   canonicalFunctionLiteralArguments,
 } from '../function-utils.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
-import { denotesFunction, isFunctionForm } from './function-form.js';
+import { denotesFunction } from './function-form.js';
 import { ANONYMOUS_SLOT_NAMES } from './function-literal.js';
-import { bodyOf, variableParts } from './named-variable.js';
+import { bodyOf, namesNoVariable } from './named-variable.js';
 import { hasQuotationRequests } from './quotation.js';
 import { isFunction, isString, isSymbol } from './type-guards.js';
 
@@ -227,21 +227,41 @@ export function withNameOfFunction<
   type Operands = ReadonlyArray<Expression>;
   /** The operands with the function that the name holds, or the error of the name. */
   const withFunction = (ops: Operands): Operands | Expression => {
-    if (!isFunctionForm(head, ops) && variableParts(head, ops) !== undefined)
-      return ops;
+    if (!namesNoVariable(head, ops)) return ops;
     const [f, ...rest] = ops;
     const value = isFunction(f, 'AsFunction') ? f.evaluate() : valueOfName(f);
     if (value === undefined) return ops;
     const isKnown =
       isFunction(value, 'Function') || value.type.matches('function');
-    return isKnown ? [value, ...rest] : (notAFunction(f, value) ?? ops);
+    if (isKnown) return [value, ...rest];
+    // `integrate(p, x, y)` with a formula `p` names two variables.
+    if (
+      head === 'Integrate' &&
+      rest.length === 2 &&
+      rest.every((x) => isSymbol(x) && !x.isConstant)
+    )
+      return ops;
+    return notAFunction(f, value) ?? ops;
   };
   const isError = (x: Operands | Expression): x is Expression => 'engine' in x;
+  /** The call on `args`, when its canonical form names a variable for each limit of the
+   * function that `AsFunction` gave: `Integrate((x, y) => …, Limits(0, 1), Limits(0, 2))`. */
+  const withLimits = (ops: Operands, args: Operands): Expression | undefined =>
+    args[0] !== ops[0] &&
+    isFunction(ops[0], 'AsFunction') &&
+    args.slice(1).some((x) => isFunction(x, 'Limits'))
+      ? ops[0].engine.function(head, args)
+      : undefined;
   return {
     ...handlers,
     evaluate: (ops: Operands, options: EvaluateHandlerOptions) => {
       const args = withFunction(ops);
-      return isError(args) ? args : evaluate(args, options);
+      if (isError(args)) return args;
+      const { numericApproximation } = options;
+      return (
+        withLimits(ops, args)?.evaluate({ numericApproximation }) ??
+        evaluate(args, options)
+      );
     },
     ...(evaluateAsync && {
       evaluateAsync: async (ops: Operands, options: EvaluateHandlerOptions) => {
