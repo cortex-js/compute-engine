@@ -798,7 +798,7 @@ function* namedVariableSteps(
     const value = valueAt(formula);
     if (!value.has('Integrate')) return value;
     if (
-      written.has('Integrate') ||
+      (!numericApproximation && written.has('Integrate')) ||
       (!formula.has(['If', 'Which', 'When']) &&
         !losesFunction(written, formula, names))
     )
