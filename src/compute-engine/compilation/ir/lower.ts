@@ -18,6 +18,8 @@
 import {
   isFunctionForm,
   parameterNames,
+  numericalCallOfFunction,
+  OTHER_VARIABLE,
 } from '../../boxed-expression/function-form.js';
 import {
   constructVariant,
@@ -253,7 +255,6 @@ import {
   OVERRIDABLE_CONTROL_FLOW_HEADS,
 } from '../compiler-tables.js';
 import { derivativeClosedForm } from '../derivative-closed-form.js';
-import { staleImplicitOperand } from '../../boxed-expression/implicit-variable-rule.js';
 import {
   distributionFormInDoubles,
   distributionKernel,
@@ -546,11 +547,6 @@ const DISTRIBUTION_KERNELS: Readonly<
     GammaDistribution: 'gammacdf',
   },
 };
-
-/** The reason of the decline of a numerical operator whose variable the
- * evaluation chooses again (`staleImplicitOperand()`). */
-const STALE_VARIABLE =
-  'a numerical operator whose variable depends on a formula assigned after it was boxed';
 
 const NO_CLOSED_FORM = `a derivative with no closed form of at most ${CLOSED_SIZE} nodes in radians at compile time`;
 
@@ -4880,7 +4876,6 @@ function lowerOnce(
       }
       case 'Integrate':
       case 'NIntegrate':
-        if (staleImplicitOperand(e.op1)) decline(e, STALE_VARIABLE);
         return integral(e);
       case 'D': {
         // A variable that holds a value (not a `vars` name) is read with it
@@ -4914,7 +4909,6 @@ function lowerOnce(
       case 'CDF':
         return distributionApplication(e, want);
       case 'ND':
-        if (staleImplicitOperand(e.op1)) decline(e, STALE_VARIABLE);
         return numericDerivativeCall(e);
       case 'Limit': {
         // A closed limit only: its value at compile time, the interpreter's
@@ -5567,6 +5561,7 @@ function lowerOnce(
   };
 
   const numericDerivativeCall = (e: Fn): V => {
+    e = numericalCallOfFunction(e) ?? decline(e, OTHER_VARIABLE);
     // `ND(f, x)` of a function literal of one parameter whose body is a
     // pure real number: the stencil of `D` with no closed form
     // (`_SYS.nd`), which the interpreter's `ND` runs too
@@ -8311,12 +8306,12 @@ function lowerOnce(
     return v;
   };
 
-/**
- * Resolve a free name read by the callee using its binding. A local,
- * loop index or parameter of the same name in the caller must not
- * hide an outer input. Capture that input separately when necessary
- * and decline if the binding cannot be identified.
- */
+  /**
+   * Resolve a free name read by the callee using its binding. A local,
+   * loop index or parameter of the same name in the caller must not
+   * hide an outer input. Capture that input separately when necessary
+   * and decline if the binding cannot be identified.
+   */
   const free = (
     e: Fn,
     name: string,

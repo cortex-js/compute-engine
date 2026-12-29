@@ -224,8 +224,7 @@ import {
   functionLiteralParameterType,
   requiredParameterCount,
 } from './function-literal.js';
-import { isFunctionForm } from './function-form.js';
-import { namesKnownVariable } from './named-variable.js';
+import { namesKnownVariable, namesNoVariable } from './named-variable.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
   declaredBinderNamesOf,
@@ -5247,12 +5246,12 @@ function makeCanonicalFunctionCore(
     noteHeldConstants(ce, [
       ...withNamedLimits(ce, head, boxRawOperands(ce, ops)),
     ]);
-  // A function form has no formula to wait for: its operands are ordinary.
+  // With no variable, the operand is a function, which waits for nothing.
   // An operator that names its variable evaluates its formula itself
   // (`named-variable.ts`): it waits only for a name that is computed.
   if (
     formula &&
-    (isFunctionForm(name, formula) || namesKnownVariable(name, formula))
+    (namesNoVariable(name, formula) || namesKnownVariable(name, formula))
   )
     head = formula = undefined;
   const slotIsVariable = formula !== undefined && bindsSlot(name, formula);

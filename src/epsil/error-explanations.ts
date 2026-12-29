@@ -79,6 +79,8 @@ An ordinary call may supply fewer arguments than a function declares: \`f(1)\` o
 
 If the elements are pairs (or tuples) and the callback meant to take one apart, write the parameter as a tuple pattern: \`Map(((p, q)) => p + q, pairs)\` — the extra parentheses make it ONE parameter that is destructured, not two parameters.
 
+An expression in the place of a function is read as a function of the names written in it, whether or not they have a value: \`map(k*x, xs)\` has two names, \`k\` and \`x\`. Write the function, \`map(x => k*x, xs)\`, or, for an operator that takes one, name the variable: \`integrate(k*x, (x, 0, 1))\`.
+
 A few operators read the callback's arity as a choice between two modes and accept either: \`Sort\` takes a unary sort key or a binary comparator, and \`Iterate\` takes \`f(previous)\` or \`f(index, previous)\`. Those report this error only when the callback matches neither.
 
 A pipe stage is checked on the same grounds but reports \`pipe-stage-arity\`, because the remedy there is different.`,

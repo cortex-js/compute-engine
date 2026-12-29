@@ -16,10 +16,16 @@ const HEADS: ReadonlySet<string> = new Set([
   'Integrate',
   'JacobianMatrix',
   'Limit',
+  'ND',
+  'NIntegrate',
+  'NLimit',
   'NSolve',
   'Series',
   'Solve',
 ]);
+
+/** Their canonical form names the variable in one operand, `Limits(x, …)`. */
+const NUMERICAL: ReadonlySet<string> = new Set(['ND', 'NIntegrate', 'NLimit']);
 
 export const CLAUSES: ReadonlySet<string> = new Set([
   'Limits',
@@ -77,6 +83,15 @@ export function bodyOf(f: Expression): Expression {
 export const isRequest = (x: Expression): boolean =>
   isForcedOperand(x) || isComputedNameCall(x);
 
+/** `x`, in the place of a variable: `symbol("x")` is the name `x`. */
+export function writtenVariable(x: Expression): Expression {
+  if (!isFunction(x, 'Symbol')) return x;
+  const name = x.canonical;
+  return isSymbol(name)
+    ? x.engine.symbol(name.symbol, { canonical: false })
+    : x;
+}
+
 /** The parts of the operands `ops` of `head` that give the names of the
  * variables, or `undefined` when `ops` name no variable. */
 export function variableParts(
@@ -90,6 +105,8 @@ export function variableParts(
       parts.push(ops[0].op2);
     else if (ops.length >= 3 && isRequest(ops[1])) parts.push(ops[1]);
     else if (isFunction(ops[1], 'To')) parts.push(ops[1].op1);
+  } else if (NUMERICAL.has(head)) {
+    if (isFunction(specs[0], 'Limits')) parts.push(specs[0].op1);
   } else if (head === 'Series') parts.push(...specs.slice(0, 1));
   else
     for (const spec of specs) {
@@ -118,6 +135,18 @@ export function variableNamesOf(
     names.add(x.symbol);
   }
   return names.size > 0 ? [...names] : undefined;
+}
+
+/** Whether the operands `ops` of `head`, as written, name no variable: the
+ * first one is a function, or is read as one (`implicit-function.ts`). A slot
+ * alone, `limit(_, 2)`, waits for the function that takes its place. */
+export function namesNoVariable(head: string, ops: Operands): boolean {
+  return (
+    HEADS.has(head) &&
+    !(isSymbol(ops[0]) && ops[0].symbol.startsWith('_')) &&
+    (isFunctionForm(head, ops) ||
+      variableParts(head, ops)?.every((x) => isSymbol(x, 'Nothing')) !== false)
+  );
 }
 
 /** Whether `node` is an operator that names its variable. A value that is put in

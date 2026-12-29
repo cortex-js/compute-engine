@@ -4,6 +4,8 @@ import type { Type } from '../../../common/type/types.js';
 import type { Expression } from '../../global-types.js';
 import {
   integralWithVariable,
+  numericalCallOfFunction,
+  OTHER_VARIABLE,
   isFunctionForm,
 } from '../../boxed-expression/function-form.js';
 import {
@@ -165,6 +167,8 @@ export function calculusLowering(
         decline(e, 'an integral of a function that is not known here');
       return integral(formula, suppliedBounds);
     }
+    if (e.operator === 'NIntegrate')
+      e = numericalCallOfFunction(e) ?? decline(e, OTHER_VARIABLE);
     const [f, limits] = e.ops;
     // The interval mode: an indefinite integral (no bounds, or a bound
     // `Nothing`) is its closed form, as on the earlier interval target;

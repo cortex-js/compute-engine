@@ -168,6 +168,25 @@ function evaluateFormula(
   );
 }
 
+/** The equations or the model `e` of a numerical solver, evaluated with no value for
+ * its variables `names`. */
+export function evaluatedFormula(
+  e: Expression,
+  names: ReadonlyArray<string>
+): Expression {
+  const ce = e.engine;
+  const own = new Map(names.map((n) => [n, ce.temporaryName(n, e)]));
+  const hidden = names.flatMap((n) => {
+    const def = ce.symbol(n).valueDefinition;
+    return def && !def.isConstant ? [def] : [];
+  });
+  const value = evaluateFormula(ce, 'Solve', e, own, hidden);
+  // A function has its own variables.
+  if (isFunctionValue(value, [...own.values()]))
+    return ce.error('unexpected-argument', names.join(', '));
+  return withNames(value, new Map([...own].map(([n, m]) => [m, n])));
+}
+
 /** `e` with each name that is a key of `names` replaced by its value.
  *
  * A lazy list that a call returned reads the locals of that call. A copy of it would

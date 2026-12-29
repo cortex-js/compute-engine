@@ -1,4 +1,10 @@
 import { withFunctionForms } from '../boxed-expression/function-form.js';
+import {
+  asFunction,
+  isNameCountError,
+  implicitFunction,
+  withNameOfFunction,
+} from '../boxed-expression/implicit-function.js';
 import { withNamedVariable } from '../boxed-expression/named-variable-evaluation.js';
 import { openPolynomial } from '../boxed-expression/polynomial-value.js';
 import {
@@ -3423,11 +3429,17 @@ function pipeStep(
   if (isSymbol(f) && f.valueDefinition && !f.type.matches('function'))
     return dynamic();
   if (!isSymbol(f) && !isFunction(f, 'Function')) {
-    const lifted = canonicalFunctionLiteral(f);
-    // A stage whose free unknowns became parameters is applied as
-    // lifted here, so that `apply()` does not lift it a second time.
+    const implicit = implicitFunction(f, { operator: 'Pipe', counts: [1] });
+    if (isFunction(implicit, 'AsFunction')) {
+      f = implicit;
+      return dynamic();
+    }
+    const lifted = implicit ?? canonicalFunctionLiteral(f);
+    // A stage whose names became parameters is applied as lifted here, so
+    // that `apply()` does not lift it a second time.
     if (isFunction(lifted, 'Function') && lifted.nops > 1)
       return pipeApplicationStep(ce, x, lifted, numericApproximation);
+    if (isNameCountError(lifted)) return { kind: 'value', value: lifted };
     // A stage of UNKNOWN type comes back unchanged from
     // `canonicalFunctionLiteral`, held as a function value (its
     // `isHeldCallee`): `Compose(Sqrt, Sqrt)` for an undefined
@@ -3440,12 +3452,8 @@ function pipeStep(
       lifted === f &&
       f.type.matches('function') &&
       freeAnonymousSlots(f).size === 0;
-    if (
-      (isFunction(lifted, 'Function') && lifted.nops === 1) ||
-      held ||
-      givesFunction
-    )
-      return dynamic();
+    // A stage with no name is evaluated: its value can be a function.
+    if (isFunction(lifted, 'Error') || held || givesFunction) return dynamic();
   }
   // The name of a function takes the piped value as a unary function
   // literal does. A stage that is the VALUE of an expression (the step
@@ -13420,6 +13428,33 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
     },
 
+    // The function that an operator reads in an expression with a request:
+    // `map(evaluate(k)*x, L)` is `Map(AsFunction(Evaluate(k)*x, "Map", [1], False), L)`.
+    // The canonical form of the operator makes this call (`implicitFunction()`).
+    AsFunction: {
+      description:
+        'The function that an operator reads in an expression, once the value of each `Evaluate` in it is in place.',
+      lazy: true,
+      signature: '(any, string, list<integer>, boolean) -> function',
+      examples: ['AsFunction(x * Evaluate(1 + 1), "Map", [1], False)'],
+      canonical: (ops, { engine: ce }) =>
+        ce._fn('AsFunction', checkArity(ce, ops, 4)),
+      evaluate: ([e, ...place], options) => {
+        const prepared = prepareQuotation(e, options);
+        return 'error' in prepared
+          ? prepared.error
+          : asFunction(prepared.value, place);
+      },
+      evaluateAsync: async ([e, ...place], options) => {
+        const prepared = await prepareQuotationAsync(e, options);
+        return 'error' in prepared
+          ? prepared.error
+          : options.engine.withEvaluationContext(options, () =>
+              asFunction(prepared.value, place)
+            );
+      },
+    },
+
     // Evaluate an expression at a specific point, potentially symbolically
     // i.e. it's the `f|_{a}` notation
     EvaluateAt: {
@@ -14248,12 +14283,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve(equation, unknown): the list of solutions of an equation for the',
         'unknown. The equation may be an `Equal` expression or a bare expression',
         '(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.',
-        "The unknown may be omitted: it defaults to the equation's single free",
-        'variable, or to `x` when there are several and one of them is `x`.',
-        'When no unknown can be chosen, Solve stays unevaluated.',
-        'A bare first name supplies its value once, including a stored system.',
-        'A compound equation is literal. Use `Evaluate(a)` to read a coefficient',
-        'or `ReleaseHold(h)` to splice a held equation.',
+        'The formulas that the equation reads are formulas in the unknown; the',
+        'other names have their values. Without the unknown, the equation has one',
+        'name, which is the unknown: `Solve(x^2 == 1)`.',
         'If a host function returns an error while reducing a coefficient,',
         'Solve stays unevaluated. An empty list means there are no solutions.',
         'A solution outside the declared range of an unknown',
@@ -14421,9 +14453,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'It is Mathematica `NSolve`: it takes the same operands as `Solve`,',
         'including literal unknowns, `Evaluate(vs)` for computed names,',
         'domain specs and systems of equations, and gives the `N` of',
-        'each solution of `Solve`. A bare first name supplies its value.',
-        'Inside an equation use `Evaluate(a)` to read a coefficient or',
-        '`ReleaseHold(h)` to splice held syntax. For example,',
+        'each solution of `Solve`. For example,',
         '`NSolve(x^2 == 2, x)` → `[1.414…, -1.414…]`. When `Solve` finds no',
         'solution set, `NSolve` stays unevaluated: for a polynomial `Solve`',
         'already gives numeric roots when there is no closed form, and',
@@ -14451,7 +14481,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // same function. `canonicalSolve()` builds a `Solve` expression, and only
       // its head is changed here.
       canonical: (ops, { engine: ce, scope }) => {
-        const solve = canonicalSolve(ce, ops);
+        const solve = canonicalSolve(ce, ops, 'NSolve');
         if (!isFunction(solve, 'Solve')) return solve;
         return withWrittenScope(ce._fn('NSolve', solve.ops), scope);
       },
@@ -21665,7 +21695,10 @@ function solverForms(
   return withNamedVariable(
     head,
     evaluate,
-    withFunctionForms(head, formulaEvaluation(prepared, ...rest))
+    withNameOfFunction(
+      head,
+      withFunctionForms(head, formulaEvaluation(prepared, ...rest))
+    )
   );
 }
 

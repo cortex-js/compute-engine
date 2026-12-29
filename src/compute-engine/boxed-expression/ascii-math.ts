@@ -834,7 +834,7 @@ const FUNCTIONS: Record<
       return `lim_(x -> ${serialize(val)}) ${serialize(fn)}(x)`;
     }
 
-    return `lim`;
+    return `${callName('Limit', 'Limit', options)}(${expr.ops.map((op) => serialize(op)).join(', ')})`;
   },
 
   // Note: use ops[0], not op1 because op1 is "Nothing" when empty, and
