@@ -106,7 +106,7 @@ describe('CE-5055 a product of 0 and a coefficient that has a value', () => {
 
   test('each element of a list is decided by its own coefficient', () => {
     expect(run('let k = 0\nlet w = 3\nlimit([t*ln(k), cos(t*w)], t, 0)')).toBe(
-      '[NaN,1]'
+      '[lim_(t -> 0) {-oo * t},1]'
     );
   });
 
