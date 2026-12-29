@@ -625,6 +625,7 @@ import {
   numericDerivativeOfApply,
   removableDerivativeOfApply,
   seriesDerivativeOfApply,
+  withFunctionForm,
 } from './calculus.js';
 import {
   isNumber,
@@ -14238,6 +14239,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         "The unknown may be omitted: it defaults to the equation's single free",
         'variable, or to `x` when there are several and one of them is `x`.',
         'When no unknown can be chosen, Solve stays unevaluated.',
+        'A function of one variable supplies the unknown, so that',
+        '`Solve(t => t^2 - 4)` gives `[2, -2]`.',
         'A bare first name supplies its value once, including a stored system.',
         'A compound equation is literal. Use `Evaluate(a)` to read a coefficient',
         'or `ReleaseHold(h)` to splice a held equation.',
@@ -14282,7 +14285,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       parameters: [
         {
           description:
-            'An equation, a bare expression read as `= 0`, or a list of equations.',
+            'An equation, a bare expression read as `= 0`, a function of one variable, or a list of equations.',
           sample: 'x^2 - 1 == 0',
         },
         {
@@ -14300,7 +14303,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce, scope }) =>
         withWrittenScope(canonicalSolve(ce, ops), scope),
       ...formulaEvaluation(
-        (ops, options) =>
+        withFunctionForm((ops, options) =>
           numericResult(
             solvePrepared(
               options.engine,
@@ -14309,7 +14312,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
               options.expression?.localScope
             ),
             options
-          ),
+          )
+        ),
         undefined,
         { exactInputs: true }
       ),
@@ -14423,7 +14427,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       parameters: [
         {
           description:
-            'The equation, an expression read as `= 0`, or a list of equations.',
+            'The equation, an expression read as `= 0`, a function of one variable, or a list of equations.',
           sample: 'x^2 == 2',
         },
         {
@@ -14448,8 +14452,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
       ...formulaEvaluation(
-        (ops, { engine, expression }) =>
-          solvePrepared(engine, ops, true, expression?.localScope),
+        withFunctionForm((ops, { engine, expression }) =>
+          solvePrepared(engine, ops, true, expression?.localScope)
+        ),
         undefined,
         { exactInputs: true }
       ),

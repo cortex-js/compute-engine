@@ -101,7 +101,7 @@ calculus	ContourIntegrate	name:contourIntegrate	roles	unlisted	untested	(express
 calculus	D	canonical:D	roles	unlisted	untested	(expression, variables: symbol*) -> expression
 calculus	DSolve	name:dSolve	lazy	unlisted	untested	(equation: expression, dependent: symbol, variable: symbol) -> expression
 calculus	Derivative	name:derivative	lazy	unlisted	untested	(function, order: integer<0..>*) -> function
-calculus	Integrate	name:integrate	roles	unlisted	untested	(function, limits+) -> list<tuple> | number | tensor | tuple
+calculus	Integrate	name:integrate	roles	unlisted	untested	(function, limits*) -> function | list<tuple> | number | tensor | tuple
 calculus	InterpolatingFunction	name:interpolatingFunction	lazy	unlisted	untested	(list<any>, number?) -> number
 calculus	JacobianMatrix	name:jacobianMatrix	lazy	unlisted	untested	(fs: any, variables: any?) -> value
 calculus	Limit	name:limit	lazy	unlisted	untested	(function, point: number, direction: number?) -> number

@@ -42,6 +42,21 @@ integrate(2*x, (x, 1, 3))
 // ➔ 8
 ```
 
+`D`, `integrate`, `limit` and `solve` also accept a function alone. The
+function supplies the variable, so you do not write it. The derivative and the
+antiderivative of a function are functions, which you can call.
+
+```epsil
+let f = t => t^2
+(D(f), D(f)(3), integrate(f), integrate(f, 0, 1), limit(f, 2))
+// ➔ ((t) => 2t, 6, (t) => 1/3 * t^3, 1/3, 4)
+```
+
+```epsil
+solve(t => t^2 - 4)
+// ➔ [2, -2]
+```
+
 A single name supplies its stored formula. Function parameters also supply
 their arguments inside compound formulas. Other coefficients stay symbolic
 unless you insert their values with `evaluate`. The mathematical variable
@@ -177,6 +192,8 @@ contourIntegrate(1/(x^2 + 1), x, realLineContour())
 
 Differentiate a formula with respect to one or more variables.
 
+A function of one variable alone supplies the variable, and the result is a function: `D(t => t^2)` → `t => 2t`.
+
 A single name supplies its value. Inside a compound formula, function arguments supply values and other coefficients stay symbolic.
 
 Use Evaluate to insert a coefficient or ReleaseHold to splice a formula.
@@ -220,12 +237,14 @@ apply(derivative(x => x^3, 2), 1)
 
 ### integrate
 
-MathJSON `Integrate` · `(function, limits+) -> list<tuple> | number | tensor | tuple`
+MathJSON `Integrate` · `(function, limits*) -> function | list<tuple> | number | tensor | tuple`
 
 - argument 1 — The integrand. Sample: `x => x^2`.
-- arguments 2, … — The variable of integration, alone for an antiderivative or with its bounds as `(x, a, b)`; several limits give a multiple integral.
+- arguments 2, … — The variable of integration, alone for an antiderivative or with its bounds as `(x, a, b)`; several limits give a multiple integral. After a function of one variable, the two bounds.
 
 Integrate a formula with respect to the named variable.
+
+A function of one variable supplies the variable: `integrate(f)` is an antiderivative, a function, and `integrate(f, a, b)` is the integral of f from a to b.
 
 A single name supplies the integrand. Function arguments also supply values inside a compound integrand.
 
@@ -241,6 +260,11 @@ integrate(x^2, x)
 ```epsil
 integrate(sin(x), (x, 0, pi))
 // ➔ 2
+```
+
+```epsil
+integrate(t => t^2, 0, 1)
+// ➔ 1/3
 ```
 
 ### interpolatingFunction
@@ -296,7 +320,9 @@ Limit of a function.
 
 Limit(f, x, a) is the limit of f as x approaches a.
 
-Limit(f, a) does not write the variable: it is the first, in sorted order (an uppercase letter before a lowercase one), of the symbols that the expression f reads from outside: not a constant, a library name, a function, or a symbol bound inside f such as the index of a Sum. A symbol with an assigned value is a candidate too, so an assignment does not change the variable. A function name such as Sin still denotes its function. A single name supplies its value.
+A function of one variable supplies the variable: Limit(f, a) and Limit(f, a, direction).
+
+When f is an expression, Limit(f, a) does not write the variable: it is the first, in sorted order (an uppercase letter before a lowercase one), of the symbols that the expression f reads from outside: not a constant, a library name, a function, or a symbol bound inside f such as the index of a Sum. A symbol with an assigned value is a candidate too, so an assignment does not change the variable. A function name such as Sin still denotes its function. A single name supplies its value.
 
 Use Evaluate to insert a value or ReleaseHold to splice a held formula.
 

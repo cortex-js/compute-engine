@@ -2773,10 +2773,7 @@ describe('hold: a caller local in a nested held call', () => {
         H +
           'function f(p) { id(id(do { let x = 3; Integrate(x => evaluate(p) * x) })) }; f(2)'
       )
-    ).toEqual([
-      'Integrate',
-      ['Function', ['Block', ['Multiply', 2, 'x']], 'x'],
-    ]);
+    ).toEqual(['Function', ['Block', ['Power', 'x', 2]], 'x']);
     expect(
       value(H + 'function f(p) { id(id(Sum(D(p * k * x^2), k, 1, 2))) }; f(2)')
     ).toEqual(['Multiply', 12, 'x']);
@@ -2869,18 +2866,16 @@ describe('hold: a caller local in a nested held call', () => {
     expect(
       value(H + 'function f(p) { id(id(Integrate(evaluate(p) * x^2))) }; f(2)')
     ).toEqual([
-      'Integrate',
-      ['Function', ['Block', ['Multiply', 2, ['Power', 'x', 2]]], 'x'],
+      'Function',
+      ['Block', ['Multiply', ['Rational', 2, 3], ['Power', 'x', 3]]],
+      'x',
     ]);
     expect(
       value(H + 'function f(p) { id(id(Integrate(evaluate(p) * 3))) }; f(2)')
     ).toEqual(['Integrate', ['Function', ['Block', 6]]]);
     expect(
       value(H + 'function f(p) { id(id(Integrate(_ * evaluate(p)))) }; f(2)')
-    ).toEqual([
-      'Integrate',
-      ['Function', ['Block', ['Multiply', 2, '_1']], '_1'],
-    ]);
+    ).toEqual(['Function', ['Block', ['Power', '_1', 2]], '_1']);
   });
 
   // CE-2499: an integral with no limit of a call of a caller local that
@@ -2911,7 +2906,11 @@ describe('hold: a caller local in a nested held call', () => {
       value(
         H + 'function f(p) { id(id(Integrate(evaluate(p(x))))) }; f((t) => t^2)'
       )
-    ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
+    ).toEqual([
+      'Function',
+      ['Block', ['Multiply', ['Rational', 1, 3], ['Power', 'x', 3]]],
+      'x',
+    ]);
     expect(
       value(
         H +

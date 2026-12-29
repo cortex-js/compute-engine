@@ -627,17 +627,20 @@ describe('INTEGRATE: a limit that names no variable', () => {
     expect(e.N().operator).toBe('Integrate');
   });
 
-  test('a bare symbol whose value is a function is not a constant', () => {
+  test('a bare symbol whose value is a function supplies the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto x^2'));
-    // Not `g·1` (an `incompatible-type` error): the integral stays
-    // unevaluated, and the compile declines.
-    for (const e of [
-      ce.parse('\\int_0^1 g'),
-      ce.box(['Integrate', 'Sin', ['Limits', 0, 1]]),
-    ]) {
-      expect(e.evaluate().operator).toBe('Integrate');
-      expect(e.N().operator).toBe('Integrate');
+    // Not `g·1` (an `incompatible-type` error). The compile declines.
+    for (const [e, exact, approx] of [
+      [ce.parse('\\int_0^1 g'), '1/3', 1 / 3],
+      [
+        ce.box(['Integrate', 'Sin', ['Limits', 0, 1]]),
+        '1 - cos(1)',
+        1 - Math.cos(1),
+      ],
+    ] as const) {
+      expect(e.evaluate().toString()).toBe(exact);
+      expect(e.N().re).toBeCloseTo(approx, 12);
       expect(() => compile(e, { fallback: false })).toThrow(
         /Could not compile/
       );

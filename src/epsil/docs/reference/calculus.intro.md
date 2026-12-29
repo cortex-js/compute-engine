@@ -28,6 +28,21 @@ integrate(2*x, (x, 1, 3))
 // ➔ 8
 ```
 
+`D`, `integrate`, `limit` and `solve` also accept a function alone. The
+function supplies the variable, so you do not write it. The derivative and the
+antiderivative of a function are functions, which you can call.
+
+```epsil
+let f = t => t^2
+(D(f), D(f)(3), integrate(f), integrate(f, 0, 1), limit(f, 2))
+// ➔ ((t) => 2t, 6, (t) => 1/3 * t^3, 1/3, 4)
+```
+
+```epsil
+solve(t => t^2 - 4)
+// ➔ [2, -2]
+```
+
 A single name supplies its stored formula. Function parameters also supply
 their arguments inside compound formulas. Other coefficients stay symbolic
 unless you insert their values with `evaluate`. The mathematical variable

@@ -686,10 +686,8 @@ when `g` gets a value (`isHeldCallee()` in `function-utils.ts`; user decision
 2026-10-09). A callee with a known type that is not a function still uses the
 shorthand: `Apply(x + 1, 2)` is `3`. One exception: a `D`, a `Series`
 or an `Integrate` of a function with no variable written is held too, alone or
-in an expression with no other free name. It stays unevaluated and its free
-names are coefficients, so `D(j ↦ a·j)(3)` and `(2·D(j ↦ a·j))(3)` keep the `a`
-and the 3. An expression with a free name outside of the `D` is a shorthand
-function of its names: `(x² + D(j ↦ 2j))(3)` is `9 + D(j ↦ 2j)`
+in an expression with no other free name. Its value is a function and its free
+names are coefficients, so `D(j ↦ a·j)(3)` is `a`
 (`isFormulaWithoutVariable()` in `quotation.ts`).
 
 `subs()` replaces only the free occurrences of a name: a name that a binder
@@ -1268,12 +1266,26 @@ These [checks](../test/compute-engine/binding/apply-binder-variable-argument.tes
 concern numeric assignments. Whether to expand a stored formula inside
 a larger expression such as `e + 1` is a separate question (CE-4092).
 
+**A function alone supplies the variable.** `D`, `Integrate`, `Limit`, `Solve`
+and `NSolve` accept a function of one variable with no variable written: a
+literal, a name that holds a function, a library function, or an expression
+whose type is a function (`isUnivariateFunction()`,
+`boxed-expression/function-forms.ts`). The literal and the name give the same
+result. `D(j ↦ a·j)` is the function `j ↦ a`, `Integrate(f)` is an
+antiderivative, also a function, and `Solve(f)` is the list of the roots.
+`Integrate(f, a, b)` is the integral from `a` to `b`, and `Limit(f, a)` is the
+limit at `a`: the operands after the function are values, also when they are
+names. The operator is evaluated on the body with a new name for the parameter
+(`withFunctionForm()`, `library/calculus.ts`), so the parameter has the name of
+no global. A function of several parameters does not say which one is the
+variable, and the operator stays unevaluated.
+
 In `D(expr)` and `Series(expr)`, a function literal with a parameter writes its
-own variable, so its free names are never candidates: `D(j ↦ a·j)` stays
-unevaluated, and `D(j ↦ a·j, j)` is `a`. The same applies to a list or a tuple
-with such a literal, and to `D(D(j ↦ a·j))`. When such a formula leaves a
-function, it takes the values of the locals, as with a written variable: with
-`g(p) = { let q = p; D(j ↦ q·j) }`, `g(3)` is `D(j ↦ 3j)`.
+own variable, so its free names are never candidates: `D(j ↦ a·j, j)` is `a`,
+and `Series(j ↦ a·j)` stays unevaluated. The same applies to a list or a tuple
+with such a literal. When such a formula leaves a function, it takes the values
+of the locals, as with a written variable: with
+`g(p) = { let q = p; D(j ↦ q·j) }`, `g(3)` is `j ↦ 3`.
 
 Boxing before or after an assignment gives the same result only when one of
 these is true for each assigned symbol of `expr`:
@@ -1290,7 +1302,9 @@ variable; boxed after, it takes `t`.
 An integral with no limits, `Integrate(expr)`, is not one of these forms. Its
 integrand is a function literal whose parameters are the unknowns of `expr`
 (`canonicalFunctionLiteral()`), and a symbol with an assigned value is not an
-unknown, so it is not a variable of the integral: after `x := 5`,
+unknown, so it is not a variable of the integral. `Integrate(x^2)` has the
+canonical form of `Integrate(x ↦ x^2)`, and its value is the function
+`x ↦ 1/3·x^3`. After `x := 5`,
 `Integrate(x^2)` has no parameter and stays unevaluated, where
 `Integrate(x^2, Limits(Nothing, 0, 1))` is 1/3 and `D(x^3)` is `3x^2`. Write
 the variable (`Integrate(x^2, x)`) to integrate in a symbol with a value. A

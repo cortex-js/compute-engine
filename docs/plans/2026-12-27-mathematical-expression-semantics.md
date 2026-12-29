@@ -303,6 +303,16 @@ Each step can be reverted alone.
 | 6 | Apply the rule, one operator family at a time, with its documents | suites, applications, compiled values, timing within 3% | |
 | 7 | Remove the exceptions in the table, review the 32 issues | | |
 
+**Result of step 3:** interpreted, done for `D`, `integrate`, `limit`, `solve`
+and `nSolve`: a literal and a name give the same result
+(`test/compute-engine/calculus/function-forms.test.ts`). Compiled, the
+JavaScript and GLSL targets accept a literal with bounds and a limit at a
+constant point. A named function with bounds, `D(f)(x)`, `integrate(f)(x)`,
+`solve` and a limit at a variable point decline. `series` does not have the
+function form with a point. `integrate(t => t^2, t, b)`, where the first bound
+has the name of the parameter, is still read as an integral in `t` and `b`: R4
+removes this reading in step 6.
+
 **Result of steps 1 and 2:** both conditions of step 1 are met, except that the
 differences were classified by kind and sampled. For step 2, the unused code was
 measured and not deleted, and compiled code was compared on nine functions only.
