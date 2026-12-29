@@ -219,8 +219,8 @@ print(h(s + 1))`)
       printed(`function g(c) { z => sum(c*D(c^3*s, c, s), (s, 1, 3)) }
 print(g(s)(1))
 function h(c) { let L = map(j => sum(c*D(c^3*s, c, s), (s, 1, 3)), 1..oo); c = 9; L[1] }
-print(h(s))`)
-    ).toEqual(['9s^3', '9s^3']);
+print(h(t))`)
+    ).toEqual(['9s^3', '9t^3']);
   });
 
   test.each(['', 't = 9;'])(

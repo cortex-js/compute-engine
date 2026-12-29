@@ -264,6 +264,7 @@ import {
   listLengthError,
   mappedEntryReader,
   readsGlobalList,
+  readsListWhole,
   readsParameterList,
   rebuildWithBinding,
   withParameterLists,
@@ -291,6 +292,7 @@ import {
 } from '../boxed-expression/implicit-function.js';
 import {
   _setCallsRecursiveFunction,
+  _setReadsListWhole,
   withNamedVariable,
 } from '../boxed-expression/named-variable-evaluation.js';
 // Self-registers the `expr.explain('D')` driver (see explain.ts)
@@ -3170,6 +3172,7 @@ function openNumericalOperands(
 }
 _setOpenNumericalOperands(openNumericalOperands);
 _setCallsRecursiveFunction(callsRecursiveFunction);
+_setReadsListWhole(readsListWhole);
 
 /**
  * `expr`, which holds `formulas` of the caller, with each free name of the

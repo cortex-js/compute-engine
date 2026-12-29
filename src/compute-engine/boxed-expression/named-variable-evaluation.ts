@@ -84,6 +84,16 @@ export function _setCallsRecursiveFunction(
   callsRecursiveFunction = fn;
 }
 
+// The test is in `library/parameter-lists.ts`, a layer above this one.
+let readsListWhole: (
+  e: Expression,
+  names: ReadonlySet<string>
+) => boolean = () => false;
+/** @internal */
+export function _setReadsListWhole(fn: typeof readsListWhole): void {
+  readsListWhole = fn;
+}
+
 /** The last call that an operator was evaluated with (`evaluated`). The next evaluation
  * uses it again when its formula is the same: a derivative is recorded for its node. */
 const lastCalls = new WeakMap<object, Expression>();
@@ -677,6 +687,18 @@ function* namedVariableSteps(
       : head === 'Series'
         ? operands[1]
         : undefined;
+  // A limit at a list that has no value there is one limit for each point:
+  // `limit(1/t, t, [0, 1])`.
+  const atEachPoint = (formula: Expression, value: Expression): Expression => {
+    const points =
+      point && isFunction(value, head) ? elementsOf(point) : undefined;
+    return points && !readsListWhole(formula, new Set(codeNames.values()))
+      ? ce.function(
+          'List',
+          points.map((x) => valueAt(formula, x))
+        )
+      : value;
+  };
   // The value at a list is the one of the formula with the list in the place of `x`:
   // `[1, 2]*x` at `[3, 4]` is `[3, 8]`, and `[x, x^2]` is `[[3, 4], [9, 16]]`.
   const isPaired =
@@ -690,7 +712,7 @@ function* namedVariableSteps(
         (isPaired &&
           point &&
           atEachElement(formula, [point], (x, [p]) => valueAt(x, p))) ||
-        valueAt(formula, point),
+        atEachPoint(formula, valueAt(formula, point)),
       'variable',
       definitionsOf(names.filter((n) => codeNames.get(n) === n))
     )
@@ -1045,23 +1067,21 @@ function withFractions(
 }
 
 /** `e`, a formula in `names`, with each operator in it that has no other form taken at
- * `points`. In a sum with other terms in `names`, an operator at a list is the list of
- * its values: with `t = [1, 2]`, `int(q(t) dt) + t` has the elements `int(q(t) dt)` at
- * 1, plus 1, and `int(q(t) dt)` at 2, plus 2. Elsewhere it is taken at the whole list,
- * because its formula can read the list: `D(mean(t), t)`. */
+ * `points`. An operator at a list is the list of its values, unless its formula reads
+ * the whole list: `D(mean(t), t)`. */
 function withOperatorsAt(
   e: Expression,
   names: ReadonlyArray<string>,
-  points: ReadonlyArray<Expression>,
-  inSum = false
+  points: ReadonlyArray<Expression>
 ): Expression {
   if (!isFunction(e) || !names.some((n) => e.has(n))) return e;
   const ce = e.engine;
   const at = (values: ReadonlyArray<Expression>) =>
     e.subs(Object.fromEntries(names.map((n, i) => [n, values[i]])));
   if (GIVES_FORMULA.has(e.operator)) {
+    if (readsListWhole(e.op1, new Set(names))) return at(points);
     const lists = points.map((x, i) =>
-      inSum && e.has(names[i]) ? elementsOf(x) : undefined
+      e.has(names[i]) ? elementsOf(x) : undefined
     );
     const count = lists.find((x) => x !== undefined)?.length;
     if (!count || lists.some((x) => x && x.length !== count)) return at(points);
@@ -1072,23 +1092,8 @@ function withOperatorsAt(
       )
     );
   }
-  inSum ||= e.operator === 'Add' && readsOutsideOperators(e, names);
-  const ops = e.ops.map((x) => withOperatorsAt(x, names, points, inSum));
+  const ops = e.ops.map((x) => withOperatorsAt(x, names, points));
   return ops.every((x, i) => x === e.ops[i]) ? e : ce.function(e.operator, ops);
-}
-
-/** Whether `e` reads one of `names` in a place that is not in an operator whose value
- * is a formula. */
-function readsOutsideOperators(
-  e: Expression,
-  names: ReadonlyArray<string>
-): boolean {
-  if (isSymbol(e)) return names.includes(e.symbol);
-  return (
-    isFunction(e) &&
-    !GIVES_FORMULA.has(e.operator) &&
-    e.ops.some((x) => readsOutsideOperators(x, names))
-  );
 }
 
 function isFunctionValue(x: Expression, names: ReadonlyArray<string>): boolean {
