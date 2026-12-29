@@ -5171,8 +5171,8 @@ by its name to `Map` compiles (`Map(Sin, L)`). A derivative callee,
 defined function: the code is the closed form of the derivative
 (`f := t ↦ t^3` gives `3 * (_.x * _.x)` for `f'(x)`).
 
-A function alone (`docs/SCOPING-MODEL.md`, "A function alone supplies the
-variable") compiles as the literal does. `D(f)(x)` is the code of
+The name of a function (`docs/SCOPING-MODEL.md`, "Operators that expect a
+function") compiles as the literal does. `D(f)(x)` is the code of
 `Apply(Derivative(f, 1), x)`. `Integrate(f)(x)` is the closed form
 of the antiderivative, and declines when there is none. `Integrate(f, a, b)`,
 `NIntegrate(f, a, b)` and `ND(f, x)` of a name are the code of the literal

@@ -631,6 +631,8 @@ follow the rule. The gaps that remain are listed there.
   rule, the witnesses of 6 still give a wrong value: CE-4925, CE-5175, CE-5177, CE-5181,
   CE-5183 and CE-5347. The other witnesses give the value of the rule, or have no value
   or an error by the rule. CE-5445 is also solved.
+- **Step 5** is done: the mathematical letters are removed, with the part of `Evaluate`
+  that opened them.
 - **Removal of the old code.** Against `65a893b3d835a1bdcdc728b6ddb30e8b7cfeb8c2`, the
   TypeScript of `src/` has 5,733 lines added and 16,031 removed, and the tests 8,178 added and
   12,029 removed. The largest reductions are in `quotation.ts`, `calculus-formulas.ts`,
