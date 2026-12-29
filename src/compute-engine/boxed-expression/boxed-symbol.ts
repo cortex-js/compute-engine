@@ -1,7 +1,11 @@
 import { evaluatePreparedValue } from '../document-preparation/value-pass.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
 import { isDeclaredLocal } from './declared-local.js';
-import { runningVariable, valueIsHidden } from './hidden-values.js';
+import {
+  runningVariable,
+  runningVariableKey,
+  valueIsHidden,
+} from './hidden-values.js';
 import { isBeingDefined } from './declared-parameter-result.js';
 import { anyMacroDeclared, expandMacro } from './macro.js';
 import { isScratchBinding } from '../scratch-scopes.js';
@@ -291,14 +295,27 @@ type SymbolResolution = {
   def: BoxedDefinition | undefined;
   scope: Scope | undefined;
 };
-const STORED_VALUE_MEMOS = new WeakMap<
+type StoredValueMemos = WeakMap<
   Expression,
   [
     StoredValueMemo | undefined,
     StoredValueMemo | undefined,
     StoredValueMemo | undefined,
   ]
->();
+>;
+const STORED_VALUE_MEMOS: StoredValueMemos = new WeakMap();
+/** The memos of the values that are read while an operator with a named variable is
+ * evaluated (`runningVariableKey()`). */
+const VARIABLE_VALUE_MEMOS = new WeakMap<object, StoredValueMemos>();
+
+function storedValueMemos(): StoredValueMemos {
+  const key = runningVariableKey();
+  if (key === undefined) return STORED_VALUE_MEMOS;
+  let memos = VARIABLE_VALUE_MEMOS.get(key);
+  if (memos === undefined)
+    VARIABLE_VALUE_MEMOS.set(key, (memos = new WeakMap()));
+  return memos;
+}
 
 /** The value that the value half of `binding` holds, or `undefined` when
  *  there is no binding, the binding is an operator definition, or the value
@@ -3412,7 +3429,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     )
       return compute();
     const ce = this.engine;
-    const memos = STORED_VALUE_MEMOS.get(value);
+    const stored = storedValueMemos();
+    const memos = stored.get(value);
     const entry = memos?.[route];
     if (
       entry !== undefined &&
@@ -3501,7 +3519,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     };
     const slot = memos ?? [undefined, undefined, undefined];
     slot[route] = fresh;
-    STORED_VALUE_MEMOS.set(value, slot);
+    stored.set(value, slot);
     return result;
   }
 

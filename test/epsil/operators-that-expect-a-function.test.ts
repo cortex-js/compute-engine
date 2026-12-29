@@ -184,10 +184,10 @@ describe('A limit keeps its form', () => {
 describe('Lists', () => {
   check([
     // `[1, 2]*x` at `x = [3, 4]`, as outside the operator.
-    ['limit([1, 2]*x, x, [3, 4])', '[3,8]'],
-    ['let p = [1, 2]\nlimit(p*x, x, [3, 4])', '[3,8]'],
-    ['let x = [3, 4]\nD([1, 2]*x^2, x)', '[6,16]'],
-    ['let p = [1, 2]\nintegrate(p*x, (x, 0, [3, 4]))', '[9/2,16]'],
+    ['limit([1, 2]*x, x, [3, 4])', '[[3,4],[6,8]]'],
+    ['let p = [1, 2]\nlimit(p*x, x, [3, 4])', '[[3,4],[6,8]]'],
+    ['let x = [3, 4]\nD([1, 2]*x^2, x)', '[[6,8],[12,16]]'],
+    ['let p = [1, 2]\nintegrate(p*x, (x, 0, [3, 4]))', '[[9/2,8],[9,16]]'],
     // The elements of a written list are formulas of their own.
     ['limit([x, x^2], x, [3, 4])', '[[3,4],[9,16]]'],
     [

@@ -447,11 +447,11 @@ function* namedVariableSteps(
       specs.push((rename) => ce._fn('List', [rename(spec.op1), order]));
     } else if (isFunction(spec, 'Limits')) {
       // The first limit is the outermost integral: a bound of a later one is a
-      // formula in the variables before it.
+      // formula in the variables before it, also through a stored formula or a call.
       const [variable, ...bounds] = spec.ops;
       const values: { value: Expression; names: string[] }[] = [];
       for (const bound of bounds) {
-        const names = earlier.filter((n) => bound.has(n));
+        const names = isNumber(bound) ? [] : [...earlier];
         const value = isSymbol(bound, 'Nothing')
           ? bound
           : names.length === 0
@@ -552,25 +552,19 @@ function* namedVariableSteps(
       : head === 'Series'
         ? operands[1]
         : undefined;
-  // `[1, 2]*x` at `x = [3, 4]` is `[3, 8]`, but the elements of the list `[x, x^2]`
-  // are formulas of their own.
-  const isPaired = !isFunction(written, 'List');
   const value = outside(() =>
     withValueShield(
       ce,
       [...codeNames.values()],
-      () =>
-        (isPaired &&
-          point &&
-          atEachElement(formula, [point], (x, [p]) => valueAt(x, p))) ||
-        valueAt(formula, point),
+      () => valueAt(formula, point),
       'variable',
       hidden
     )
   );
   if (!value.isValid) return value;
   // The value of `D(e, x)` is a formula in the variable, which has its value here.
-  // An `x` in the value of another operator comes from an argument.
+  // An `x` in the value of another operator comes from an argument. Where the value is
+  // a list, each element is a formula of its own, taken at the whole value of `x`.
   const open = openNames(head, operands, codeNames);
   return outside(() => {
     const at = (x: Expression, names: string[], values: Expression[]) =>
@@ -636,21 +630,15 @@ function* namedVariableSteps(
       )
     )
       return free.length > 0 ? at(value, free, points) : value;
-    return (
-      (isPaired &&
-        atEachElement(value, points, (x, values) =>
-          at(x, free, values).evaluate({ numericApproximation })
-        )) ||
-      at(
-        withListPoints(
-          value,
-          free.map((n) => codeNames.get(n)!),
-          points
-        ),
-        free,
-        names
-      ).evaluate({ numericApproximation })
-    );
+    return at(
+      withListPoints(
+        value,
+        free.map((n) => codeNames.get(n)!),
+        points
+      ),
+      free,
+      names
+    ).evaluate({ numericApproximation });
   });
 }
 
@@ -802,36 +790,6 @@ function elementsOf(x: Expression): ReadonlyArray<Expression> | undefined {
 function asWrittenList(x: Expression): Expression {
   const elements = isFunction(x, 'List') ? undefined : elementsOf(x);
   return elements ? x.engine._fn('List', elements) : x;
-}
-
-/**
- * The list of `compute` on each element of the list `formula` and the element of
- * `values` at the same position: with `p = [1, 2]`, the value of `p*x` at
- * `x = [3, 4]` is `[3, 8]`, for a limit and for a derivative too. `undefined` when
- * `formula`, or each of `values`, is not a list.
- */
-function atEachElement(
-  formula: Expression,
-  values: ReadonlyArray<Expression>,
-  compute: (formula: Expression, values: Expression[]) => Expression
-): Expression | undefined {
-  if (!isFunction(formula, 'List')) return undefined;
-  const lists = values.map(elementsOf);
-  if (lists.every((x) => x === undefined)) return undefined;
-  const ce = formula.engine;
-  const count = formula.nops;
-  const other = lists.find((x) => x !== undefined && x.length !== count);
-  if (other)
-    return ce.error('incompatible-dimensions', `${count} vs ${other.length}`);
-  return ce.function(
-    'List',
-    formula.ops.map((x, i) =>
-      compute(
-        x,
-        values.map((v, k) => lists[k]?.[i] ?? v)
-      )
-    )
-  );
 }
 
 /** A number that `e` holds as a decimal, as a fraction: `0.1` is `1/10`. The terms of

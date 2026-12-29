@@ -72,6 +72,15 @@ export function hasRunningVariable(): boolean {
   return hidden.some((shield) => shield.symbols !== undefined);
 }
 
+/** The innermost operator that is evaluated with a named variable, as a key, or
+ * `undefined`: a value that is computed there can hold the variable, and another
+ * evaluation must not use it. */
+export function runningVariableKey(): object | undefined {
+  for (let i = hidden.length - 1; i >= 0; i--)
+    if (hidden[i].symbols !== undefined) return hidden[i];
+  return undefined;
+}
+
 /** True when the value of the definition `def` is hidden. */
 export function valueIsHidden(def: object): boolean {
   if (hidden.length === 0) return false;
