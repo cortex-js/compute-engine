@@ -45,7 +45,11 @@ import {
   isString,
   isSymbol,
 } from './type-guards.js';
-import { awaitedOperandOptions, withValueShield } from './utils.js';
+import {
+  awaitedOperandOptions,
+  userFunctionLiteral,
+  withValueShield,
+} from './utils.js';
 import { callsRecursiveFunction } from '../symbolic/derivative.js';
 
 type Operands = ReadonlyArray<Expression>;
@@ -71,6 +75,30 @@ const GIVES_FORMULA: ReadonlySet<string> = new Set([
 
 /** Calls of an operator on an evaluated formula: its own code runs on them. */
 const evaluated = new WeakSet<object>();
+
+/** The last call that an operator was evaluated with (`evaluated`). The next evaluation
+ * uses it again when its formula is the same: a derivative is recorded for its node. */
+const lastCalls = new WeakMap<object, Expression>();
+
+/** Whether `a` and `b` are the same expression in the same names, except `variables`. */
+function isSameCall(
+  a: Expression,
+  b: Expression,
+  variables: ReadonlyArray<string>
+): boolean {
+  if (a === b) return true;
+  if (isSymbol(a))
+    return (
+      isSymbol(b, a.symbol) &&
+      (variables.includes(a.symbol) || a.valueDefinition === b.valueDefinition)
+    );
+  if (!isFunction(a)) return !isFunction(b) && a.isSame(b);
+  return (
+    isFunction(b, a.operator) &&
+    a.nops === b.nops &&
+    a.ops.every((x, i) => isSameCall(x, b.ops[i], variables))
+  );
+}
 
 /** An ordinary argument, to evaluate in the scope around the operator. When it
  * gives a name (`isName`), `symbol(nm)` in it is a symbol, and not its value. */
@@ -374,12 +402,14 @@ function* namedVariableSteps(
     return ce.error('unexpected-argument', names.join(', '));
 
   // A name with no value is a formula, also when it is declared.
-  const hidden = outside(() =>
-    names.flatMap((n) => {
-      const def = ce.symbol(n).valueDefinition;
-      return def && !def.isConstant ? [def] : [];
-    })
-  );
+  const definitionsOf = (names: string[]) =>
+    outside(() =>
+      names.flatMap((n) => {
+        const def = ce.symbol(n).valueDefinition;
+        return def && !def.isConstant ? [def] : [];
+      })
+    );
+  const hidden = definitionsOf(names);
   // `ImaginaryUnit` is a number in any expression that is built with it, so a variable
   // with that name has another one during the evaluation.
   const ownNames = new Map(
@@ -427,7 +457,9 @@ function* namedVariableSteps(
   const specs: ((rename: Rename) => Expression)[] = [];
   const read: Expression[] = [];
   const argument = function* (argument: Expression): Steps {
-    const value = yield { argument };
+    let value = (yield { argument })!;
+    // An effect that gives a number only for an approximation runs once.
+    if (numericApproximation && !value.isPure) value = outside(() => value.N());
     read.push(value);
     return value;
   };
@@ -457,7 +489,13 @@ function* namedVariableSteps(
           : names.length === 0
             ? (yield* argument(bound))!
             : outside(() =>
-                evaluateFormula(ce, head, bound, symbolsOf(names), hidden)
+                evaluateFormula(
+                  ce,
+                  head,
+                  bound,
+                  symbolsOf(names),
+                  definitionsOf(names)
+                )
               );
         values.push({ value, names });
       }
@@ -539,9 +577,14 @@ function* namedVariableSteps(
         : head === 'Series'
           ? [operands[0], point!, ...operands.slice(2)]
           : operands;
-    const call = make([formula, ...args]);
+    let call = make([formula, ...args]);
     // An error in a branch that is not taken is not an error of the operator.
     if (!call.isValid && formula.isValid) return call;
+    if (expression) {
+      const last = lastCalls.get(expression);
+      if (last && isSameCall(call, last, [...codeNames.values()])) call = last;
+      else lastCalls.set(expression, call);
+    }
     evaluated.add(call);
     const result = call.evaluate({ numericApproximation });
     return isExact || result.operator === head ? result : result.N();
@@ -552,24 +595,50 @@ function* namedVariableSteps(
       : head === 'Series'
         ? operands[1]
         : undefined;
+  // The value at a list is the one of the formula with the list in the place of `x`:
+  // `[1, 2]*x` at `[3, 4]` is `[3, 8]`, and `[x, x^2]` is `[[3, 4], [9, 16]]`.
+  const isPaired =
+    ![...codeNames.values()].some((n) => formula.has(n)) ||
+    !outside(() => isWrittenList(written));
   const value = outside(() =>
     withValueShield(
       ce,
       [...codeNames.values()],
-      () => valueAt(formula, point),
+      () =>
+        (isPaired &&
+          point &&
+          atEachElement(formula, [point], (x, [p]) => valueAt(x, p))) ||
+        (!isPaired &&
+        isFunction(formula, 'List') &&
+        operands.some(
+          (x) =>
+            isFunction(x, 'Limits') &&
+            x.ops.slice(1).some((bound) => elementsOf(bound))
+        )
+          ? ce.function(
+              'List',
+              formula.ops.map((x) => valueAt(x))
+            )
+          : valueAt(formula, point)),
       'variable',
       hidden
     )
   );
   if (!value.isValid) return value;
   // The value of `D(e, x)` is a formula in the variable, which has its value here.
-  // An `x` in the value of another operator comes from an argument. Where the value is
-  // a list, each element is a formula of its own, taken at the whole value of `x`.
+  // An `x` in the value of another operator comes from an argument.
   const open = openNames(head, operands, codeNames);
   return outside(() => {
     const at = (x: Expression, names: string[], values: Expression[]) =>
       x.subs(
         Object.fromEntries(names.map((n, i) => [codeNames.get(n)!, values[i]]))
+      );
+    // The operators in `x` that have no other form are taken at the points.
+    const atPoints = (x: Expression, free: string[], points: Expression[]) =>
+      withOperatorsAt(
+        x,
+        free.map((n) => codeNames.get(n)!),
+        points
       );
     // A solution in another unknown: `[(3 - i, i)]`.
     const unknowns = isSolverHead(head)
@@ -591,15 +660,7 @@ function* namedVariableSteps(
     if (isFunction(value, head)) {
       const points = symbols.map((x, i) => x.value ?? names[i]);
       if (symbols.some((x) => x.value !== undefined))
-        return at(
-          withListPoints(
-            value,
-            free.map((n) => codeNames.get(n)!),
-            points
-          ),
-          free,
-          points
-        );
+        return at(atPoints(value, free, points), free, points);
       if (hasOwnNames) return undefined;
       if (names.some((x, i) => x !== symbols[i])) return at(value, free, names);
       // A stored list holds the call in a scope that gives its variables: the `t` of
@@ -630,15 +691,15 @@ function* namedVariableSteps(
       )
     )
       return free.length > 0 ? at(value, free, points) : value;
-    return at(
-      withListPoints(
-        value,
-        free.map((n) => codeNames.get(n)!),
-        points
-      ),
-      free,
-      names
-    ).evaluate({ numericApproximation });
+    return (
+      (isPaired &&
+        atEachElement(value, points, (x, values) =>
+          at(x, free, values).evaluate({ numericApproximation })
+        )) ||
+      at(atPoints(value, free, points), free, names).evaluate({
+        numericApproximation,
+      })
+    );
   });
 }
 
@@ -792,6 +853,59 @@ function asWrittenList(x: Expression): Expression {
   return elements ? x.engine._fn('List', elements) : x;
 }
 
+/**
+ * The list of `compute` on each element of the list `formula` and the element of
+ * `values` at the same position: with `p = [1, 2]`, the value of `p*x` at
+ * `x = [3, 4]` is `[3, 8]`, for a limit and for a derivative too. `undefined` when
+ * `formula`, or each of `values`, is not a list.
+ */
+function atEachElement(
+  formula: Expression,
+  values: ReadonlyArray<Expression>,
+  compute: (formula: Expression, values: Expression[]) => Expression
+): Expression | undefined {
+  if (!isFunction(formula, 'List')) return undefined;
+  const lists = values.map(elementsOf);
+  if (lists.every((x) => x === undefined)) return undefined;
+  const ce = formula.engine;
+  const count = formula.nops;
+  const other = lists.find((x) => x !== undefined && x.length !== count);
+  if (other)
+    return ce.error('incompatible-dimensions', `${count} vs ${other.length}`);
+  return ce.function(
+    'List',
+    formula.ops.map((x, i) =>
+      compute(
+        x,
+        values.map((v, k) => lists[k]?.[i] ?? v)
+      )
+    )
+  );
+}
+
+/** Whether the value of `e` is a list that is written, in `e`, in a value that `e` names
+ * or in the body of a function that `e` calls: `[x, x^2]`, and not `[1, 2]*x`. */
+function isWrittenList(e: Expression, depth = 0): boolean {
+  if (isFunction(e, 'List')) return true;
+  if (depth > 8) return false;
+  if (
+    isFunction(e, 'Function') ||
+    isFunction(e, 'Apply') ||
+    (isFunction(e, 'Block') && e.nops === 1)
+  )
+    return isWrittenList(e.op1, depth + 1);
+  if (isSymbol(e)) {
+    const { valueDefinition } = e.valueDefinition
+      ? e
+      : e.engine.symbol(e.symbol);
+    const value = valueDefinition?.value;
+    return value !== undefined && isWrittenList(value, depth + 1);
+  }
+  if (!isFunction(e)) return false;
+  const body = userFunctionLiteral(e);
+  return isFunction(body) && isWrittenList(body.op1, depth + 1);
+}
+
 /** A number that `e` holds as a decimal, as a fraction: `0.1` is `1/10`. The terms of
  * a limit cancel only when no coefficient is rounded:
  * `√(0.1x + 1) - √(0.1x)` tends to 0 at infinity. `undefined` when `e` is another
@@ -834,36 +948,51 @@ function withFractions(
   );
 }
 
-/** `e`, a formula in `names` that is taken at `points`, with each operator in it that
- * has no other form written as the list of its values, where a point is a list: with
- * `t = [1, 2]`, `int(q(t) dt) + t` has the elements `int(q(t) dt)` at 1, plus 1, and
- * `int(q(t) dt)` at 2, plus 2. */
-function withListPoints(
+/** `e`, a formula in `names`, with each operator in it that has no other form taken at
+ * `points`. In a sum with other terms in `names`, an operator at a list is the list of
+ * its values: with `t = [1, 2]`, `int(q(t) dt) + t` has the elements `int(q(t) dt)` at
+ * 1, plus 1, and `int(q(t) dt)` at 2, plus 2. Elsewhere it is taken at the whole list,
+ * because its formula can read the list: `D(mean(t), t)`. */
+function withOperatorsAt(
   e: Expression,
   names: ReadonlyArray<string>,
-  points: ReadonlyArray<Expression>
+  points: ReadonlyArray<Expression>,
+  inSum = false
 ): Expression {
   if (!isFunction(e) || !names.some((n) => e.has(n))) return e;
   const ce = e.engine;
+  const at = (values: ReadonlyArray<Expression>) =>
+    e.subs(Object.fromEntries(names.map((n, i) => [n, values[i]])));
   if (GIVES_FORMULA.has(e.operator)) {
     const lists = points.map((x, i) =>
-      e.has(names[i]) ? elementsOf(x) : undefined
+      inSum && e.has(names[i]) ? elementsOf(x) : undefined
     );
     const count = lists.find((x) => x !== undefined)?.length;
-    if (!count || lists.some((x) => x && x.length !== count)) return e;
+    if (!count || lists.some((x) => x && x.length !== count)) return at(points);
     return ce.function(
       'List',
       Array.from({ length: count }, (_, k) =>
-        e.subs(
-          Object.fromEntries(
-            names.map((n, i) => [n, lists[i]?.[k] ?? points[i]])
-          )
-        )
+        at(points.map((x, i) => lists[i]?.[k] ?? x))
       )
     );
   }
-  const ops = e.ops.map((x) => withListPoints(x, names, points));
+  inSum ||= e.operator === 'Add' && readsOutsideOperators(e, names);
+  const ops = e.ops.map((x) => withOperatorsAt(x, names, points, inSum));
   return ops.every((x, i) => x === e.ops[i]) ? e : ce.function(e.operator, ops);
+}
+
+/** Whether `e` reads one of `names` in a place that is not in an operator whose value
+ * is a formula. */
+function readsOutsideOperators(
+  e: Expression,
+  names: ReadonlyArray<string>
+): boolean {
+  if (isSymbol(e)) return names.includes(e.symbol);
+  return (
+    isFunction(e) &&
+    !GIVES_FORMULA.has(e.operator) &&
+    e.ops.some((x) => readsOutsideOperators(x, names))
+  );
 }
 
 function isFunctionValue(x: Expression, names: ReadonlyArray<string>): boolean {

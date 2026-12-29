@@ -5515,6 +5515,11 @@ function differentiateNode(
 
   // Product rule
   if (expr.operator === 'Multiply') {
+    if (
+      expr.nops > MAX_EXPANDED_PRODUCT_FACTORS &&
+      expr.ops.filter((x) => x.has(v)).length > MAX_EXPANDED_PRODUCT_FACTORS
+    )
+      return undefined;
     // The product of two matrices does not commute, so the derivative of
     // each factor replaces that factor IN PLACE: (f·g)' is f'·g + f·g', not
     // f'·g + g'·f. A product with no factor that may be a matrix keeps the
@@ -6409,8 +6414,8 @@ function differentiateNode(
 }
 
 /**
- * The largest number of factors a `Product` is expanded to before it is
- * differentiated (see `differentiateBigOp()`). The product rule writes one
+ * The largest number of factors that hold the variable in a product that is
+ * differentiated, written out or as a `Product` (`differentiateBigOp()`). The product rule writes one
  * term per factor, and each term repeats the other factors, so the size of
  * the derivative grows with the square of this number.
  */

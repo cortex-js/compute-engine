@@ -251,6 +251,7 @@ function symbolicLimitUncached(
       const r = rationalLimitAtInfinity(b, x, ce);
       return r?.isInfinity ? ce.ComplexInfinity : r;
     }
+    if (hasIndeterminateProduct(b, x, point, ce)) return undefined;
     // At infinity, the expansion comes first: it computes the terms that decide
     // the limit, also when the largest ones cancel, and it is faster than the
     // comparisons of growth. The strategies of `limitDispatch()` are for the
@@ -291,6 +292,31 @@ function symbolicLimitUncached(
     if (e instanceof CancellationError) throw e;
     return undefined;
   }
+}
+
+/** True when `body` has a product of an infinite coefficient and a factor that is 0, or
+ * has no value, at `point`: `∞·x` at 0 is infinite for each other `x`, and the
+ * strategies would read `0·∞` as 0. */
+function hasIndeterminateProduct(
+  body: Expression,
+  x: string,
+  point: Expression,
+  ce: ComputeEngine
+): boolean {
+  if (!body.has('Multiply')) return false;
+  return body.getSubexpressions('Multiply').some((product) => {
+    const factors = oo(product) ?? [];
+    if (!product.has(x) || !factors.some((f) => isNumber(f) && f.isInfinity))
+      return false;
+    const at = ce
+      .function(
+        'Multiply',
+        factors.filter((f) => !isNumber(f))
+      )
+      .subs({ [x]: point })
+      .N();
+    return at.isSame(0) || (at.unknowns.length === 0 && at.isFinite !== true);
+  });
 }
 
 /** The tests of the coefficients of an asymptotic expansion. */
