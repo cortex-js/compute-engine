@@ -1,100 +1,12 @@
 /**
- * Tycho ledger row 425: an index into a `broadcastable<T>` value did not
- * include the elements of `T`.
+ * Tycho row 425 relies on `Repeat(0, g(x)[1])` being valid when x has
+ * type `any`. The function `g(t) = [t, 2t]` takes its argument whole.
+ * Its first element is 3 for x = 3 and the entire list for x = [1, 2, 3].
  *
- * The case of row 425 is `Repeat(0, g(x)[1])` with `x: any`, in the Tycho
- * document art/mavxszbvzk. The folds that the tests below also compile
- * (`Sum(Rest(g(x)))`, `Reduce(g(x), Add, 0)`, `Product(g(x))`) are related
- * readers of the same call, not row 425 itself.
- *
- * The case: `g(t) = [t, 2t]` and a parameter `x` declared `any`. The call
- * `g(x)` is typed `broadcastable<vector<2>>`: one vector of two numbers when
- * `x` is a number, and a list of such vectors when `x` is a list and the call
- * maps over it. The index `g(x)[1]` was typed `missing | vector<2>`, the
- * element of the list arm only. For a number `x` the value of `g(x)[1]` is a
- * number, which that type does not hold. So `Repeat(0, g(x)[1])` was an
- * `incompatible-type` error at boxing (`integer` against
- * `missing | vector<2>`), and a definition whose body holds it did not
- * register. Tycho declares a definition parameter with no derived type as
- * `any`.
- *
- * The cause: the element readers (`At`, `First`, `Last`, and the selectors
- * `Take`, `Rest`, `Most`, `Drop`, `Slice`) typed their result with the
- * elements of the collection arm only (`collectionElementType`). When `T`
- * can hold a list (`vector<2>`), a value of the `T` arm is a list, and an
- * index into it returns an element of `T`.
- *
- * The fix: a separate reader, `indexElementType` (`common/type/utils.ts`),
- * gives what an index returns: for a `broadcastable<T>` whose `T` can hold a
- * list, the join of the elements of the arm and the elements of `T` (a union
- * `T` is read arm by arm, a transparent alias is unfolded, a recursive alias
- * is cut, a nested `broadcastable` adds what an index into it returns). Only
- * the element readers use it. `collectionElementType`, which the compile
- * gates and the aggregates (`Sum`, `Max`, `Reduce`) read, is unchanged, so
- * compiled `Sum(g(x))` still maps over the collection arm. `g(x)[1]` is now
- * `missing | number | vector<2>`, which `Repeat` accepts as a count; a
- * vector count is refused at evaluation, and the compiled `Repeat` throws.
- * When `T` cannot hold a list and cannot be indexed (a number), `T` is a
- * cell and the reading is unchanged
- * (`test/common/type/list-element-tensor-cell.test.ts`, "ELEMENT TYPE").
- * A tuple or a string `T` is a cell for broadcasting too, but an index into
- * one returns its slots or characters
- * (`test/compute-engine/broadcastable-scalar-index-type.test.ts`).
- *
- * The readers of the wider types follow:
- *
- * - `PointX` and `Dot` of a union of number arms and collection arms read
- *   the collection arms: the accessor or the product of a number is an
- *   error, which no type holds.
- * - `Sum` of a list of `number | vector<2>` is a number or a list.
- * - The compiled code declines a fold (`Sum`, `Product`, `Reduce` with
- *   `Add` or `Multiply`) over elements that may be numbers or lists, with
- *   the code `unsettled-shape` (ROADMAP CE-805), and refuses the statistics
- *   (`Max`, `Mean`, `Median`).
- * - The compiled `At`, `First` and `Last` over such elements pick the
- *   absence marker from the value, as the interpreter does
- *   (`_SYS.atWithValueMarker`). The compiled value of arithmetic on an
- *   absent read is not specified (`docs/COMPILATION-MODEL.md`, "Caveats of
- *   compiled code").
- *
- * The compiled tests compile `g(x)` for three declarations of `x`. With
- * `x: any` the compiler cannot settle the shape of the argument of the call
- * (a number, or a list that the call maps over), so the compilation declines
- * with the code `unsettled-shape` and the name `x` in `unsupported`. With
- * `x: real` and `x: list<real>` the shape is settled at compile time, and
- * the compiled value equals the interpreted value at a number, a list and an
- * empty list. The static-type tests keep `x: any`: the type of an index into
- * `broadcastable<T>` is a property of the type system, not of compiled code.
- *
- * Each test reads the static type BEFORE `x` or `p` is assigned: an
- * assigned value narrows the type, and the check would then prove nothing.
- *
- * Since ROADMAP CE-25 (user decision 2026-10-22), the signature of `g` says
- * only what its body proves: `(unknown) -> list<unknown>`, not
- * `(unknown) -> vector<2>`, since a parameter with no annotation can
- * receive any value (`g("a")` is `["a", 2 "a"]`). So `g(x)` is a
- * `broadcastable<list<unknown>>`, an index into it is `list<unknown> | unknown`,
- * and the readers below give the types of the elements of a
- * `list<unknown>`. The checks that the type holds the value are unchanged.
- * Two consequences followed, both fixed since: compiled code that could not
- * tell the lane of an element of unknown type declined (ROADMAP CE-377,
- * landed 2026-10-23: the compiler reads an untyped free input as a number,
- * as the emitted code does), and the compiled `NaN` for an absent element
- * where the interpreter gives `Missing` (ROADMAP CE-368, landed
- * 2026-10-23) was reachable from more expressions.
- *
- * Since ROADMAP CE-32 (user decision 2026-10-25), a product written by
- * juxtaposition narrows its valueless symbols as `Multiply` does: the `2t`
- * of `t ↦ [t, 2t]` makes `t` a number, as `2\cdot t` does, and `g` is
- * `(unknown) -> vector<2>` (`g("a")` is now an `incompatible-type` error in
- * its second element). The types below are the ones that the box route gives
- * for `['Multiply', 2, 't']`: `g(x)` is a `list<list<any> | number>`, and an
- * index into it is `list<any> | number`. Each type still holds the values
- * the tests read.
- *
- * The type of an accessor does not name the absence marker of a read out of
- * range (`docs/ERROR-MODEL.md`, "`Missing` is a result only": the marker is
- * implicit in a result type), and a declared type cannot name `missing`.
+ * Read each static type before assigning the input. An assignment can
+ * narrow the type and hide a failure to cover both cases. The compiler
+ * tests use separate declarations to distinguish a known scalar or list
+ * from an input that could be either.
  */
 
 import { ComputeEngine } from '../../../src/compute-engine';

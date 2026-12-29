@@ -12662,24 +12662,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // computes by name. See `numericCanonicalHandler`.
       canonical: numericCanonicalHandler('Ln'),
 
-      // The carrier is every point where the logarithm has a value — all
-      // of `number` except NaN: the finite complex numbers (`Ln(0) = −∞`
-      // is an in-carrier pole VALUE; `Ln(−1) = iπ` is the complex
-      // extension), the signed infinities (`Ln(+∞) = +∞`;
-      // `Ln(−∞) = ∞ + iπ`, which is why the result carries the wide
-      // `infinity` arm), and `~oo`: `Ln(~oo) = ~oo`, because the real
-      // part grows without bound in every direction of approach while the
-      // imaginary part stays bounded, so the modulus is infinite — the
-      // point at infinity (ruled 2026-09-01, reversing the 2026-08-31
-      // choice that made `~oo` an error here for uniformity with `Sin`;
-      // the same modulus rule gives `Power(~oo, 1/2) = ~oo`). The values
-      // at these points are the quotient rule of
-      // `logarithmAtExceptionalPoint` (boxed-expression/logarithm.ts),
-      // which the `Log` handler shares. `NaN` propagates (explicit: this
-      // carrier is not a subtype of `complex`, so the policy derived from
-      // the signature would be `reject`). The optional base slot is a
-      // pass-through: `Ln(a, b)` canonicalizes to `Log(a, b)`, whose base
-      // carrier applies.
+      // At complex infinity the real part of Ln grows without bound in
+      // every direction while the imaginary part stays bounded. Thus
+      // `Ln(~oo) = ~oo`. Ln and Log share `logarithmAtExceptionalPoint`.
+      // With a base, `Ln(a, b)` canonicalizes to `Log(a, b)`.
+      //
+      // Including infinities makes the default NaN policy reject the
+      // argument, so specify propagation explicitly.
       signature:
         '(broadcastable<complex | infinity>, base: broadcastable<complex | infinity>?) -> complex | infinity',
       nanBehavior: 'propagate',
@@ -15670,19 +15659,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Approximate a real number by a rational. With a second argument `tolerance`, return the rational with the smallest denominator that approximates the number to within `tolerance` (a continued-fraction convergent); with no tolerance, rationalize the machine float of the number (about 15 digits), as single-argument `Rational`.',
       complexity: 2400,
-      // The value is a FINITE real: no rational lies within any tolerance of
-      // an infinity, and the continued-fraction expansion needs the order of
-      // the real line, so every infinity and every non-real number is
-      // off-carrier — an `incompatible-type` error at boxing (no `canonical`
-      // handler, no fast path). `Rationalize(+∞)` used to answer `+∞` under
-      // a `rational` claim. A NaN value propagates. The tolerance is a
-      // NON-NEGATIVE finite real, spelled as the range type: a negative
-      // literal is refused at boxing (it used to be read as its absolute
-      // value), and a NaN tolerance is a contract violation (`reject`), not
-      // a value to propagate — the derived policy for a `real` slot would
-      // be `propagate`, hence the explicit pair. Ruling recorded in
-      // `docs/plans/2026-08-30-error-model-implementation.md`, Phase F
-      // batch 10.
+      // Continued fractions require an ordered real input, and no rational
+      // approximates infinity within a finite tolerance. NaN propagates as
+      // the input value but cannot specify an error bound.
       signature: '(x: broadcastable<real>, tolerance: real<0..>?) -> rational',
       nanBehavior: ['propagate', 'reject'],
       examples: [
@@ -16209,19 +16188,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Heaviside: {
       description: 'Heaviside step function.',
       complexity: 1200,
-      // The FIRST Contract B domain signature (`docs/ERROR-MODEL.md` §4's
-      // worked example; the Phase F pilot of
-      // `docs/plans/2026-08-30-error-model-implementation.md`, carrier
-      // ruled 2026-08-31): the carrier is exactly where H has a value —
-      // the extended real line, `H(±∞)` = 1/0 included — and the success
-      // type is exactly its values {0, ½, 1}. The consequences, each
-      // ruled: `Heaviside(i)` and `Heaviside(~oo)` are boxing errors
-      // (they were inert forever); the application TYPE is the derived
-      // `rational<0..1>` for a proven extended-real argument and
-      // `rational<0..1> | nan` for a maybe-NaN one — no hand-written type
-      // handler (the claim the retired real-only step-function handler
-      // used to compute is now read off this declaration by the generic
-      // derivation).
+      // The step extends to both signed infinities. Complex infinity
+      // has no sign, so it lies outside the domain.
       signature: '(broadcastable<real | signed_infinity>) -> rational<0..1>',
       parameters: [
         {
@@ -16230,29 +16198,15 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['[Heaviside(-2), Heaviside(0), Heaviside(3)]'],
-      // Explicit: the DERIVED default answers `reject` for this carrier
-      // (an extended-real carrier is not a subtype of `complex`, which is
-      // the mechanical propagate test), and `H(NaN)` must be `NaN` — the
-      // conformed §4 behavior.
+      // Including signed infinities makes the default NaN policy reject
+      // the argument. Heaviside must propagate NaN.
       nanBehavior: 'propagate',
-      // H has a value at EVERY point of its carrier, and its three values
-      // are exactly machine-representable, so the numeric route cannot
-      // fail either: the strong claim is true, and it is what discharges
-      // the marker arm so the derived type is exactly `rational<0..1>`
-      // for an in-carrier argument.
+      // All three results are exactly representable at machine precision.
       partiality: 'total',
-      // H(x) ∈ {0, 1/2, 1} — non-negative wherever H has a value. Every
-      // VALID operand is in the extended-real carrier now, but the sign
-      // channel can be probed before validation settles, so the guard
-      // stays: extended realness, matching the carrier.
+      // Sign inference can run before validation establishes the domain.
       sgn: ([x]) => (x.type.facts.extendedReal ? 'non-negative' : undefined),
       evaluate: ([x], { engine, numericApproximation, expression }) => {
-        // Only mathematics: the NaN arm this handler used to carry is the
-        // generic policy gate's job now (`nanBehavior: 'propagate'`
-        // above), and an off-carrier operand never reaches this handler.
-        //
-        // Under `.N()`, H jumps at 0, as `Sign` does: the exact value of an
-        // exact operand near 0 is used (`exactZeroJumpOperand()`).
+        // Rounding near the jump at zero can select the wrong branch.
         x = exactZeroJumpOperand(x, numericApproximation, expression);
         if (x.isSame(0))
           return numericApproximation ? engine.Half.N() : engine.Half;
@@ -16266,20 +16220,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Sign of a number: -1, 0, or 1 for a real; `z/|z|`, the point of the unit circle in its direction, for a complex `z`.',
       complexity: 1200,
-      // The carrier is every point where the sign is defined: the finite
-      // complex plane, and the signed infinities (`Sign(±∞)` = ±1). On the
-      // extended real line the result is exactly {−1, 0, 1}, the
-      // finitely-valued tier WITH its range so type-channel consumers read
-      // the bounds without consulting the sgn handler; off the real line
-      // it is the usual convention `z/|z|` — `Sign(i)` is `i`,
-      // `Sign(3 + 4i)` is `3/5 + 4i/5` — the reading Fungrim (entry
-      // 09c107), SymPy and Mathematica share. `~oo` (a pole, `5/0`) is in
-      // the carrier, as it is for `Floor`, but it has no direction, so
-      // `Sign(~oo)` is `NaN`. The type
-      // handler keeps the sharp ranged tier for a proven extended-real
-      // argument and answers `complex` otherwise, with a `nan` arm where
-      // the argument can be `NaN` or `~oo`.
-      // (Domain-signature doctrine: `docs/ERROR-MODEL.md` §4.)
+      // The sign of a signed infinity is ±1. Complex infinity has no
+      // direction, so its sign is NaN. For extended real inputs the type
+      // handler can narrow the result to the range from −1 to 1.
       signature: '(broadcastable<complex | signed_infinity | ~oo>) -> complex',
       examples: ['[Sign(-3), Sign(0), Sign(3 + 4i)]'],
       parameters: [
@@ -16320,40 +16263,21 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         );
       },
-      // Explicit: the DERIVED default for this carrier would propagate
-      // already (a finite complex carrier is the mechanical propagate test),
-      // and `Sign(NaN)` must be `NaN` — the conformed §4 behavior. Stated
-      // so the declaration reads without deriving it.
+      // The signature includes infinities, so the default policy would
+      // reject NaN. Explicit propagation gives Sign(NaN) = NaN.
       nanBehavior: 'propagate',
-      // The sign is defined at every point of the carrier except `~oo`, and
-      // its three real values are exactly machine-representable. An operand
-      // that cannot be `~oo` is decided here; `~oo` is not, because under
-      // `.N()` it can be the float of an operand whose exact value is finite
-      // (`1/(√(10⁴⁰ + 1) − 10²⁰)`): the handler reads the exact operand
-      // first and answers `NaN` for a true `~oo`.
+      // An apparent pole under .N() can come from cancellation in a
+      // finite operand, as in 1/(√(10⁴⁰ + 1) − 10²⁰). Let the handler
+      // check the exact operand before treating it as complex infinity.
       definedWhen: ([x]) =>
         x === undefined || couldMatch(x.type.type, COMPLEX_INFINITY_TYPE)
           ? undefined
           : true,
-      // Forwarding the operand's own sign is sound on the carrier and for
-      // a propagated NaN alike: `Sign(x)` and `x` have the same sign
-      // wherever `Sign` has a value, and `Sign(NaN)` is `NaN`, whose sign
-      // IS the operand's (`unsigned`). Unlike `Heaviside` above, no
-      // carrier guard is needed: `Heaviside`'s handler asserts a CONSTANT
-      // claim (`non-negative`) that is wrong off the carrier, while a
-      // DIRECTIONAL answer from the operand's own sign channel
-      // (`positive`/`negative`/`zero`…) already proves the operand is an
-      // extended real — the sign channel answers `unsigned`/`undefined`,
-      // never a direction, for an operand not proven on the real line.
+      // A directional sign already implies an extended real operand.
+      // For NaN the operand's sign is unsigned, as is the result's.
       sgn: ([x]) => x.sgn,
       evaluate: ([x], { engine, numericApproximation, expression }) => {
-        // Only mathematics: the NaN arm this handler used to carry is the
-        // generic policy gate's job now (`nanBehavior: 'propagate'`
-        // above), and an off-carrier operand never reaches this handler.
-        //
-        // Under `.N()`, the sign jumps at 0, and the float of an exact
-        // operand near 0 can have the wrong sign: the exact value of the
-        // operand is used then (`exactZeroJumpOperand()`).
+        // Rounding near zero can change the sign of an exact operand.
         x = exactZeroJumpOperand(x, numericApproximation, expression);
         if (x.isSame(0)) return engine.Zero;
         if (x.isPositive) return engine.One;
@@ -16393,17 +16317,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // computes by name. See `numericCanonicalHandler`.
       canonical: numericCanonicalHandler('Sqrt'),
 
-      // The carrier is every point where the square root has a value —
-      // all of `number` except NaN: the finite complex numbers, the
-      // signed infinities (`√(+∞) = +∞`, `√(−∞) = i·∞ = ~oo`), and
-      // `~oo`: `√(~oo) = ~oo`, because the modulus grows without bound in
-      // every direction of approach, so the value is the point at
-      // infinity (ruled 2026-09-01 — the same modulus rule that gives
-      // `Power(~oo, 1/2) = ~oo`; it reverses the 2026-08-31 choice that
-      // made `~oo` an error here for uniformity with `Sin`). The values
-      // live in `BoxedNumber.sqrt()`, which both routes call. The result
-      // needs the `infinity` arm because `√(−∞)` and `√(~oo)` are `~oo`,
-      // which the signed pair excludes.
+      // The modulus of the root grows without bound in every direction.
+      // Both √(−∞) and √(~oo) give complex infinity, so the result type
+      // must include more than the two signed infinities. Both evaluation
+      // paths use `BoxedNumber.sqrt()`.
       signature: '(broadcastable<complex | infinity>) -> complex | infinity',
       examples: ['[Sqrt(8), Sqrt(-4), N(Sqrt(2))]'],
       parameters: [

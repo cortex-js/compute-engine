@@ -832,7 +832,13 @@ function evaluateSolveOperands(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>
 ): Expression | undefined {
-  const eq = ops[0];
+  // A set of an equation and a domain, `{x^2 = 4, x ∈ 1..5}`, has the operands of
+  // a set-builder, whose scope would hide the unknown: a set of equations is
+  // read as a tuple.
+  const eq =
+    isFunction(ops[0], 'Set') && isLibraryOperator(ops[0], 'Set')
+      ? ce.function('Tuple', ops[0].ops, { form: 'raw' })
+      : ops[0];
   if (eq === undefined) return undefined;
   // An equation that holds a residue class is not solved: the solver works
   // in the numbers, and its check of a root reads the zero class
@@ -909,7 +915,14 @@ function solveReducedOperands(
   // a `Map` whose operands have the wrong types. Such an operand is not an
   // equation, and the solver finds no root in it: an empty root list would
   // state that there is no solution. Return the operand with its error.
-  if (!ceq.isValid) return ce._fn('Solve', [ceq, ...ops.slice(1)]);
+  // A set that was read as a tuple (`evaluateSolveOperands()`) is a set again.
+  if (!ceq.isValid)
+    return ce._fn('Solve', [
+      isFunction(ops[0], 'Set') && isFunction(ceq, 'Tuple')
+        ? ce._fn('Set', ceq.ops)
+        : ceq,
+      ...ops.slice(1),
+    ]);
 
   // The first operand can be a collection only when it is written as a
   // `List`, `Set` or `Tuple` of equations, or as an `And` of equations. A

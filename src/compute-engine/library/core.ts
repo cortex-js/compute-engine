@@ -442,7 +442,6 @@ import {
 import {
   resultVariableNames,
   scopeForRebuild,
-  withSetBuilderNames,
 } from '../boxed-expression/binding-sites.js';
 import { isTensorProductOperand } from '../boxed-expression/order.js';
 import {
@@ -587,7 +586,6 @@ import {
 } from '../../common/type/effects.js';
 import {
   givesExactElements,
-  onlyRoundsElements,
   canEnumerateOperand,
   isEnumerableSource,
   isPointListReading,
@@ -608,6 +606,7 @@ import {
   shapedBroadcastResultType,
   typeCouldBeCollection,
   withApproximatedInferredParams,
+  withoutRounding,
 } from '../collection-utils.js';
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
 import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
@@ -6174,116 +6173,38 @@ function randomListType(
 }
 
 /**
- * The value an assignment STATEMENT (`Assign`, `Declare` with an initial
- * value) stores for `value`, the evaluated right-hand side (user decision
- * 2026-09-30).
+ * An assignment or initialized declaration stores the value of the
+ * right-hand side at the statement. In `xs = filter(xs, p)`, the filter
+ * must read the previous value of xs. A host call to `ce.assign()` can
+ * still define a live expression.
  *
- * A lazy collection (`Filter`, `Map`, `Scan`, `TakeWhile`, a comprehension)
- * evaluates to itself, and keeps by NAME each variable it reads. Stored as it
- * is, it is a live view: after `let ys = filter(xs, p)`, a later `xs = [7, 8]`
- * changed `ys`; `xs = filter(xs, p)` made `xs` read itself, so every later
- * read was the same unevaluated expression (`xs = [f(c) for c in xs]`
- * overflowed the stack); and a predicate written in a loop kept the loop
- * variable by name after the loop had ended. An assignment is a statement
- * of a sequential program: it stores what the right-hand side is worth NOW.
- * So a lazy collection that is FINITE and reads a variable is replaced by
- * the list (or the set) of its elements, computed with the values the
- * variables hold at this statement. This is also what compiled code does,
- * where a filter is an array. A callback with an effect therefore runs for
- * every element at the assignment, once, and not at each later read.
+ * `listedAssignedValue()` walks nested literals, dictionary values and
+ * tagged values, including collections inside newly computed elements.
+ * It visits each distinct object once. A shared view runs its callback
+ * once per element, while two equal but distinct views run independently.
+ * Objects and arrays remain shared. Their fields and cells are handled
+ * when written (`storedPart()` and `setStoredValueHook`).
  *
- * A lazy collection that reads no variable (a range, a `Map` over a range)
- * is left as it is: nothing can change under it, and listing a range of a
- * million elements would cost memory for no gain. One that has an effect
- * (`hasListingEffect()`: its function assigns a variable outside itself,
- * prints or draws a random number, also through a named function) is
- * listed as one that reads a variable is, so that the effect happens once,
- * at the statement, and not again at each read (CE-3190).
+ * A finite view that reads a variable or has an effect is normally
+ * materialized here so later reads cannot repeat the effect. A pure range
+ * can stay lazy. A large, effect-free view can also stay lazy when the
+ * saved values fully determine its elements. For example, if k is 3 when
+ * we store `filter(1..oo, c => c > k)`, its first element remains 4 after
+ * k changes. `withOperandValues()` saves the source operands and
+ * `viewOverSavedValues()` handles the callback's free variables.
  *
- * A lazy collection that reads a variable but is not listed stays lazy, with
- * the values of its variables: an operand that is a variable is replaced
- * with the value it holds now (`withOperandValues`), and so is each variable
- * that a callback reads (`viewOverSavedValues`, CE-3184). With `k = 3`,
- * `let big = filter(1..oo, c => c > k)`, then `k = 10`, `first(big)` is `4`;
- * `xs = filter(xs, c => c > k)` filters the collection that `xs` held before
- * the statement. These collections are:
+ * `target` names the variables being written, including tuple patterns.
+ * A view that reads its own target before initialization must preserve
+ * that read. Declaring a previously unknown target for this purpose can
+ * outlast a failed assignment. `isDeclaration` selects the current scope,
+ * and `listElements` identifies list variables written by tuple leaves.
+ * `isComputedFromVariable` preserves a dependency that evaluation erased.
  *
- * - a collection whose source has more than `ce.maxCollectionSize`
- *   elements, when the saved values decide every element (`complete`): a
- *   filter of a billion numbers answers its first element at once. When they
- *   do not (the callback reads an array), it is listed;
- * - a collection that is not known to be finite;
- * - a lazy collection that is neither indexed (a list) nor typed as a set,
- *   such as a `Filter` over a dictionary, when it has no effect. A view of a
- *   dictionary or a record that has an effect is replaced by the dictionary
- *   of its entries;
- * - a collection whose elements could not be listed: the enumeration threw
- *   (a predicate that does not answer a boolean) or did not answer a list, a
- *   set or a dictionary. The failure is reported when the collection is
- *   read, as before.
+ * `snapshotRunVariables()` captures parameters and locals still named in
+ * the value. Pass the original `code` so it can resolve names in held
+ * branches in the scope of the statement.
  *
- * A lazy collection that is an element of a list, tuple or set literal
- * (`let r = [Map(h, xs)]`), a value of a dictionary
- * (`let r = {a: Map(h, xs)}`), or an operand of a tagged value of a nominal
- * type (`let r = row(Map(h, xs))` with `type row = tuple<list>`), is
- * replaced in the same way, at every depth of nested literals and tagged
- * values. Without this, `h = g` after the statement
- * changed `r[1]`, while the compiled code and the same list written with
- * calls (`[[h(1), h(2)]]`) keep the values computed with the first `h`.
- * The list that a lazy collection is replaced with is walked in the same
- * way: each element of `g = map(i => map(j => 1 - g[i][j], …), …)` is a
- * lazy `Map` that reads `g`, and stored as it is, it would read the new
- * value of `g`, that is, itself.
- * The evaluation of the literal itself already lists each finite lazy
- * element, within a budget of `ce.maxCollectionSize` elements
- * (`listedLiteralElements()` in `boxed-expression/listed-element.ts`), so most literals
- * arrive here with no lazy element. This function still lists an element
- * that the literal kept lazy because it is above that budget, when the
- * element reads a variable.
- *
- * The walk visits each distinct object of the value once. A node that is one
- * object in several operands (after `a1 := (a0, a0)`, the two operands of
- * `a1` are one list) is walked once, so the cost is linear in the number of
- * distinct nodes, not in the number of paths to them. A lazy collection that
- * is one object in several operands is listed once per assignment, and its
- * callback runs once for each element. Different objects are listed
- * separately, also when they are structurally equal. The evaluation of the
- * right-hand side makes a new object for each occurrence of a lazy
- * collection: in `r := (p, p)`, with `p` a view of 3 elements that the
- * literal keeps lazy, the two operands are two objects, and the callback
- * runs 6 times, as for `r := (p, q)` with `q` an equal view.
- *
- * A store to a field or to a cell applies it to the value, and so do the
- * constructor of an object type, to each field, and `ArrayFrom`, to each
- * cell (`storedValue()`, CE-3485), and lists what stays lazy
- * (`storedPart()`): an object or an array is shared, not copied, so the walk
- * of an assignment does not enter it.
- *
- * The host function `ce.assign()` is not changed: a host that defines one
- * name from another with an expression wants the live view.
- *
- * A variable of the run (a parameter of a call, a local of a block being
- * run) that the stored value still names is read when the value is stored
- * (`snapshotRunVariables`): a plain value is copied at the assignment.
- *
- * `target` is the operand that names the variables that the statement writes,
- * a symbol or a tuple pattern: in a collection that stays lazy, a read of one
- * that has no value yet is an error, as in one that is listed
- * (`viewOverSavedValues`). A target that has no definition is declared when
- * a lazy collection of the value reads it (`declareReadTargets()`): its read
- * is then a symbol with no value. The declaration stays when the statement
- * then fails (a tuple pattern of another length), as a later read of the
- * name declares it too.
- *
- * With `isDeclaration`, the statement declares `target` in the current scope.
- * `listElements` gives the variable of each leaf of a tuple pattern that is an
- * element of a list variable. With `isComputedFromVariable`, `value` counts as
- * a collection that reads a variable, also when it no longer names one
- * (`isSumOfVariable()`).
- *
- * `code` is the right-hand side as written. The names of a part of it that was not
- * evaluated (a branch of an undecided `If`) are the ones of the code that runs
- * (`snapshotRunVariables()`).
+ * See `docs/SCOPING-MODEL.md`, “Lazy view context lifetime”.
  */
 function assignedValue(
   ce: ComputeEngine,
@@ -6835,11 +6756,9 @@ function listedAssignedValueUncached(
  * the value it holds now, as the arguments of a call are: the source of a
  * `Filter`, the function value of a `Map` callback held by a variable. An
  * operand that is itself a lazy collection gets the same replacement. A name
- * that the scope of `e` binds (the index of a comprehension) is not an
- * operand value, nor is a variable of a set-builder, in `e` or in the
- * collections below it (`withSetBuilderNames()`): `let s = Set(k,
- * Condition(k > 0))` stores the set-builder, with a variable `k` that has a
- * value. A constant or a user function defined with `function` is not a
+ * that the scope of `e` binds (the index of a comprehension, the variable of a
+ * set-builder) is not an operand value, in `e` or in the collections below it:
+ * `let s = Set(k, Condition(k > 0))` stores the set-builder. A constant or a user function defined with `function` is not a
  * variable. A function that a `let` gives a name is (`readsVariable`): its
  * value is its literal. The value of `replaced`, a function that gets a new
  * definition, is its literal too: the new definition is written in the record
@@ -6853,7 +6772,8 @@ function withOperandValues(
   replaced?: string
 ): Expression {
   if (!isFunction(e) || !e.isLazyCollection) return e;
-  bound = withSetBuilderNames(e, bound);
+  if (e.localScope?.binderNames)
+    bound = new Set([...(bound ?? []), ...e.localScope.binderNames]);
   const ops = e.ops.map((op) => {
     if (isFunction(op)) return withOperandValues(ce, op, bound, replaced);
     if (
@@ -17651,7 +17571,7 @@ function lazyInexactElements(
   digits: number | Expression | undefined
 ): Expression {
   // `N` rounds the elements itself, with its own digits.
-  if (isFunction(xs) && onlyRoundsElements(xs)) xs = xs.ops[1];
+  xs = withoutRounding(xs);
   const goal =
     digits === undefined
       ? []

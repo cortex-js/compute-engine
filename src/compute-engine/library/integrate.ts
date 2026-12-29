@@ -19,6 +19,7 @@ import { parseType } from '../../common/type/parse.js';
 import {
   rebindEscaping,
   liftIntegrand,
+  inlineCallsAtVariables,
   hasSymbolicTranscendental,
   inlineLambdaApplications,
   holdsLiteralReadingTwice,
@@ -4374,7 +4375,10 @@ function nIntegrateMultiple(
   // `withAssignedValues`).
   const body = withAssignedValues(
     ce,
-    isFunction(fnExpr, 'Function') ? fnExpr.op1 : fnExpr,
+    inlineCallsAtVariables(
+      isFunction(fnExpr, 'Function') ? fnExpr.op1 : fnExpr,
+      vars
+    ),
     vars
   );
   //
@@ -5900,14 +5904,12 @@ function quadratureOverLimit(
   // `nIntegrateMultiple`. The values of the other assigned symbols are
   // substituted first: the compiled integrand reads them, so the check must
   // examine the same function (see `withAssignedValues`).
+  // The check reads the bodies of the called functions; the samples call them.
+  const checked = shield(() =>
+    withAssignedValues(ce, inlineCallsAtVariables(body, [variable]), [variable])
+  );
   const pole = shield(() =>
-    interiorPoleVerdict(
-      withAssignedValues(ce, body, [variable]),
-      variable,
-      lower,
-      upper,
-      ce
-    )
+    interiorPoleVerdict(checked, variable, lower, upper, ce)
   );
   if (pole !== undefined) return poleVerdictValue(ce, pole);
 
@@ -5991,13 +5993,7 @@ function quadratureOverLimit(
   // that test, and it was `+∞`.
   if (re.divergent && re.undecided !== true) {
     const endpoint = shield(() =>
-      endpointPoleVerdict(
-        withAssignedValues(ce, body, [variable]),
-        variable,
-        lower,
-        upper,
-        ce
-      )
+      endpointPoleVerdict(checked, variable, lower, upper, ce)
     );
     if (endpoint !== undefined) return poleVerdictValue(ce, endpoint);
   }
@@ -6128,11 +6124,17 @@ function integrateOverLimit(
   // knowing the range of this integral and of the enclosing ones (see
   // `enclosingRangesOf`).
   const ranges = [...outerRanges(limits.slice(0, i)), ...enclosingRanges(ce)];
+  // The antiderivative of a call is the one of the body, so the checks for a pole
+  // must read the body too (`inlineCallsAtVariables()`).
+  const lifted = liftIntegrand(written);
+  const formula = isDefinite
+    ? inlineCallsAtVariables(lifted, [variable])
+    : lifted;
   const integrand = withEnclosingRanges(
     ce,
     isDefinite ? [{ name: variable, lower, upper }, ...ranges] : ranges,
     () =>
-      evaluateInnerIntegrals(liftIntegrand(written), [
+      evaluateInnerIntegrals(formula, [
         variable,
         ...call.names,
         ...ranges.map((r) => r.name),

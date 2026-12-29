@@ -12,7 +12,8 @@ import { isPatternRule } from './rule-index.js';
 import {
   binderBoundAt,
   declaredBinders,
-  ownIndexClauseAt,
+  mapOperandParts,
+  outsidePartsAt,
   pointVariableNames,
 } from './binding-sites.js';
 import { solvesForConstant } from './constant-unknown.js';
@@ -2408,25 +2409,18 @@ function mapShadowedOccurrences(
     const outside = [...added].filter(
       (name) => !isBoundInOperand(sites, name, i)
     );
-    const own = ownIndexClauseAt(expr, i, sites);
-    let r: Expression;
-    if (
-      own !== undefined &&
-      isFunction(op) &&
-      !isShadowedOccurrence(op, inner)
-    ) {
-      const clauseOps = op.ops.map((x, j) =>
-        walk(
-          x,
-          own.outside(j)
-            ? [...outside, ...own.names.filter((name) => added.has(name))]
-            : outside
-        )
-      );
-      r = clauseOps.every((x, j) => x === op.ops[j])
-        ? op
-        : withOperands(op, clauseOps);
-    } else r = walk(op, outside);
+    const parts = isShadowedOccurrence(op, inner)
+      ? undefined
+      : outsidePartsAt(expr, i, sites);
+    const r =
+      parts === undefined
+        ? walk(op, outside)
+        : mapOperandParts(op, parts, undefined, added, (x, s) =>
+            walk(x, [
+              ...outside,
+              ...[...added].filter((name) => s?.has(name) !== true),
+            ])
+          );
     if (r !== op) changed = true;
     return r;
   });

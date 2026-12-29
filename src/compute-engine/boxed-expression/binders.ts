@@ -50,9 +50,9 @@ import { assertLiveBinding, isTombstoned } from './binding-tombstone.js';
 import {
   binderBoundAt,
   declaredBinders,
-  mapOwnIndexClause,
+  mapOperandParts,
   matchCaseCaptureNames,
-  ownIndexClauseAt,
+  outsidePartsAt,
   setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
@@ -80,11 +80,12 @@ import {
 /**
  * The names bound BY THIS NODE (not by its descendants).
  *
- * Three sources: a scoped expression (`Block`, `Sum`, `Comprehension`, …) owns
+ * Four sources: a scoped expression (`Block`, `Sum`, `Comprehension`, …) owns
  * a `localScope` whose bindings are its bound variables, a `Function` literal
- * binds its parameter list, and a `MatchCase` binds the captures of its
+ * binds its parameter list, a `MatchCase` binds the captures of its
  * pattern (`matchCaseCaptureNames()`, `binding-sites.ts`) in its guard and
- * its body.
+ * its body, and a set-builder that is not canonical binds its variables
+ * (`setBuilderVariables()`).
  *
  * Lives in its own module because both the traversal in `utils.ts`
  * (`collectBinderNames`, for capture-avoiding substitution) and the equality
@@ -98,8 +99,12 @@ export function boundVariableNames(expr: Expression): readonly string[] {
   // fresh one keeps the equality walk allocation-free on the hot path.
   const bindings = expr.localScope?.bindings;
   const isLambda = isFunction(expr, 'Function');
-  // A `MatchCase` has no scope: it binds the captures of its pattern.
-  if (!isLambda && !bindings?.size) return matchCaseCaptureNames(expr);
+  // A `MatchCase` has no scope: it binds the captures of its pattern. A
+  // set-builder that is not canonical has none either.
+  if (!isLambda && !bindings?.size)
+    return isFunction(expr, 'Set')
+      ? (setBuilderVariables(expr)?.names ?? NO_BINDERS)
+      : matchCaseCaptureNames(expr);
 
   const names: string[] = [];
   if (bindings) names.push(...bindings.keys());
@@ -588,8 +593,7 @@ export function callableBindingInContext(
       : ce.lookupDefinition(name);
   const half = 'value' in own ? own.value : own.operator;
   const home =
-    ('value' in own && own.value._programVariable) ||
-    keptDefinitions.has(half)
+    ('value' in own && own.value._programVariable) || keptDefinitions.has(half)
       ? undefined
       : callableHomes.get(half);
   const start = ce.context.lexicalScope;
@@ -833,7 +837,10 @@ export function homeChainBinding(
     )
       first = { def: found, scope: s };
   }
-  if (programBindings.has(own) || ('value' in own && own.value._programVariable))
+  if (
+    programBindings.has(own) ||
+    ('value' in own && own.value._programVariable)
+  )
     return { def: own, scope: undefined };
   return first ?? { def: own, scope: undefined };
 }
@@ -1140,6 +1147,91 @@ function isLiftedPipeStage(stage: Expression): boolean {
   return !isSymbol(stage) && !isFunction(stage, 'Function');
 }
 
+/**
+ * `shadowed` with the names of `binds`, which the node `expr` binds, that are
+ * in scope in its operand `i`: the index of an iterator clause shadows its own
+ * clause and the later ones (each clause of `Sum` and `Product`), and not the
+ * collection or the guard of an earlier clause, nor a bound of its own clause
+ * in the flat spelling (`DeclaredBinders.flatBounds`). There the name denotes the
+ * enclosing binding.
+ *
+ * `binders` is the clause ordering of `expr`. A name that it does not list (a
+ * local of a `Block`) shadows every operand; when the scope of `expr` holds the
+ * name, it ends where that scope ends (`DeclaredBinders.scopeEnd`).
+ */
+export function shadowedInOperand(
+  expr: Expression,
+  i: number,
+  binds: readonly string[],
+  binders: DeclaredBinders | undefined,
+  shadowed: ReadonlySet<string> | undefined
+): ReadonlySet<string> | undefined {
+  if (binds.length === 0) return shadowed;
+  let here = binds;
+  if (binders !== undefined) {
+    const isAfterScope =
+      binders.scopeEnd !== undefined && i >= binders.scopeEnd;
+    here = binds.filter((name) =>
+      binders.visibleFrom.has(name)
+        ? binderBoundAt(binders, name, i)
+        : !isAfterScope || !expr.localScope?.bindings.has(name)
+    );
+  }
+  if (here.length === 0) return shadowed;
+  return new Set(shadowed ? [...shadowed, ...here] : here);
+}
+
+/**
+ * The rewrite of the operand `op` (the operand `i` of `expr`) when a part of it
+ * is in another scope than the rest, or when it has names of its own;
+ * `undefined` when the names shadowed in the whole operand are `inner`. `outer`
+ * holds the names shadowed around `expr`.
+ *
+ * - The bounds of a clause and the domain of a set-builder are outside the scope
+ *   of the variable (`outsidePartsAt()`).
+ * - With `ruleWildcards`, the wildcards of the pattern of a `Rule` shadow its
+ *   replacement.
+ * - A stage of a `Pipe` that `pipeStep()` lifts to a literal takes its slots
+ *   (`_`, `_1`…`_9`) from the piped value (`freeAnonymousSlots()`): a slot there
+ *   is never the parameter of an enclosing literal, also when the stage is held
+ *   and its slots carry no binding.
+ *
+ * Every walk that replaces variables of a call by their values uses it
+ * (`rewriteWithBinders()`, `snapshotRunVariables()`), so that they agree on
+ * which name is a variable of the call.
+ */
+export function rewriteOperandWithOwnScope(
+  expr: Expression & FunctionInterface,
+  i: number,
+  op: Expression,
+  {
+    binders,
+    ruleWildcards,
+  }: {
+    binders: DeclaredBinders | undefined;
+    ruleWildcards?: boolean;
+  },
+  outer: ReadonlySet<string> | undefined,
+  inner: ReadonlySet<string> | undefined,
+  rewrite: (o: Expression, s: ReadonlySet<string> | undefined) => Expression
+): Expression | undefined {
+  const withNames = (names: Iterable<string>) =>
+    new Set([...(inner ?? []), ...names]);
+  const parts = outsidePartsAt(expr, i, binders);
+  if (parts !== undefined)
+    return mapOperandParts(op, parts, outer, inner, rewrite);
+  if (i !== 1) return undefined;
+  if (ruleWildcards && isLibraryOperator(expr, 'Rule'))
+    return rewrite(op, withNames(ruleWildcardNames(expr.op1)));
+  if (
+    expr.nops === 2 &&
+    isLibraryOperator(expr, 'Pipe') &&
+    isLiftedPipeStage(op)
+  )
+    return rewrite(op, withNames(ANONYMOUS_SLOT_NAMES));
+  return undefined;
+}
+
 /** Called by `rewriteWithBinders()` with each function node that the walk
  * copied, its copy, and the names shadowed at the node. It is not called for a
  * node that `visitBinder` replaced. */
@@ -1234,16 +1326,7 @@ export function rewriteWithBinders(
     node: Expression,
     names: readonly string[]
   ) => readonly string[],
-  // When true, the variables of a set-builder (`setBuilderVariables()`,
-  // `binding-sites.ts`) shadow the walk into both operands of the `Set`,
-  // except the domains of its memberships, which read the enclosing scope:
-  // in `Set(2k, Element(k, Range(1, k)))`, the `k` of the body is the
-  // variable, and the `k` of the upper bound is the enclosing `k`. A `Set`
-  // has no scope, so its canonical variable has the binding of the
-  // enclosing `k`, and the walks that re-point the occurrences of a binding
-  // (`rebindParameters`) must still reach it: those walks leave this false.
   options?: {
-    setBuilders?: boolean;
     // Closing a value over a frame substitutes only active reads in
     // quotations. Structural rewrites still reach all syntax.
     capture?: boolean;
@@ -1370,29 +1453,8 @@ export function rewriteWithBinders(
       binds.length > 0
         ? declaredBinders(expr, held ? 'pre' : 'post')
         : undefined;
-    const shadowedIn = (i: number): ReadonlySet<string> | undefined => {
-      if (binds.length === 0) return shadowed;
-      let here =
-        binders === undefined
-          ? binds
-          : boundVariableNamesInOperand(expr, i, binders);
-      // A name that `bindsNames` adds shadows every operand, except a name
-      // that the clause ordering of the node lists (the index of a clause
-      // of a held `Sum`): it shadows the operands where it is in scope
-      // only, as a name of the scope does.
-      if (here !== binds && binds !== allBinds)
-        here = [
-          ...here.filter((name) => binds.includes(name)),
-          ...binds.filter(
-            (name) =>
-              !allBinds.includes(name) &&
-              (!binders?.visibleFrom.has(name) ||
-                binderBoundAt(binders, name, i))
-          ),
-        ];
-      if (here.length === 0) return shadowed;
-      return new Set(shadowed ? [...shadowed, ...here] : here);
-    };
+    const shadowedIn = (i: number) =>
+      shadowedInOperand(expr, i, binds, binders, shadowed);
 
     const rewrite = (
       o: Expression,
@@ -1409,11 +1471,6 @@ export function rewriteWithBinders(
         bindsNames,
         options
       );
-    // A call of a user function named `Set` binds nothing.
-    const builder =
-      options?.setBuilders && !skipRootBinds && isLibraryOperator(expr, 'Set')
-        ? setBuilderVariables(expr)
-        : undefined;
     const ops = expr.ops;
     const next = ops.map((op, i) => {
       if (isLiteralUnitOperand(expr, i, op)) return op;
@@ -1442,43 +1499,19 @@ export function rewriteWithBinders(
             )
         );
         if (quoted !== undefined) return quoted;
-        if (i === 1 && isLibraryOperator(expr, 'Rule'))
-          return rewrite(
-            op,
-            new Set([...(shadowed ?? []), ...ruleWildcardNames(expr.op1)])
-          );
       }
-      if (builder !== undefined) {
-        const outer = shadowedIn(i);
-        return rewriteOutsidePaths(
+      const inner = shadowedIn(i);
+      return (
+        rewriteOperandWithOwnScope(
+          expr,
+          i,
           op,
-          builder.domains.filter((p) => p[0] === i).map((p) => p.slice(1)),
-          new Set([...(outer ?? []), ...builder.names]),
-          outer,
+          { binders, ruleWildcards: options?.capture },
+          shadowed,
+          inner,
           rewrite
-        );
-      }
-      // The bounds of a `Limits` clause and the collection of an `Element`
-      // clause are outside the scope of the clause's own index
-      // (`ownIndexClause()`, `binding-sites.ts`).
-      const own = ownIndexClauseAt(expr, i, binders);
-      if (own !== undefined)
-        return mapOwnIndexClause(op, own, shadowed, shadowedIn(i), rewrite);
-      // A stage of a `Pipe` that `pipeStep()` lifts to a literal takes its
-      // slots (`_`, `_1`…`_9`) from the piped value (`freeAnonymousSlots()`):
-      // a slot there is never the parameter of an enclosing literal, also
-      // when the stage is held and its slots carry no binding.
-      if (
-        i === 1 &&
-        expr.nops === 2 &&
-        isLibraryOperator(expr, 'Pipe') &&
-        isLiftedPipeStage(op)
-      )
-        return rewrite(
-          op,
-          new Set([...(shadowedIn(i) ?? []), ...ANONYMOUS_SLOT_NAMES])
-        );
-      return rewrite(op, shadowedIn(i));
+        ) ?? rewrite(op, inner)
+      );
     });
     const replaced = visitApplication?.(expr, next, shadowed);
     if (replaced !== undefined) result = replaced;
@@ -1564,42 +1597,6 @@ export function rewriteWithBinders(
     byShadowing.set(memoKey, result);
   }
   return result;
-}
-
-/**
- * `rewrite` applied to `x` with the shadowed names `inner`, except at the
- * nodes that `paths` names (relative to `x`), which take `outer`: the
- * domains of the memberships of a set-builder, which read the enclosing
- * scope. A node on a path is rebuilt in its own form, as
- * `mapOwnIndexClause()` rebuilds a clause: a canonical node is not
- * canonicalized again outside the scope of the `Set`.
- */
-function rewriteOutsidePaths(
-  x: Expression,
-  paths: readonly (readonly number[])[],
-  inner: ReadonlySet<string>,
-  outer: ReadonlySet<string> | undefined,
-  rewrite: (o: Expression, s: ReadonlySet<string> | undefined) => Expression
-): Expression {
-  if (paths.some((p) => p.length === 0)) return rewrite(x, outer);
-  if (paths.length === 0 || !isFunction(x)) return rewrite(x, inner);
-  const ops = x.ops;
-  const next = ops.map((o, j) =>
-    rewriteOutsidePaths(
-      o,
-      paths.filter((p) => p[0] === j).map((p) => p.slice(1)),
-      inner,
-      outer,
-      rewrite
-    )
-  );
-  if (next.every((o, j) => o === ops[j])) return x;
-  const ce = x.engine;
-  return x.isCanonical
-    ? ce._fn(x.operator, next)
-    : ce.function(x.operator, next, {
-        form: x.isStructural ? 'structural' : 'raw',
-      });
 }
 
 /**

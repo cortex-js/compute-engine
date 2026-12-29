@@ -5,6 +5,7 @@ import {
   apply,
   functionWithReachableNames,
   isApplicableDef,
+  valueBinderNames,
 } from '../function-utils.js';
 import {
   checkDeadlineEvery,
@@ -7755,6 +7756,9 @@ function differentiateUnknownApplication(
       );
       return differentiate(bodyWithArgs, v, depth + 1, trace);
     }
+    // The body cannot be written here (a block with an effect in a statement).
+    // The chain rule below has no term for the `v` that it reads.
+    if (namesReadByCalledFunctions(opSym).has(v)) return undefined;
   } else if (callsRecursiveReader(expr, [v, ...enclosingVariableNames(ce)]))
     return withCallableBinding(expr, () =>
       differentiateRecursiveCall(expr, opSym, expr.ops, v, depth, trace)
@@ -8803,6 +8807,8 @@ function valueHasDeclaredType(
  *
  * Only the BOUND occurrences are renamed (the binding site and the uses that
  * the binder shadows): a free occurrence of the same name keeps its meaning.
+ * A parameter of the function whose body is renamed is free in the body, also
+ * below a function literal whose scope holds its binding (`valueBinderNames()`).
  * The renamed expression is boxed again from its MathJSON form, so that each
  * binder gets a scope that binds the new name. A free symbol whose name is a
  * constant in the current scope (`isReplacedConstantName()`), such as the
@@ -8814,7 +8820,12 @@ function renameCapturingBinders(
   body: Expression,
   args: ReadonlyArray<Expression>
 ): Expression {
-  const binders = collectBinderNames(body);
+  const binders = collectBinderNames(
+    body,
+    undefined,
+    undefined,
+    valueBinderNames
+  );
   if (binders.size === 0) return body;
   const argSymbols = new Set<string>();
   for (const arg of args) for (const s of arg.symbols) argSymbols.add(s);
@@ -8829,10 +8840,18 @@ function renameCapturingBinders(
     fresh[name] = `${name}_${i}`;
     used.add(fresh[name]);
   }
-  const renamed = rewriteWithBinders(body, (s, shadowed) =>
-    fresh[s.symbol] !== undefined && shadowed?.has(s.symbol)
-      ? ce.symbol(fresh[s.symbol])
-      : s
+  const renamed = rewriteWithBinders(
+    body,
+    (s, shadowed) =>
+      fresh[s.symbol] !== undefined && shadowed?.has(s.symbol)
+        ? ce.symbol(fresh[s.symbol])
+        : s,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    valueBinderNames
   );
   if (renamed === body) return body;
 
@@ -8850,10 +8869,18 @@ function renameCapturingBinders(
     }
     return ce.symbol(name, { canonical: false });
   };
-  const boxable = rewriteWithBinders(renamed, (s, shadowed) =>
-    !shadowed?.has(s.symbol) && isReplacedConstantName(ce, s.symbol)
-      ? keepFree(s)
-      : s
+  const boxable = rewriteWithBinders(
+    renamed,
+    (s, shadowed) =>
+      !shadowed?.has(s.symbol) && isReplacedConstantName(ce, s.symbol)
+        ? keepFree(s)
+        : s,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    valueBinderNames
   );
   if (temporary.size === 0) return ce.box(renamed.json);
   // The temporary names are declared in a scope that is discarded. Any other

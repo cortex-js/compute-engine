@@ -97,6 +97,12 @@ listFrom(setFrom(Repeat(7, 2)))`)
     expect(
       ce.expr(['SetFrom', ['Repeat', ['If', 'p', 1], 3]]).evaluate().json
     ).toEqual(['Which', 'p', ['Set', 1], 'True', ['Set', 'NaN']]);
+    // The cells are absent when the condition is false, not the list.
+    const restricted = ce.expr(['SetFrom', ['Repeat', ['If', 'p', 1], 3]]);
+    const held = restricted.evaluate();
+    ce.assign('p', ce.False);
+    expect(held.evaluate().json).toEqual(['Set', 'NaN']);
+    expect(restricted.evaluate().json).toEqual(['Set', 'NaN']);
     for (const v of ['Missing', 'Nothing'])
       expect(ce.expr(['SetFrom', ['Repeat', v, 2]]).evaluate().json).toEqual([
         'Set',
