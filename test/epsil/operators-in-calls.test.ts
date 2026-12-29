@@ -19,11 +19,11 @@ describe('A function that uses an operator is composed with itself', () => {
     [`${PICARD}P(P(P(P(t => 1))))(1)`, '65/24'],
     [`${PICARD}let g = t => 1\nfor k in 1..4 { g = P(g) }\ng(1)`, '65/24'],
     ['L(f) = a => limit(f(x), x, a)\nL(L(L(L(x => x^2))))(3)', '9'],
-    // The recursion has no end, at the variable as at any other name.
-    [
-      'r(n) = n*r(n - 1)\nD(r(x), x)',
-      'Error("Recursion limit exceeded", "recursion-depth-exceeded")',
-    ],
+    [`${PICARD}P(P(P(t => 1)))(z)`, '1/6 * z^3 + 1/2 * z^2 + z + 1'],
+    // A recursion that has no end leaves the operator unevaluated.
+    ['r(n) = n*r(n - 1)\nD(r(x), x)', 'Apply(Derivative(r, 1), x)'],
+    ['r(n) = n*r(n - 1)\nintegrate(r(x), (x, 0, 1))', 'int_(0)^(1)(r(x) dx)'],
+    ['r(t, n) = if n < 1 { 1 } else { t*r(t, n - 1) }\nD(r(x, 5), x)', '5x^4'],
   ]);
 });
 

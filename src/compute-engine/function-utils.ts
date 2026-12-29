@@ -12650,7 +12650,8 @@ function containsFreeSymbol(
   // the parameter) is walked once per node, not once per path — the same
   // hazard `rewriteWithBinders` guards against, and an evaluated argument is
   // exactly such a value.
-  memo: Map<Expression, Map<string, boolean>> = new Map()
+  memo: Map<Expression, Map<string, boolean>> = new Map(),
+  isFree: (x: Expression) => boolean = (x) => x.value === undefined
 ): boolean {
   if (isSymbol(expr)) {
     if (shadowed?.has(expr.symbol)) return false;
@@ -12658,9 +12659,7 @@ function containsFreeSymbol(
     // one, and `Nothing` is the absence marker, not an unknown.
     if (expr.valueDefinition?.isConstant || expr.symbol === 'Nothing')
       return false;
-    // The variable of an operator that is evaluated is not an unknown: the
-    // functions that its formula calls run as usual.
-    return expr.value === undefined && !isDetachedVariable(expr);
+    return isFree(expr);
   }
   if (!isFunction(expr) && !isDictionary(expr)) return false;
   // Written-out data (a list or tuple of numbers, strings and failed cells,
@@ -12675,7 +12674,9 @@ function containsFreeSymbol(
   if (hit !== undefined) return hit;
   let result: boolean;
   if (isDictionary(expr))
-    result = expr.values.some((v) => containsFreeSymbol(v, shadowed, memo));
+    result = expr.values.some((v) =>
+      containsFreeSymbol(v, shadowed, memo, isFree)
+    );
   else {
     // A bound name shadows the operands it is IN SCOPE in
     // (`boundVariableNamesInOperand`): an iterator clause's index does not
@@ -12700,9 +12701,9 @@ function containsFreeSymbol(
       const parts = outsidePartsAt(expr, i, binders);
       if (parts !== undefined)
         return someOperandPart(op, parts, shadowed, inner, (o, s) =>
-          containsFreeSymbol(o, s, memo)
+          containsFreeSymbol(o, s, memo, isFree)
         );
-      return containsFreeSymbol(op, inner, memo);
+      return containsFreeSymbol(op, inner, memo, isFree);
     });
   }
   let byShadowing = memo.get(expr);
@@ -16562,13 +16563,17 @@ function makeLambda(
         fnExpr.hash,
         options?._contextStack ?? ce._evalContextStack
       );
-    const symbolicReentry =
-      reentrant && evaluatedArgs.some((a) => containsFreeSymbol(a));
     // The frame of the application that makes this one, read before the
     // frame of this one is pushed, and its arguments.
     const caller = reentrant
       ? callerFrame(fnExpr.hash, options?._contextStack ?? ce._evalContextStack)
       : undefined;
+    // The same literal with another captured scope is another function: `P(P(g))`
+    // calls `P(g)`, with `P(f) = t => 1 + integrate(f(s), (s, 0, t))`.
+    const symbolicReentry =
+      reentrant &&
+      (caller === undefined || caller.parent === capturedScope) &&
+      evaluatedArgs.some((a) => containsFreeSymbol(a));
     const callerArgs =
       symbolicReentry && caller !== undefined
         ? callFrameArguments.get(caller)
@@ -16583,10 +16588,17 @@ function makeLambda(
     const abandons = (value: Expression): boolean =>
       symbolicReentry &&
       containsFreeSymbol(value, boundVariables) &&
-      // `symbolicReentry` counts the variable of the call too: such a
-      // recursion still declines at the recursion limit.
-      (boundVariables === undefined ||
-        evaluatedArgs.some((a) => containsFreeSymbol(a, boundVariables))) &&
+      // `symbolicReentry` counts the variable of the call, and the variable of an
+      // operator that is evaluated, too: such a recursion can end, and declines at
+      // the recursion limit.
+      evaluatedArgs.some((a) =>
+        containsFreeSymbol(
+          a,
+          boundVariables,
+          undefined,
+          (x) => x.value === undefined && !isDetachedVariable(x)
+        )
+      ) &&
       !isPartOfArgument(value, evaluatedArgs, boundVariables !== undefined) &&
       !walksDownArgument(evaluatedArgs, callerArgs);
 

@@ -277,6 +277,8 @@ function withWrittenName(
 ): Expression {
   if (isString(x))
     return x.engine.string(x.string.replaceAll(spelling, written));
+  if (isSymbol(x, spelling))
+    return x.engine.symbol(written, { canonical: false });
   return isFunction(x)
     ? x.engine._fn(
         x.operator,
