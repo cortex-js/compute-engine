@@ -45,15 +45,12 @@ import {
 import {
   callableBindingInContext,
   isBinderVariable,
-  readsActivationHalf,
   rewriteWithBinders,
   sameBindingDef,
-  valueDefinitionInContext,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
 import {
   inFormulaCaller,
-  isEnclosingCoefficient,
   withVisibleValues,
 } from '../boxed-expression/hidden-values.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
@@ -69,12 +66,7 @@ import {
 } from '../collection-utils.js';
 import { freshSymbolName } from '../symbolic/solver-utils.js';
 import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
-import {
-  asWrittenList,
-  isLongList,
-  rebuildWithBinding,
-} from './parameter-lists.js';
-import { implicitIntegrationVariable } from '../boxed-expression/integration-variables.js';
+import { rebuildWithBinding } from './parameter-lists.js';
 import {
   isLibraryOperator,
   libraryNameHiddenInContext,
@@ -285,40 +277,6 @@ export function holdsHiddenLibraryDerivative(expr: Expression): boolean {
   return expr.ops.some(holdsHiddenLibraryDerivative);
 }
 
-/** The variable of the limit at index `i` of `Integrate(...ops)` before the
- * evaluation writes the variable of an integrand that is a single name. */
-function variableOfLimit(
-  ops: readonly Expression[],
-  i: number
-): string | undefined {
-  const [integrand, ...limits] = ops;
-  return (
-    limitVariable(limits[i]) ??
-    (isSymbol(integrand) &&
-    isFunction(limits[i]) &&
-    sym(limits[i].op1) === 'Nothing'
-      ? (implicitIntegrationVariable(integrand, limits, i) ?? undefined)
-      : undefined)
-  );
-}
-
-/** The names of the integration variables of `Integrate(...ops)`: the
- * variable of each limit (`variableOfLimit()`) and the names that the
- * parameters of a function-literal integrand bind. */
-export function integrationVariableNames(ops: readonly Expression[]): string[] {
-  const [integrand, ...limits] = ops;
-  if (integrand === undefined) return [];
-  const names: string[] = [];
-  for (const i of limits.keys()) {
-    const v = variableOfLimit(ops, i);
-    if (v) names.push(v);
-  }
-  if (isFunction(integrand, 'Function'))
-    for (const p of integrand.ops.slice(1))
-      names.push(...functionLiteralParameterNames(p));
-  return names;
-}
-
 /** The symbol that is the whole formula `f`. The value of that symbol is then
  * the formula, and a symbol of the value can be the variable of the integral
  * (`docs/SCOPING-MODEL.md`). The body `c` of a literal with parameters, such as
@@ -329,48 +287,6 @@ function singleNameOf(
   let body = isFunction(f, 'Function') && f.nops === 1 ? f.op1 : f;
   while (isFunction(body, 'Block') && body.nops === 1) body = body.op1;
   return isSymbol(body) ? body : undefined;
-}
-
-/** The reader of the lists that the constants of the program hold: the list
- * that the constant `s` holds, or `undefined`. A list that is too long to be
- * written out (`isLongList()`) is a lazy collection. With `variables`, it reads
- * the variables of the program too, but not a parameter or a local. */
-export function constantListReader(
-  ce: ComputeEngine,
-  variables = false
-): (s: Expression & { symbol: string }) => Expression | undefined {
-  const lists = new Map<object, Expression | undefined>();
-  return (s) => {
-    const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
-    if (def === undefined) return undefined;
-    if (!def.isConstant && (!variables || readsActivationHalf(def)))
-      return undefined;
-    // The value of a constant that is a number is not read, since a value
-    // function would compute it. The type of a constant local of a function
-    // is found without the arguments of the call: with `const d = k + 1`, it
-    // is `number` also when `k` holds a list.
-    if (isSubtype(def.type.type, 'number') && !readsActivationHalf(def))
-      return undefined;
-    if (!lists.has(def)) {
-      // The value can read another constant that is hidden, in the scope of
-      // its declaration.
-      const value = inFormulaCaller(() => {
-        const stored = def.storedValue;
-        return stored && isTransitivelyPure(stored)
-          ? asWrittenList(ce, stored.evaluate())
-          : undefined;
-      });
-      // An enclosing integral that left the constant as a symbol can bind a
-      // free symbol of the list: in `∫₀¹ ∫₀² c·x dx dy` with
-      // `const c = [y, 9]`, the `y` of the list is not the variable.
-      const usable =
-        value !== undefined &&
-        (isFunction(value, 'List') || isLongList(value)) &&
-        !(isEnclosingCoefficient(def) && value.freeVariables.length > 0);
-      lists.set(def, usable ? value : undefined);
-    }
-    return lists.get(def);
-  };
 }
 
 /**
