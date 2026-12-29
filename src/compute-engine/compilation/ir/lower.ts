@@ -27,7 +27,6 @@ import {
   variantType,
 } from './lower-variants.js';
 import { keyName } from '../../scoped-registry.js';
-import { isMathematicalLetter } from '../../mathematical-scope.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import { localProof, loweredTypeOf } from './declared-type.js';
 import type { Type } from '../../../common/type/types.js';
@@ -254,6 +253,7 @@ import {
   OVERRIDABLE_CONTROL_FLOW_HEADS,
 } from '../compiler-tables.js';
 import { derivativeClosedForm } from '../derivative-closed-form.js';
+import { integralClosedForm } from '../interval-quadrature.js';
 import {
   distributionFormInDoubles,
   distributionKernel,
@@ -6127,6 +6127,19 @@ function lowerOnce(
   let fieldArms = 1;
   const MAX_FIELD_ARMS = 256;
 
+  /** A name that the walk binds, and that is not an input. */
+  const localName = (n: string): boolean =>
+    (lookup(n)?.binding.role ?? 'input') !== 'input';
+
+  /** `D(f)` of a function of one variable, as `Derivative(f, 1)`. */
+  const asDerivative = (g: Expression): Expression => {
+    if (!isFunction(g, 'D') || !isFunctionForm('D', g.ops) || !isLibrary(g))
+      return g;
+    if (parameterNames(g.op1)?.length !== 1)
+      decline(g, 'a derivative of a function of several variables');
+    return ce.function('Derivative', [asDerivative(g.op1), ce.One]);
+  };
+
   const applyCall = (
     e: Fn,
     want: boolean,
@@ -6142,13 +6155,22 @@ function lowerOnce(
     // uses the same stencil. An `Apply` admitted whole passes the
     // admission to the body (`passesWhole()`): a list of rows.
     const wholeValue = passesWhole(e);
-    const [g0, ...args] = e.ops;
-    let g = g0;
+    const [written, ...args] = e.ops;
+    const g = asDerivative(written);
     if (isFunction(g, 'Field') && g.nops === 2) {
       const member = colorMemberCall(g.ops[0], g.ops[1], args);
       if (member !== undefined) return member;
     }
     let f: Expression | undefined = chosen ?? g;
+    // `Apply(Integrate(f), x)`: the antiderivative is a function literal.
+    if (isFunction(g, 'Integrate') && g.nops === 1 && isLibrary(g)) {
+      f = closedForm(
+        g,
+        () => integralClosedForm(g.ops, options.varsTexts ?? {}, localName),
+        true
+      );
+      if (f === undefined) decline(g, 'an antiderivative with no closed form');
+    }
     // A call through a field of a record: Apply binds the arguments as for
     // a literal at this site. Where the field can hold several functions,
     // the code tests its index, and each arm is the call of one function.
@@ -6192,12 +6214,6 @@ function lowerOnce(
           fieldArms = outer;
         }
       }
-    }
-    // `D(f)` of a function of one variable is `Derivative(f)`.
-    if (isFunction(g, 'D') && isFunctionForm('D', g.ops)) {
-      if (parameterNames(g.op1)?.length !== 1)
-        decline(g, 'a derivative of a function of several variables');
-      g = ce._fn('Derivative', [g.op1, ce.One]);
     }
     if (isFunction(g, 'Derivative')) {
       const h = g.ops[0];
@@ -7960,8 +7976,6 @@ function lowerOnce(
     e: Expression & { symbol: string },
     want: boolean
   ): V | undefined => {
-    if (isMathematicalLetter(e))
-      decline(e, 'a mathematical letter without explicit evaluation');
     const search = searchRead === e;
     searchRead = undefined;
     const admitted = rowsRead === e;
@@ -13083,7 +13097,7 @@ function lowerOnce(
       numbers,
       inputShape: (t) => inputIR(t)?.shape,
       boundName: (n) => lookup(n) !== undefined,
-      localName: (n) => (lookup(n)?.binding.role ?? 'input') !== 'input',
+      localName,
       libraryName: (n) => held(n)?.library === true,
     }
   );

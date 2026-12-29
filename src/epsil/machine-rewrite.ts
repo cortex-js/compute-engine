@@ -34,7 +34,6 @@ export function rewritePlan(
   engine: Expression['engine']
 ) {
   const quoted = new Set<string>();
-  const letters = new Set<string>();
   const held = new Map<number, Node[]>();
   const syntax = new Set<number>();
   const inert = new Set<number>();
@@ -63,11 +62,6 @@ export function rewritePlan(
     const args = operands(n);
     const h = op(n);
     if (h === 'FixedPoint') fixedPoint = true;
-    // A later Evaluate can read this name in a different scope.
-    if (h === 'Factor' && args.length === 2) {
-      const variable = symbol(args[1]);
-      if (variable) letters.add(variable);
-    }
     if (h === 'ReplaceAll') {
       const [target, rules, ...more] = args;
       if (!target || !rules || (op(rules) === 'List' && more.length))
@@ -206,7 +200,7 @@ export function rewritePlan(
     if (kind === 'library' && symbolicOperation(engine, name)) math.add(name);
   return {
     points,
-    rewrite: { held, syntax, inert, scoped, quoted, letters, native, comparison, math },
+    rewrite: { held, syntax, inert, scoped, quoted, native, comparison, math },
   };
 }
 
@@ -265,9 +259,8 @@ export function rewriteEmitter(
     if (plan.comparison(n)) return;
     function resolve(head: string, target: string, ...args: string[]) {
       const entries: string[] = [];
-      const names = head === 'Evaluate' ? plan.letters : plan.quoted;
       for (const [k, v] of env ?? []) {
-        if (typeof k !== 'string' || !names.has(k)) continue;
+        if (typeof k !== 'string' || !plan.quoted.has(k)) continue;
         const held = Array.from(plan.syntax).some((i) => env?.get(i) === v);
         entries.push('[' + quote(k) + ']:()=>' + v + (held ? '.read()' : ''));
       }
@@ -441,8 +434,7 @@ export function rewriteEmitter(
     if (h === 'Simplify' && args.length === 2)
       return run(h, data(a, 'rule'), data(b));
     if (h === 'Solve') return run(h, data(a, 'rule'), read(b));
-    if (h === 'Evaluate')
-      return plan.letters.size ? resolve(h, read(a)) : read(a);
+    if (h === 'Evaluate') return read(a);
     if (h === 'MatchesType' && op(b) === 'TypeFrom')
       return call('type', read(a), quote(stringValue(operands(b)[0])!));
     if ((h === 'Same' || h === 'Equal') && args.length === 2)

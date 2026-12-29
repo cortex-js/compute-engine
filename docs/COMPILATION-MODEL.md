@@ -1347,15 +1347,6 @@ await code.runAsync({ n: 100000 }, { onLoop: (r) => console.log(r) });
 
 ## The scope a compilation reads
 
-IR lowering declines a mathematical letter left in a factored polynomial.
-Reading a program input by spelling would give the letter a value without
-an explicit request. Evaluate the polynomial in the intended scope first.
-
-The Epsil rewrite machine can carry the boxed polynomial. It records
-the explicit variables of two-argument `Factor` calls. At `Evaluate` it
-supplies lexical reads for those names to the same arithmetic walk as
-the interpreter. Only a mathematical occurrence invokes a read.
-
 A compilation reads each name from the scope the expression was boxed in,
 as its evaluation does (`docs/SCOPING-MODEL.md`). It does not read the scope
 that is current when `compile()` is called.
@@ -5179,6 +5170,13 @@ by its name to `Map` compiles (`Map(Sin, L)`). A derivative callee,
 `Apply(Derivative(f, n), x)` (the parse of `f'(x)`), compiles when `f` is a
 defined function: the code is the closed form of the derivative
 (`f := t ↦ t^3` gives `3 * (_.x * _.x)` for `f'(x)`).
+
+A function alone (`docs/SCOPING-MODEL.md`, "A function alone supplies the
+variable") compiles as the literal does. `D(f)(x)` is the code of
+`Apply(Derivative(f, 1), x)`. `Integrate(f)(x)` is the closed form
+of the antiderivative, and declines when there is none. `Integrate(f, a, b)`,
+`NIntegrate(f, a, b)` and `ND(f, x)` of a name are the code of the literal
+`t ↦ f(t)`.
 
 On JavaScript, a user function can call a parameter directly when the
 argument identifies a function literal, a user function or a library

@@ -176,7 +176,15 @@ export function numericalCallOfFunction(
     return isFunction(call) ? call : undefined;
   }
   const names = parameterNames(f);
-  return names?.length === 1 && readsNameInFormula(f, names[0]) ? undefined : e;
+  if (names?.length !== 1) return e;
+  if (readsNameInFormula(f, names[0])) return undefined;
+  if (isFunction(f, 'Function')) return e;
+  // The name of a function, or a call that gives one: the literal `t => f(t)`.
+  const ce = f.engine;
+  const t = ce.symbol(variableFor(names[0], e));
+  const literal = ce.function('Function', [ce.function('Apply', [f, t]), t]);
+  const call = ce._fn(e.operator, [literal, ...e.ops.slice(1)]);
+  return isFunction(call) ? call : undefined;
 }
 
 /** The operands of the function form `Integrate(f, a, b)` as an integral of a

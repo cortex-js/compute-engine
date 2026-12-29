@@ -640,11 +640,19 @@ describe('INTEGRATE: a limit that names no variable', () => {
   test('a name whose value is a function is integrated as that function', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto x^2'));
-    const g = ce.parse('\\int_0^1 g');
-    expect(g.evaluate().toString()).toBe('1/3');
-    const sin = ce.box(['Integrate', 'Sin', ['Limits', 0, 1]]);
-    expect(sin.evaluate().toString()).toBe('1 - cos(1)');
-    expect(sin.N().op1.re).toBeCloseTo(1 - Math.cos(1), 12);
+    // Not `g·1` (an `incompatible-type` error).
+    for (const [e, exact, approx] of [
+      [ce.parse('\\int_0^1 g'), '1/3', 1 / 3],
+      [
+        ce.box(['Integrate', 'Sin', ['Limits', 0, 1]]),
+        '1 - cos(1)',
+        1 - Math.cos(1),
+      ],
+    ] as const) {
+      expect(e.evaluate().toString()).toBe(exact);
+      expect(e.N().re).toBeCloseTo(approx, 12);
+      expect(compile(e, { fallback: false }).run!()).toBeCloseTo(approx, 12);
+    }
   });
 
   // The variable of an unnamed limit, here the typed parameter `x`, hides

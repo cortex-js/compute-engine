@@ -408,13 +408,17 @@
       "name": "ApproxEqual",
       "category": "Relational Operators",
       "arity": "variadic",
-      "signature": "(any, any*) -> boolean",
+      "signature": "(broadcastable<any>, broadcastable<any>*) -> boolean",
       "associative": false,
       "commutative": false,
       "idempotent": false,
-      "lazy": false,
-      "broadcastable": false,
-      "description": "Approximately-equal relation."
+      "lazy": true,
+      "broadcastable": true,
+      "description": "Approximate equality.\n\nTwo numbers are approximately equal when `Chop(a - b)` is 0: the real and the imaginary part of the difference are at most the tolerance of the engine (1e-10 by default).\n\nTwo lists or two tuples are approximately equal when they have the same length and corresponding elements are approximately equal.",
+      "examples": [
+        "ApproxEqual(0.1 + 0.2, 0.3)",
+        "ApproxEqual([1, 2], [1, 2 + 1e-12])"
+      ]
     },
     {
       "name": "ApproxNotEqual",
@@ -2486,7 +2490,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Differentiate a formula with respect to one or more variables.\n\nA single name supplies its value. Inside a compound formula,\n\nfunction arguments supply values and other coefficients stay symbolic.\n\nUse Evaluate to insert a coefficient or ReleaseHold to splice a formula."
+      "description": "Differentiate a formula with respect to one or more variables.\n\nA function of one variable alone supplies the variable, and the result\n\nis a function: `D(t => t^2)` → `t => 2t`.\n\nA single name supplies its value. Inside a compound formula,\n\nfunction arguments supply values and other coefficients stay symbolic.\n\nUse Evaluate to insert a coefficient or ReleaseHold to splice a formula."
     },
     {
       "name": "DecimalString",
@@ -3448,8 +3452,8 @@
     {
       "name": "Equal",
       "category": "Relational Operators",
-      "arity": "2",
-      "signature": "(broadcastable<any>, broadcastable<any>) -> boolean",
+      "arity": "variadic",
+      "signature": "(broadcastable<any>, broadcastable<any>, broadcastable<any>*) -> boolean",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -3624,7 +3628,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Evaluate an expression.\n\nIn scalar polynomial arithmetic, resolve the mathematical letters of a factorization in the current scope. Each request opens one layer.\n\nInside `Hold` or `IsSame`, insert the value at that position. For example, `IsSame(Evaluate(1 + 1), 2)` is True.",
+      "description": "Evaluate an expression.\n\nInside `Hold` or `IsSame`, insert the value at that position. For example, `IsSame(Evaluate(1 + 1), 2)` is True.",
       "examples": [
         "Evaluate(x + x)"
       ]
@@ -3825,7 +3829,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Factor a polynomial expression into a product of irreducible factors. Uses exact modular factorization for univariate rational polynomials within its work limits, with structural methods for other expressions. A rational polynomial in several unknowns is split into its content in each unknown and its square-free factors, and each square-free factor into irreducible factors by a Kronecker substitution: x^2y + 2xy + x + 2 gives (x + 2)(xy + 1), and x^2 + 2xy + y^2 + 3x + 3y + 2 gives (x + y + 1)(x + y + 2). A square-free factor whose substitution has a degree over 512, or needs more than the work limit, is kept as it is: the expanded form of (x^6 + y^6 + z^6 + xyz)(x^4y^4 - z^4 + 3) stays expanded. Without a variable, a factor common to every term of a sum is taken out, a term that is not a polynomial (such as sin(t)) is treated as a variable, and like terms are collected. An optional third argument selects the generator of an exact number field. With an explicit variable, numeric coefficients and no generator, the variable stays symbolic when you store or reuse the polynomial. Use `Evaluate` to read its current value.",
+      "description": "Factor a polynomial expression into a product of irreducible factors. Uses exact modular factorization for univariate rational polynomials within its work limits, with structural methods for other expressions. A rational polynomial in several unknowns is split into its content in each unknown and its square-free factors, and each square-free factor into irreducible factors by a Kronecker substitution: x^2y + 2xy + x + 2 gives (x + 2)(xy + 1), and x^2 + 2xy + y^2 + 3x + 3y + 2 gives (x + y + 1)(x + y + 2). A square-free factor whose substitution has a degree over 512, or needs more than the work limit, is kept as it is: the expanded form of (x^6 + y^6 + z^6 + xyz)(x^4y^4 - z^4 + 3) stays expanded. Without a variable, a factor common to every term of a sum is taken out, a term that is not a polynomial (such as sin(t)) is treated as a variable, and like terms are collected. An optional third argument selects the generator of an exact number field.",
       "examples": [
         "Factor(x^2 + 5x + 6)",
         "Factor(x^4 - 1, x)",
@@ -4975,17 +4979,18 @@
       "name": "Integrate",
       "category": "Calculus",
       "arity": "variadic",
-      "signature": "(function, limits+) -> number | tensor | tuple | list<tuple>",
+      "signature": "(function, limits*) -> number | tensor | tuple | list<tuple> | function",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Integrate a formula with respect to the named variable.\n\nA single name supplies the integrand. Function arguments also\n\nsupply values inside a compound integrand.\n\nUse Evaluate to insert a value or ReleaseHold to splice a formula.\n\nThe optional bounds supply values in their enclosing scopes.",
+      "description": "Integrate a formula with respect to the named variable.\n\nA function of one variable supplies the variable: `Integrate(f)` is an\n\nantiderivative, a function, and `Integrate(f, a, b)` is the integral\n\nof f from a to b.\n\nA single name supplies the integrand. Function arguments also\n\nsupply values inside a compound integrand.\n\nUse Evaluate to insert a value or ReleaseHold to splice a formula.\n\nThe optional bounds supply values in their enclosing scopes.",
       "wikidata": "Q80091",
       "examples": [
         "Integrate(x^2, x)",
-        "Integrate(Sin(x), (x, 0, Pi))"
+        "Integrate(Sin(x), (x, 0, Pi))",
+        "Integrate(t => t^2, 0, 1)"
       ]
     },
     {
@@ -5635,7 +5640,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "JacobianMatrix(fs, variables): the matrix of partial derivatives\n\n∂fᵢ/∂xⱼ, one row per function and one column per variable.\n\n`fs` is a list of expressions. A single (non-list) expression is the\n\ngradient case: the result is the flat vector [∂f/∂x₁, …, ∂f/∂xₙ].\n\n`variables` is a list of symbols and may be omitted, in which case the\n\nfree variables of `fs` are used, in lexicographic order.\n\nA single name supplies its stored system. Use `ReleaseHold(h)`\n\nto splice a held formula. Variable names stay literal.\n\nUse `Evaluate(vs)` for a stored list of columns or `[x, Evaluate(v)]`\n\nfor a computed column.",
+      "description": "JacobianMatrix(fs, variables): the matrix of partial derivatives\n\n∂fᵢ/∂xⱼ, one row per function and one column per variable.\n\n`fs` is a list of expressions, or an expression whose value is a\n\nlist. Any other expression is the gradient case: the result is the\n\nflat vector [∂f/∂x₁, …, ∂f/∂xₙ].\n\n`variables` is a list of symbols and may be omitted, in which case the\n\nfree variables of `fs` are used, in lexicographic order.\n\nA single name supplies its stored system. Use `ReleaseHold(h)`\n\nto splice a held formula. Variable names stay literal.\n\nUse `Evaluate(vs)` for a stored list of columns or `[x, Evaluate(v)]`\n\nfor a computed column.",
       "examples": [
         "JacobianMatrix([x^2 * y, x + z], [x, y, z])",
         "JacobianMatrix(x^2 * y, [x, y])"
@@ -6007,7 +6012,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Limit of a function.\n\nLimit(f, x, a) is the limit of f as x approaches a.\n\nLimit(f, a) does not write the variable: it is the first, in sorted\n\norder (an uppercase letter before a lowercase one), of the symbols\n\nthat the expression f reads from outside: not a constant, a library\n\nname, a function, or a symbol bound inside f such as the index of a\n\nSum. A symbol with an assigned value is a candidate too, so an\n\nassignment does not change the variable. A function name such as\n\nSin still denotes its function. A single name supplies its value.\n\nUse Evaluate to insert a value or ReleaseHold to splice a held formula.\n\nWhen the limit has no closed form in these names, and each of them\n\nthat has a value has a number as its value, the limit is computed\n\nwith these values.\n\nThe point and direction are values in the enclosing scope.\n\nThe variable is bound: it never takes the value assigned to a\n\nsymbol of the same name.\n\nThe limit does not use the value 1 of 0^0: in a limit, 0^0 is an\n\nindeterminate form. The limit of x^x as x approaches 0 from above\n\nis 1, and the limit of 0^x is 0. A limit that does not exist is NaN\n\nunder N().",
+      "description": "Limit of a function.\n\nLimit(f, x, a) is the limit of f as x approaches a.\n\nA function of one variable supplies the variable: Limit(f, a) and\n\nLimit(f, a, direction).\n\nWhen f is an expression, Limit(f, a) does not write the variable: it\n\nis the first, in sorted order (an uppercase letter before a lowercase\n\none), of the symbols\n\nthat the expression f reads from outside: not a constant, a library\n\nname, a function, or a symbol bound inside f such as the index of a\n\nSum. A symbol with an assigned value is a candidate too, so an\n\nassignment does not change the variable. A function name such as\n\nSin still denotes its function. A single name supplies its value.\n\nUse Evaluate to insert a value or ReleaseHold to splice a held formula.\n\nWhen the limit has no closed form in these names, and each of them\n\nthat has a value has a number as its value, the limit is computed\n\nwith these values.\n\nThe point and direction are values in the enclosing scope.\n\nThe variable is bound: it never takes the value assigned to a\n\nsymbol of the same name.\n\nThe limit does not use the value 1 of 0^0: in a limit, 0^0 is an\n\nindeterminate form. The limit of x^x as x approaches 0 from above\n\nis 1, and the limit of 0^x is 0. A limit that does not exist is NaN\n\nunder N().",
       "examples": [
         "Limit(Sqrt(x), 3)",
         "Limit(Sin(x)/x, x, 0)",
@@ -6327,7 +6332,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Structural pattern match. `Match(subject, MatchCase(pattern, body), …)` evaluates `subject` once, then selects the first case whose pattern matches (structurally, `isSame`-like) and whose guard holds, applying its body to the captured values. Unlike `Which`, `Match` always decides: a symbolic subject that is not structurally a case still falls through to a wildcard case. No matching case yields `Error(\"match-no-case\", subject)`."
+      "description": "Structural pattern match. `Match(subject, MatchCase(pattern, body), …)` evaluates `subject` once, then selects the first case whose pattern matches (structurally, `isSame`-like) and whose guard holds, applying its body to the captured values. Unlike `Which`, `Match` always decides: a symbolic subject that is not structurally a case still falls through to a wildcard case. No matching case yields `Error(\"match-no-case\", subject)`. A case with a guard whose search for a match stops at its limit yields `Error(\"match-search-limit\", subject)`, and no later case is tried."
     },
     {
       "name": "MatchCase",
@@ -7027,13 +7032,16 @@
       "name": "NotApproxEqual",
       "category": "Relational Operators",
       "arity": "variadic",
-      "signature": "(any, any*) -> boolean",
+      "signature": "(broadcastable<any>, broadcastable<any>*) -> boolean",
       "associative": false,
       "commutative": false,
       "idempotent": false,
-      "lazy": false,
-      "broadcastable": false,
-      "description": "Negated approximately-equal relation."
+      "lazy": true,
+      "broadcastable": true,
+      "description": "Negated approximate equality.\n\nIn a chain, each adjacent pair is tested.",
+      "examples": [
+        "NotApproxEqual(1, 1.001)"
+      ]
     },
     {
       "name": "NotApproxNotEqual",
@@ -8483,7 +8491,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Print the operands to the host console, separated by spaces and followed by a newline. String operands print their content (without quotes); other expressions print their text form, with a symbol written as its name, without quotes, and the booleans and the absence markers written `true`, `false`, `nothing` and `missing`, also inside a collection. Evaluates to `Nothing`. On a host without a console, prints nothing. When the host denies console access, evaluates to a `capability-denied` error.",
+      "description": "Print the operands to the host console, separated by spaces and followed by a newline. String operands print their content (without quotes); other expressions print their text form, with a symbol written as its name, without quotes, and the booleans and the absence markers written `true`, `false`, `nothing` and `missing`, also inside a collection. Each list or range shows at most its first 100 elements, followed by `...` if more remain. Evaluates to `Nothing`. On a host without a console, prints nothing. When the host denies console access, evaluates to a `capability-denied` error.",
       "examples": [
         "Print(\"Hello\", 42)"
       ]
@@ -9035,7 +9043,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "ReplaceAll(expr, rules): apply one or more replacement rules to `expr`,\n\nthen evaluate the result (Mathematica `expr /. rules`).\n\nWrite `Rule(lhs, rhs)` here. LaTeX also accepts `lhs -> rhs` (parsed as `To`).\n\nIn Epsil, `->` builds a rule only as a pipe stage or in its rule list.\n\nA stored key-value pair cannot supply a rule. Several\n\nrules may be given as extra arguments or as a `List`/`Set` of rules;\n\nthey are applied simultaneously in a single pass.\n\nA rule whose left side is a sum or a product, with no term or factor\n\nthat is a wildcard, also replaces some of the terms of a longer sum,\n\nor some of the factors of a longer product, and keeps the others, so\n\n`ReplaceAll(a*b*c, Rule(a*b, z))` is `c*z`. Each call replaces one\n\ngroup of terms or factors of a sum or product. A product that has a\n\nmatrix factor keeps the order of its factors, so it is replaced whole\n\nonly.\n\n\n\nMatch the target as written, then evaluate the result. With\n\n`let k = [h^2, 3h]`, `ReplaceAll(k[2], Rule(h, 2))` gives `3h`.\n\nUse `ReplaceAll(Evaluate(k[2]), Rule(h, 2))` to match the value\n\nof the element and get `6`. Inside the target and the pattern,\n\n`Evaluate` inserts a value and `ReleaseHold` splices quoted syntax\n\nbefore matching. A variable or computation can supply\n\na rule or a finite collection of rules.",
+      "description": "ReplaceAll(expr, rules): apply one or more replacement rules to `expr`,\n\nthen evaluate the result (Mathematica `expr /. rules`).\n\nWrite `Rule(lhs, rhs)` here. LaTeX also accepts `lhs -> rhs` (parsed as `To`).\n\nIn Epsil, `->` builds a rule only as a pipe stage or in its rule list.\n\nA stored key-value pair cannot supply a rule. Several\n\nrules may be given as extra arguments or as a `List`/`Set` of rules;\n\nthey are applied simultaneously in a single pass.\n\nA rule whose left side is a sum or a product, with no term or factor\n\nthat is a wildcard, also replaces some of the terms of a longer sum,\n\nor some of the factors of a longer product, and keeps the others, so\n\n`ReplaceAll(a*b*c, Rule(a*b, z))` is `c*z`. Each call replaces one\n\ngroup of terms or factors of a sum or product. A product that has a\n\nmatrix factor keeps the order of its factors, so it is replaced whole\n\nonly.\n\n\n\nA single name supplies its value. Match a compound target as\n\nwritten, then evaluate the result. With\n\n`let k = [h^2, 3h]`, `ReplaceAll(k[2], Rule(h, 2))` gives `3h`.\n\nUse `ReplaceAll(Evaluate(k[2]), Rule(h, 2))` to match the value\n\nof the element and get `6`. Inside the target and the pattern,\n\n`Evaluate` inserts a value and `ReleaseHold` splices quoted syntax\n\nbefore matching. A variable or computation can supply\n\na rule or a finite collection of rules.",
       "examples": [
         "ReplaceAll(x^2 + x, Rule(x, 3))",
         "ReplaceAll(a*b*c, Rule(a*b, z))"
@@ -9286,7 +9294,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Rule(match, replace, predicate): a pattern replacement rule.\n\nIn Epsil, `expr |> lhs -> rhs` means `expr |> Rule(lhs, rhs)`.\n\nUse the call form for a guard or to store a rule.\n\nInside the pattern, `Evaluate` inserts a value and `ReleaseHold`\n\nsplices syntax once when the rule is built. The replacement waits for a match.\n\nWith a predicate, `ReplaceAll` replaces a match only when the\n\npredicate gives `True`. The predicate receives one argument for each\n\nnamed wildcard of `match`, in the order of their first occurrence; the\n\ncapture of a sequence wildcard (`__x`) is a list. A predicate that is\n\nnot decided (`x > 0` for an unknown `x`) does not replace.",
+      "description": "Rule(match, replace, predicate): a pattern replacement rule.\n\nIn Epsil, `expr |> lhs -> rhs` means `expr |> Rule(lhs, rhs)`.\n\nUse the call form for a guard or to store a rule.\n\nInside the pattern, `Evaluate` inserts a value and `ReleaseHold`\n\nsplices syntax once when the rule is built. The replacement waits for a match.\n\nWith a predicate, `ReplaceAll` replaces a match only when the\n\npredicate gives `True`. The predicate receives one argument for each\n\nnamed wildcard of `match`, in the order of their first occurrence; the\n\ncapture of a sequence wildcard (`__x`) is a list. A predicate that is\n\nnot decided (`x > 0` for an unknown `x`) does not replace.\n\nWhen a sum or a product matches in several ways, `ReplaceAll` tries\n\nthem until the predicate gives `True`: `_k * __v` matches `3 * b * c`\n\nwith `3`, `b` or `c` for `_k`. It tries at most 10,000 matches, of the\n\nwhole pattern or of a part of it: when it reaches this limit, the\n\nrule does not replace.",
       "examples": [
         "ReplaceAll(x + y, Rule(x, 2))",
         "ReplaceAll(Sin(1) + Sin(2) + Sin(3), Rule(Sin(_x), 0, x => x > 1))"
@@ -9748,7 +9756,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Solve(equation, unknown): the list of solutions of an equation for the\n\nunknown. The equation may be an `Equal` expression or a bare expression\n\n(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.\n\nThe unknown may be omitted: it defaults to the equation's single free\n\nvariable, or to `x` when there are several and one of them is `x`.\n\nWhen no unknown can be chosen, Solve stays unevaluated.\n\nA bare first name supplies its value once, including a stored system.\n\nA compound equation is literal. Use `Evaluate(a)` to read a coefficient\n\nor `ReleaseHold(h)` to splice a held equation.\n\nIf a host function returns an error while reducing a coefficient,\n\nSolve stays unevaluated. An empty list means there are no solutions.\n\nA solution outside the declared range of an unknown\n\n(`u: real<0..>`) or outside an assumption on it (`u > 0`) is removed,\n\nalso for a system. When this is not decided, Solve stays unevaluated.\n\nThe Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or\n\n`p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with\n\n`LambertW`: `Solve(x·e^x == 2, x)` → `[LambertW(2)]`. For an unknown\n\ndeclared `real`, the roots are the principal branch `W₀` and, when\n\n`-1/e < z < 0` for the argument `z` of `W`, the branch `W₋₁`, the second\n\nreal root; there is none for `z < -1/e`. For an unknown with no type, a\n\nlinear `q` gives the family `LambertW(z, k)` for an integer `k`.\n\nSolve([eq1, eq2, …], [x, y, …]): solve a system of equations; each\n\nsolution is a tuple of values in the order of the variable list,\n\ne.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].\n\nUnknowns are literal names. Use `Evaluate(vs)` to supply a symbol\n\nor list of symbols by value, or `[x, Evaluate(v)]` to compute one\n\nname. A spread such as `[...vs, z]` reads the collection.\n\nAn equation that is a polynomial in `u = x^a`, for a real symbol or an\n\nexact constant `a` other than zero, is solved for `u`, then\n\n`x = u^(1/a)`: `Solve(x^(2a) - 3x^a + 2 == 0, x)` → `[2^(1/a), 1]`.\n\nThis substitution gives a root `u` that is not positive only when\n\n`|a| ≥ 1` is known from the type or the assumptions of `a`; otherwise\n\nit does not apply. For an exponent that is not rational (a symbol, or a\n\nconstant such as `π`), the roots are the principal values\n\n`u^(1/a)`: the other complex roots of `x^a = u` are not given.",
+      "description": "Solve(equation, unknown): the list of solutions of an equation for the\n\nunknown. The equation may be an `Equal` expression or a bare expression\n\n(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.\n\nThe unknown may be omitted: it defaults to the equation's single free\n\nvariable, or to `x` when there are several and one of them is `x`.\n\nWhen no unknown can be chosen, Solve stays unevaluated.\n\nA function of one variable supplies the unknown, so that\n\n`Solve(t => t^2 - 4)` gives `[2, -2]`.\n\nA bare first name supplies its value once, including a stored system.\n\nA compound equation is literal. Use `Evaluate(a)` to read a coefficient\n\nor `ReleaseHold(h)` to splice a held equation.\n\nIf a host function returns an error while reducing a coefficient,\n\nSolve stays unevaluated. An empty list means there are no solutions.\n\nA solution outside the declared range of an unknown\n\n(`u: real<0..>`) or outside an assumption on it (`u > 0`) is removed,\n\nalso for a system. When this is not decided, Solve stays unevaluated.\n\nA solution whose domain or condition depends on a parameter is given\n\nwith that condition: `Solve([x == c, x > 1], x)` → `[If(1 < c, c)]`.\n\nThe Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or\n\n`p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with\n\n`LambertW`: `Solve(x·e^x == 2, x)` → `[LambertW(2)]`. For an unknown\n\ndeclared `real`, the roots are the principal branch `W₀` and, when\n\n`-1/e < z < 0` for the argument `z` of `W`, the branch `W₋₁`, the second\n\nreal root; there is none for `z < -1/e`. For an unknown with no type, a\n\nlinear `q` gives the family `LambertW(z, k)` for an integer `k`.\n\nSolve([eq1, eq2, …], [x, y, …]): solve a system of equations; each\n\nsolution is a tuple of values in the order of the variable list,\n\ne.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].\n\nUnknowns are literal names. Use `Evaluate(vs)` to supply a symbol\n\nor list of symbols by value, or `[x, Evaluate(v)]` to compute one\n\nname. A spread such as `[...vs, z]` reads the collection.\n\nAn equation that is a polynomial in `u = x^a`, for a real symbol or an\n\nexact constant `a` other than zero, is solved for `u`, then\n\n`x = u^(1/a)`: `Solve(x^(2a) - 3x^a + 2 == 0, x)` → `[2^(1/a), 1]`.\n\nThis substitution gives a root `u` that is not positive only when\n\n`|a| ≥ 1` is known from the type or the assumptions of `a`; otherwise\n\nit does not apply. For an exponent that is not rational (a symbol, or a\n\nconstant such as `π`), the roots are the principal values\n\n`u^(1/a)`: the other complex roots of `x^a = u` are not given.",
       "examples": [
         "Solve(x^2 - 1 == 0, x)",
         "Solve(x * e^x == 2, x)",
@@ -10334,7 +10342,7 @@
       "associative": false,
       "commutative": false,
       "idempotent": false,
-      "lazy": true,
+      "lazy": false,
       "broadcastable": false,
       "description": "Create a collection by applying a function to each index in the specified dimensions.",
       "examples": [

@@ -131,25 +131,19 @@ describe('N / Evaluate nesting collapse', () => {
     expect(ce.box(['N', ['N', 'Pi'], 5]).json).toEqual(['N', ['N', 'Pi'], 5]);
   });
 
-  test('each explicit request can resolve another polynomial value', () => {
+  test('Evaluate(Evaluate(x)) and Evaluate(N(x)) keep the INNER node', () => {
     expect(ce.box(['Evaluate', ['Evaluate', 'Pi']]).json).toEqual([
       'Evaluate',
-      ['Evaluate', 'Pi'],
+      'Pi',
     ]);
-    expect(ce.box(['Evaluate', ['N', 'Pi']]).json).toEqual([
-      'Evaluate',
-      ['N', 'Pi'],
-    ]);
+    expect(ce.box(['Evaluate', ['N', 'Pi']]).json).toEqual(['N', 'Pi']);
   });
 
   test('mixed chains', () => {
-    expect(ce.box(['N', ['Evaluate', ['N', 'Pi']]]).json).toEqual([
-      'N',
-      ['Evaluate', ['N', 'Pi']],
-    ]);
+    expect(ce.box(['N', ['Evaluate', ['N', 'Pi']]]).json).toEqual(['N', 'Pi']);
     expect(ce.box(['Evaluate', ['N', ['Evaluate', 'Pi']]]).json).toEqual([
-      'Evaluate',
-      ['N', ['Evaluate', 'Pi']],
+      'N',
+      ['Evaluate', 'Pi'],
     ]);
   });
 });

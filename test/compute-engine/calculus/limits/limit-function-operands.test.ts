@@ -29,6 +29,10 @@ describe('CE-1951: limit of an operand that denotes a function', () => {
       expect(ce.box(['Limit', f, 0]).evaluate().toString()).toBe(expected);
   });
 
+  test('the exact limit of a derivative is the limit of the function it is', () => {
+    expect(ce.box(['Limit', cosine, 0]).evaluate().json).toBe(1);
+  });
+
   test('the numeric value is the limit of the function', () => {
     expect(numeric(['Limit', arcsin, 0])).toBeCloseTo(0, 10);
     expect(numeric(['Limit', sinCos, 0])).toBeCloseTo(Math.sin(1), 10);

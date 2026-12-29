@@ -51,6 +51,8 @@
   `\int_0^1 x` is the integral of a function named `x`. `\int_0^1 x \,dx` is `1/2`. When the variable has a
   list as its value, the result is what the formula gives at that list: with
   `x = [1, 2]`, `D(x^2, x)` is `[2, 4]`.
+  Compiled code accepts `D(f)(x)`, `integrate(f)(x)` and `integrate(f, a, b)`, and
+  `nIntegrate(f, a, b)` and `ND(f, x)`, with the name of a function.
 
 - **`D`, `Integrate`, `Limit`, `Solve` and `Series` run the functions that their
   formula calls**, once, also when a function has an effect. With
@@ -157,11 +159,6 @@
   The offsets were added exactly, so the last digits of a long sum can change:
   with `ce.precision = 15`, the sum of the 250 readings 1.5 °C, 3 °C, … 375 °C
   was `115350 K` and is now `115349.99999999965 K` (CE-4887).
-
-- **A factored polynomial keeps its explicit variable.** With `let k=7`,
-  `let p=factor(k+1,k)` keeps `k+1` when you read `p`. After `k=10`,
-  `evaluate(p)` gives 11. This applies to scalar polynomials with numeric
-  coefficients and no field generator. Ordinary `factor(k+1)` still reads k.
 
 - **`N(evaluate(x))` computes `x` exactly, then rounds the result.** It was the
   same as `N(x)`, which can round intermediate values. With
