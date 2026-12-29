@@ -129,10 +129,7 @@ const HELD_MAPPING_OPERATORS = new Map<
  * the list of its values at the elements. An operator such as `At` or `Max`
  * reads the whole list, and so does a function parameter that is not declared
  * `broadcastable<T>`. */
-export function mapsOperand(
-  e: Expression & FunctionInterface,
-  i: number
-): boolean {
+function mapsOperand(e: Expression & FunctionInterface, i: number): boolean {
   // The value of `(p·t, t)` for one element is one point.
   if (e.operator === 'Tuple') return true;
   const def = e.operatorDefinition;
@@ -617,7 +614,7 @@ function pointsOf(e: Expression & FunctionInterface): readonly Expression[] {
 
 /** The length of the first list that `formula` maps over and whose length is
  * not `other`, or `undefined`. The lists are those that symbols hold. */
-export function mappedListLength(
+function mappedListLength(
   ce: ComputeEngine,
   formula: Expression,
   other?: number
