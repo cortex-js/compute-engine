@@ -796,21 +796,7 @@ function* namedVariableSteps(
         (isPaired &&
           point &&
           atEachElement(formula, [point], (x, [p]) => valueAt(x, p))) ||
-        atEachPoint(
-          formula,
-          !isPaired &&
-            isFunction(formula, 'List') &&
-            operands.some(
-              (x) =>
-                isFunction(x, 'Limits') &&
-                x.ops.slice(1).some((bound) => elementsOf(bound))
-            )
-            ? ce.function(
-                'List',
-                formula.ops.map((x) => valueAt(x))
-              )
-            : (integralOf(formula) ?? valueAt(formula, point))
-        ),
+        atEachPoint(formula, integralOf(formula) ?? valueAt(formula, point)),
       'variable',
       definitionsOf(names.filter((n) => codeNames.get(n) === n))
     )
