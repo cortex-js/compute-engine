@@ -18,7 +18,7 @@ import type {
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { isWalkableFiniteCollection } from '../collection-utils.js';
 import { savedVariable, scopeActivationTemplate } from './ambient-chain.js';
-import { runningVariable } from './hidden-values.js';
+import { inOrdinaryCall, runningVariable } from './hidden-values.js';
 import { readingNames } from './computed-name.js';
 import { copyContextStack, nameReadingStack } from './evaluation-epoch.js';
 import { isFunctionForm } from './function-form.js';
@@ -186,18 +186,8 @@ function evaluateFormula(
     [...variables.keys()],
     () => {
       let value = valueOf(withNames(e, variables).canonical);
-      // A sum that has no value keeps the name of its bound: with `n = x`, the
-      // formula `sum(k, (k, 1, n))` holds the variable.
-      const held = Object.fromEntries(
-        value.symbols.flatMap((name): [string, Expression][] => {
-          if (variables.has(name) || !ce.symbol(name).value) return [];
-          const formula = ce.symbol(name).evaluate();
-          return [...variables.keys()].some((n) => formula.has(n))
-            ? [[name, formula]]
-            : [];
-        })
-      );
-      if (Object.keys(held).length > 0) value = valueOf(value.subs(held));
+      const written = withHeldFormulas(value, variables);
+      if (written !== value) value = valueOf(written);
       // A range is not a list of equations: the solver reports it.
       return isSolver ? value : asWrittenList(value);
     },
@@ -205,6 +195,60 @@ function evaluateFormula(
     hidden,
     variables
   );
+}
+
+/** The constants that are not a symbol in a canonical expression that holds them. */
+const FOLDED_CONSTANTS: ReadonlySet<string> = new Set([
+  'ImaginaryUnit',
+  'NaN',
+  'PositiveInfinity',
+  'NegativeInfinity',
+  'ComplexInfinity',
+]);
+
+/** A part of a value that is not decided, such as a sum or a branch, keeps the names
+ * that it reads. The rules of the operator need the value of a name that holds the
+ * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`) or a list. The name of a local
+ * can also be a name of the caller, so each symbol is read by its own binding. */
+function withHeldFormulas(
+  e: Expression,
+  variables: ReadonlyMap<string, Expression>
+): Expression {
+  const ce = e.engine;
+  const names = [...variables.values()].map((x) =>
+    isSymbol(x) ? x.symbol : ''
+  );
+  const formulas = new Map<string, Expression>();
+  const heldBy = (x: Expression & { symbol: string }) => {
+    const variable = variables.get(x.symbol);
+    // In the branch of a function that the formula calls, `x` is the one of the
+    // program.
+    if (variable)
+      return x.valueDefinition === variable.valueDefinition
+        ? undefined
+        : inOrdinaryCall(() => x.value && x.evaluate());
+    if (!x.value) return undefined;
+    const formula = x.evaluate();
+    return isFunction(formula, 'List') || names.some((n) => formula.has(n))
+      ? formula
+      : undefined;
+  };
+  const mark = (x: Expression): Expression => {
+    if (isSymbol(x)) {
+      const formula = heldBy(x);
+      if (formula === undefined) return x;
+      const name = ce.temporaryName(x.symbol, e);
+      formulas.set(name, formula);
+      return ce.symbol(name);
+    }
+    if (!isFunction(x) || lazyViewActivationOf(x) !== undefined) return x;
+    const ops = x.ops.map(mark);
+    return ops.every((op, i) => op === x.ops[i])
+      ? x
+      : ce.function(x.operator, ops, { scope: x.localScope });
+  };
+  const marked = mark(e);
+  return formulas.size === 0 ? e : marked.subs(Object.fromEntries(formulas));
 }
 
 /** `e` with each name that is a key of `names` replaced by its symbol.
@@ -279,8 +323,15 @@ function* namedVariableSteps(
       return def && !def.isConstant ? [def] : [];
     })
   );
+  // `ImaginaryUnit` is a number in any expression that is built with it, so a variable
+  // with that name has another one during the evaluation.
+  const ownNames = new Map(
+    names
+      .filter((n) => FOLDED_CONSTANTS.has(n))
+      .map((n) => [n, freeName(ce, n, ops)])
+  );
   const variables = new Map(
-    names.map((n) => [n, outside(() => variableOf(n))])
+    names.map((n) => [n, outside(() => variableOf(ownNames.get(n) ?? n))])
   );
   const symbolsOf = (names: string[]) =>
     new Map(names.map((n) => [n, variables.get(n)!]));
@@ -382,7 +433,10 @@ function* namedVariableSteps(
     );
   };
   const codeNames = new Map(
-    names.map((n) => [n, isKept(n) ? n : freeName(ce, n, [...ops, ...read])])
+    names.map((n) => [
+      n,
+      ownNames.get(n) ?? (isKept(n) ? n : freeName(ce, n, [...ops, ...read])),
+    ])
   );
   const hasOwnNames = names.some((n) => codeNames.get(n) !== n);
   const inCode: Rename = (x, names = [...codeNames.keys()]) =>
@@ -390,7 +444,18 @@ function* namedVariableSteps(
       outside(() =>
         withNames(
           x,
-          new Map(names.map((n) => [n, ce.symbol(codeNames.get(n)!)]))
+          new Map(
+            names.flatMap((n): [string, Expression][] => {
+              const name = codeNames.get(n)!;
+              const symbol = ce.symbol(name);
+              return ownNames.has(n)
+                ? [
+                    [n, symbol],
+                    [name, symbol],
+                  ]
+                : [[n, symbol]];
+            })
+          )
         )
       )
     );

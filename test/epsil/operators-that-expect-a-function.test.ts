@@ -352,3 +352,39 @@ describe('The value of the formula has the solutions of the formula', () => {
     ['integrate(ln(x^2), x)', '-2x + 2x * ln(|x|)'],
   ]);
 });
+
+describe('A part of the formula that is not decided has the values of its names', () => {
+  check([
+    [
+      'function g(c) { D(if x > 0 { x*c } else { c }, x) }\n[g(x), g([1, 2])]',
+      '[If(0 < x, 2x, 1),If(0 < x, [1,2], [0,0])]',
+    ],
+    [
+      'function g(c) { integrate(if x > 0 { x*c } else { c }, (x, 1, 2)) }\ng(x)',
+      '7/3',
+    ],
+    ['let p = t\nD(sum(t, (m, 1, p)), t)', 'D(sum_(m=1)^(t)(t), t)'],
+    // The `k` of the caller is not the local `k`.
+    [
+      'function h(p) { let k = t^2; D(D(p*u/k, u), t) }\n[h(k*t), h(m*t)]',
+      '[-k / t^2,-m / t^2]',
+    ],
+    // The branch of a function reads the `x` of the program.
+    [
+      'let x = 5\nf(t) = if t > 1/2 { x + t } else { 1 }\n[integrate(f(x), (x, 0, 1)), limit(f(x), x, 1)]',
+      '[27/8,6]',
+    ],
+  ]);
+
+  it.each(['ImaginaryUnit', 'Pi', 'x'])('names a variable %s', (v) => {
+    const inner = ['Integrate', ['Multiply', 2, v], v];
+    const outer = ['Integrate', inner, ['Limits', v, 0, 3]];
+    const ce = new ComputeEngine();
+    expect(
+      ce
+        .box(outer as any)
+        .evaluate()
+        .toString()
+    ).toBe('9');
+  });
+});
