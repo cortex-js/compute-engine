@@ -6,7 +6,6 @@ import type {
   BoxedDefinition,
   Expression,
   IComputeEngine as ComputeEngine,
-  Scope,
   BoxedValueDefinition,
 } from '../global-types.js';
 import type { Type } from '../../common/type/types.js';
@@ -18,13 +17,11 @@ import { cannotHoldAList, isSubtype } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
 import {
   rebindEscapingCurrentScope,
-  inlineCallsReadingNames,
   namesReadByCalledFunctions,
   namesReadThroughValues as namesReadByFunction,
   rebuildCall,
   formulaLiteralApart,
   valueDefinitionOfOccurrence,
-  withValueShield,
   isOperatorDef,
   isValueDef,
   reduceParseHeads,
@@ -46,18 +43,14 @@ import {
   type BroadcastSlotPlan,
 } from '../boxed-expression/boxed-function.js';
 import {
-  binderBindingOf,
-  calledParameterValue,
   callableBindingInContext,
   isBinderVariable,
-  parameterActivationValue,
   readsActivationHalf,
   rewriteWithBinders,
   sameBindingDef,
   valueDefinitionInContext,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
-import { endedCallVariable } from '../boxed-expression/ambient-chain.js';
 import {
   inFormulaCaller,
   isEnclosingCoefficient,
@@ -65,15 +58,10 @@ import {
 } from '../boxed-expression/hidden-values.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
-  functionWithReachableNames,
   isApplicableDef,
   renameBinderCapturingValues,
   valueBinderNames,
 } from '../function-utils.js';
-import {
-  expandHiddenReads,
-  withCoefficientsApart,
-} from '../symbolic/derivative.js';
 import {
   MAX_SIZE_EAGER_COLLECTION,
   typeCouldBeCollection,
@@ -113,28 +101,6 @@ export const LIST_OF_ANY_TYPE = parseType('list<any>');
 // Anything outside this small table fails closed (caller stays inert) rather
 // than leaking an indeterminate form.
 //
-
-/**
- * The `result` of a binder, an open expression in its `variables`, re-bound
- * to the enclosing scope (`rebindEscapingCurrentScope()`).
- *
- * `undefined` when the result holds a variable whose name is a constant that
- * boxing replaces by its value in the enclosing scope, such as `i` or `e`: the
- * antiderivative `i^2` of `2i` would become `-1`. The binder then stays
- * unevaluated. A result that does not hold the variable has a value:
- * `D(2i, i)` is `2`.
- */
-function rebindVariablesOfResult(
-  ce: ComputeEngine,
-  result: Expression,
-  variables: readonly string[]
-): Expression | undefined {
-  let isReplaced = false;
-  const rebound = rebindEscapingCurrentScope(ce, result, (name) => {
-    if (variables.includes(name)) isReplaced = true;
-  });
-  return isReplaced ? undefined : rebound;
-}
 
 /**
  * Whether the evaluation of `expr` computes an `NIntegrate` or an `NLimit`
@@ -241,95 +207,16 @@ export function evaluateOpenExpression(
  * `undefined` when no expression of the enclosing scope can stand for the
  * result (`rebindVariablesOfResult()`).
  */
-export function rebindEscapingBinderResult(
+/** The `result` of the operator `expression`, a formula in its variables, bound again
+ * in the scope around it. */
+export function resultOfBinder(
   ce: ComputeEngine,
   result: Expression,
-  variables: readonly string[],
-  numericApproximation: boolean | undefined,
-  expression: Expression | undefined,
-  coordinate?: Expression
-): Expression | undefined {
-  const rebound =
-    expression?.localScope === undefined
-      ? result
-      : rebindVariablesOfResult(ce, result, variables);
-  if (rebound === undefined) return undefined;
-  if (variables.length === 0) return rebound;
-  // At a point, fold all coordinates together so lists broadcast once.
-  // Only the running function's parameters can supply coordinates. The
-  // parameter of a literal that is not called, such as the integrand of an
-  // enclosing `Integrate`, has no value: the formula stays in terms of the
-  // coefficients, and the enclosing binder puts their values in.
-  const point = variables.some((name) => {
-    const def = binderBindingOf(
-      ce,
-      name,
-      expression?.localScope?.parent ?? undefined
-    );
-    return isFunctionLiteralParameter(def) && def?.value !== undefined;
-  });
-  let safeToFold = true;
-  // The free names of the values that a binding around the node also has.
-  const captured = new Set<string>();
-  const inlined = rewriteWithBinders(rebound, (s, shadowed) => {
-    if (shadowed?.has(s.symbol) || (!point && !variables.includes(s.symbol)))
-      return s;
-    let value =
-      coordinate && variables.includes(s.symbol)
-        ? coordinate
-        : parameterActivationValue(ce, s);
-    if (value === undefined) {
-      value = endedCallVariableValue(ce, s, expression?.localScope?.parent);
-      // The symbol of the caller: the result stays a formula in it, as the
-      // value of a `D` does when its variable has a value.
-      if (isSymbol(value)) {
-        safeToFold = false;
-        return value;
-      }
-    }
-    if (value === undefined) return s;
-    for (const name of value.freeVariables)
-      if (!point) safeToFold = false;
-      else if (
-        binderBindingOf(ce, name, expression?.localScope?.parent) !== undefined
-      )
-        captured.add(name);
-    return value;
-  });
-  // The result was folded before the values were put in it: `2x` at `3.5`
-  // is `2 · 3.5`. It is folded again, with the numeric request of the
-  // handler. A free name of a value that the call frame also binds is hidden, so
-  // that the fold does not read the variable of the frame: `4t + 4` at `t + 1` is
-  // `4t + 8`.
-  // A point can include a symbolic coordinate and still broadcast.
-  // A series keeps its `BigO` remainder through this fold:
-  // `Series(sin x, x, 0, 3)` at `0.5` is `0.479… + BigO(0.03125)`.
-  return inlined !== rebound && safeToFold
-    ? withValueShield(ce, captured, () =>
-        evaluateOpenExpression(inlined, { numericApproximation })
-      )
-    : inlined;
-}
-
-/** What `sym` stands for when it is the variable of a call that has ended
- * (`endCallVariables()`): with `hold h(e, bind v) = y => D(e, v) + y`, the
- * function that `h(x^2, x)` returns evaluates the `D` after the call.
- * `around` is the static scope around the node that is evaluated. */
-function endedCallVariableValue(
-  ce: ComputeEngine,
-  sym: Expression & { symbol: string },
-  around: Scope | null | undefined
-): Expression | undefined {
-  let result: Expression | undefined;
-  // The variable can stand for the variable of a call around the call.
-  for (let def = sym.valueDefinition; def !== undefined;) {
-    const value = (endedCallVariable(def, ce.context.lexicalScope) ??
-      endedCallVariable(def, around)) as Expression | undefined;
-    if (value === undefined) break;
-    result = value;
-    def = isSymbol(value) ? value.valueDefinition : undefined;
-  }
-  return result;
+  expression: Expression | undefined
+): Expression {
+  return expression?.localScope === undefined
+    ? result
+    : rebindEscapingCurrentScope(ce, result);
 }
 
 /** The names that the values read which a rewrite puts in `expr`: `valueAt` gives
@@ -484,26 +371,6 @@ export function constantListReader(
     }
     return lists.get(def);
   };
-}
-
-/** Symbolic calculus resolves a callable parameter only in call position.
- * Integration also reduces literal applications before retrying the integral. */
-export function withParameterCalls(
-  ce: ComputeEngine,
-  expr: Expression,
-  replaced: Set<string>,
-  evaluate = false
-): Expression {
-  return rewriteFormula(
-    expr,
-    () => undefined,
-    (app, args, shadowed) => {
-      const call = callOfFunctionParameter(ce, app, args, shadowed, replaced);
-      if (!evaluate) return call;
-      return call?.evaluate() ?? appliedFunctionLiteral(ce, app, args);
-    },
-    (app) => functionParameterValue(ce, app)
-  );
 }
 
 /**
@@ -726,160 +593,6 @@ function isFormulaOperator(
 }
 
 export const NO_NAMES: ReadonlySet<string> = new Set();
-
-/**
- * The call `app` of a parameter of the running function call that holds a
- * function, as an application of that function: `f(x)` becomes
- * `Apply(value, x)`, where `ops` are the operands of `app` after a rewrite.
- * `undefined` when the operator of `app` is not such a parameter, or is
- * bound by a binder between the operand and `app` (`shadowed`).
- *
- * `differentiate()` reads the body of a called function by the name of the
- * function. The value of the parameter `w` in `w ↦ D(w(x), x)` applied to
- * `x ↦ 5·w(x)` calls the user function `w(x) := x + 100`, a different
- * function with the same name: read by name, the call was taken for a
- * recursive call and the derivative was `Apply(Derivative(w, 1), x)`, whose
- * `w` was then read as the user function. The application of the value is
- * differentiated as the value, with the name `w` bound to the user function
- * while the binder works (`withOperandBindings`): the derivative is 5.
- *
- * The name of each parameter that is replaced is added to `replaced`.
- */
-function callOfFunctionParameter(
-  ce: ComputeEngine,
-  app: Expression,
-  ops: ReadonlyArray<Expression>,
-  shadowed: ReadonlySet<string> | undefined,
-  replaced: Set<string>
-): Expression | undefined {
-  if (shadowed?.has(app.operator)) return undefined;
-  const held = functionParameterValue(ce, app);
-  // The name `x` in the function of a caller that has a parameter `x` is not
-  // the variable of `D(w(x), x)`. An application keeps such a name, so the
-  // variables of the caller get their values here.
-  const value = held && functionWithReachableNames(held);
-  if (value === undefined) return undefined;
-  replaced.add(app.operator);
-  return ce.function('Apply', [value, ...ops], {
-    form: app.isCanonical ? 'canonical' : 'raw',
-  });
-}
-
-/**
- * The function that a parameter of the running function call holds, when
- * that parameter is the operator of the call `app` (`calledParameterValue`):
- * the value that `callOfFunctionParameter` applies in place of the call.
- * `undefined` when the operator is not such a parameter.
- */
-function functionParameterValue(
-  ce: ComputeEngine,
-  app: Expression
-): Expression | undefined {
-  const value = calledParameterValue(ce, app);
-  return value !== undefined && value.type.matches('function')
-    ? value
-    : undefined;
-}
-
-/**
- * The value of `app`, an application `Apply(ℓ, …ops)` of a function literal
- * `ℓ`, where `ops` are the operands of `app` after a rewrite: the body of
- * the literal with the arguments in place of its parameters, as the
- * evaluation of `Apply` gives it (`Apply(t ↦ t^2, x)` is `x^2`).
- * `undefined` when `app` is not such an application, or when its
- * evaluation does not reduce it (the arguments do not fit the parameters).
- */
-function appliedFunctionLiteral(
-  ce: ComputeEngine,
-  app: Expression,
-  ops: ReadonlyArray<Expression>
-): Expression | undefined {
-  if (app.operator !== 'Apply' || !isFunction(ops[0], 'Function'))
-    return undefined;
-  const value = ce.function('Apply', ops).evaluate();
-  return value.operator === 'Apply' ? undefined : value;
-}
-
-/**
- * Run `fn` with each of `names` bound to the definition that its
- * occurrences in `operand` denote, in a scope pushed for the run.
- *
- * `names` are parameters of the running function call whose calls in
- * `operand` were replaced by applications of their values
- * (`callOfFunctionParameter`). An occurrence of such a name that is left in
- * `operand` comes from a value: in `w ↦ D(w(x), x)` applied to
- * `x ↦ 5·w(x)`, the `w` of the value is the user function `w`, not the
- * parameter. `differentiate()` and the integration read a called function by
- * its name in the current scope, where the name is the parameter. In the
- * pushed scope, the name is the user function. `Series` also gives the
- * names of the calls whose definition the current scope hides
- * (`hiddenCallNames`).
- *
- * A name is bound only when all its occurrences in `operand` denote one
- * definition that is not the parameter (an occurrence of the parameter that
- * is not a call, such as `w` in `Length([w])`, is still there). Otherwise,
- * the scope does not bind it.
- */
-export function withOperandBindings<T>(
-  ce: ComputeEngine,
-  operand: Expression | undefined,
-  names: ReadonlySet<string>,
-  fn: () => T
-): T {
-  if (operand === undefined || names.size === 0) return fn();
-  const bindings = new Map<string, BoxedDefinition>();
-  for (const name of names) {
-    // `undefined`: no occurrence yet; `null`: no single definition.
-    let entry: BoxedDefinition | null | undefined;
-    const note = (e: Expression, isParameter: boolean): void => {
-      if (entry === null) return;
-      const own =
-        e.valueDefinition !== undefined
-          ? { value: e.valueDefinition }
-          : e.operatorDefinition !== undefined
-            ? { operator: e.operatorDefinition }
-            : undefined;
-      const found =
-        isParameter || own === undefined
-          ? undefined
-          : callableBindingInContext(ce, name, own);
-      if (found === undefined) entry = null;
-      else if (entry === undefined) entry = found;
-      else if (definitionOf(entry) !== definitionOf(found)) entry = null;
-    };
-    rewriteWithBinders(
-      operand,
-      (s, shadowed) => {
-        if (s.symbol === name && !shadowed?.has(name))
-          note(s, parameterActivationValue(ce, s) !== undefined);
-        return s;
-      },
-      undefined,
-      false,
-      undefined,
-      (app, _ops, shadowed) => {
-        if (app.operator === name && !shadowed?.has(name))
-          note(app, calledParameterValue(ce, app) !== undefined);
-        return undefined;
-      }
-    );
-    if (
-      entry &&
-      definitionOf(entry) !== definitionOf(ce.lookupDefinition(name))
-    )
-      bindings.set(name, entry);
-  }
-  if (bindings.size === 0) return fn();
-  ce.pushScope({ parent: ce.context.lexicalScope, bindings });
-  try {
-    return fn();
-  } finally {
-    // The scope borrows definitions: popping it must not dispose of their
-    // facts.
-    bindings.clear();
-    ce.popScope();
-  }
-}
 
 /**
  * The value or operator definition that `def` holds. Two
@@ -1865,36 +1578,6 @@ export function withoutParentheses(
 }
 
 /**
- * A call can read a variable through a stored formula, which may itself
- * call a function. Expand both together with a bound on the number of
- * rounds, as `solve()` does. Rebuilding the calculus operator after each
- * expansion would never stop with P := g(2) + x and g(a) := a·P.
- * D has its own rules for a call that reads the variable directly.
- */
-export function expandFormulaCalls(
-  expr: Expression,
-  names: readonly string[],
-  derivative = false
-): Expression | null | undefined {
-  // The bodies of the called functions read the coefficients of the formula.
-  // With no such body, no value is read: a constant can call host code.
-  const mode = derivative ? 'derivative' : 'values';
-  if (
-    namesReadByCalledFunctions(expr).size > 0 ||
-    namesReadByCalledFunctions(expr, false, mode).size > 0
-  ) {
-    const expanded = withCoefficientsApart(expr, (formula) => {
-      const hidden = namesReadByCalledFunctions(formula, false, mode);
-      return names.some((name) => hidden.has(name))
-        ? expandHiddenReads(formula, names, derivative)
-        : undefined;
-    });
-    if (expanded !== undefined) return expanded === expr ? undefined : expanded;
-  }
-  return derivative ? undefined : inlineCallsReadingNames(expr, names);
-}
-
-/**
  * The variables of a formula operator (`Integrate`, `Limit`) whose operand
  * is `literal`, a function literal with the body `body`, for
  * `inlineCallsReadingNames()`: the written variables `variables` and the
@@ -1918,44 +1601,4 @@ export function formulaVariableNames(
   const names = [...new Set([...variables, ...params])];
   if (names.length > 0 || !isFunction(literal, 'Function')) return names;
   return [...namesReadByCalledFunctions(reduceParseHeads(body))];
-}
-
-/**
- * Whether `expr` reads two bindings of one name, other than the `names`:
- * a free symbol of an inlined body and a symbol of the operand that denotes
- * another binding with the same name (the parameter of an enclosing
- * function, the index of an enclosing `Sum`). With `gk := a ↦ a·k·x`,
- * `k := 2` and `R := k ↦ ∫₀¹ gk(k) dx`, the integrand of `R(3)` with the
- * body inlined is `k·k·x`, where the first `k` is the parameter and the
- * second the global. The exact route reads each symbol by its binding; the
- * numeric route reads the symbols by name, and would read both `k` as the
- * same value: `Integrate` and `Limit` decline it.
- */
-export function readsNamesOfTwoBindings(
-  expr: Expression,
-  names: ReadonlyArray<string>
-): boolean {
-  const bindings = new Map<string, unknown>();
-  let mixed = false;
-  rewriteWithBinders(expr, (s, shadowed) => {
-    const name = s.symbol;
-    if (mixed || shadowed?.has(name) || names.includes(name)) return s;
-    // The binding that the occurrence reads (`valueDefinitionOfOccurrence()`).
-    // A free symbol of a body defined before its name had a definition
-    // resolves from its home scope, and the numeric route reads it by name in
-    // the current scope: with `gk` defined before `k := 2`, the `k` of the
-    // body is the global `k`, and in `R := k ↦ ∫₀¹ e^{−gk(k)²} dx` the name
-    // `k` is the parameter. Such an occurrence counts as a second binding.
-    const def = valueDefinitionOfOccurrence(s);
-    if (s.valueDefinition === undefined) {
-      const here = s.engine.lookupDefinition(name);
-      if ((isValueDef(here) ? here.value : undefined) !== def) mixed = true;
-    }
-    if (def === undefined) return s;
-    const seen = bindings.get(name);
-    if (seen === undefined) bindings.set(name, def);
-    else if (seen !== def) mixed = true;
-    return s;
-  });
-  return mixed;
 }

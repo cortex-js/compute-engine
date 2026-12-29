@@ -155,7 +155,7 @@ export function isDimensionError(value: Expression): boolean {
  * them, when a mapped operand of `e` is a written list: `1·Max(p)` and `2·Max(p)`
  * for `[1, 2]·Max(p)`. `undefined` when `e` has no such list, or has two of
  * different lengths. */
-export function mappedEntryReader(
+function mappedEntryReader(
   ce: ComputeEngine,
   e: Expression
 ): { count: number; entryAt: (k: number) => Expression } | undefined {
@@ -246,22 +246,6 @@ function globalListElements(
   return def === undefined || isEnclosingCoefficient(def)
     ? undefined
     : listElements(def.value);
-}
-
-/** True when `formula` reads a symbol that holds a list and that is neither
- * a parameter nor a local variable. */
-export function readsGlobalList(
-  ce: ComputeEngine,
-  formula: Expression
-): boolean {
-  const visit = (e: Expression, shadowed: ReadonlySet<string>): boolean => {
-    if (isSymbol(e))
-      return !shadowed.has(e.symbol) && globalListElements(ce, e) !== undefined;
-    if (!isFunction(e)) return false;
-    const inner = shadowedIn(e, shadowed);
-    return e.ops.some((op) => visit(op, inner));
-  };
-  return visit(formula, NO_NAMES);
 }
 
 /**

@@ -1637,7 +1637,7 @@ function callsRecursiveReader(
  * variable with the name of a coefficient: that variable cannot be told apart
  * from the coefficient in an argument of the call.
  */
-export function withCoefficientsApart(
+function withCoefficientsApart(
   expr: Expression,
   read: (expr: Expression) => Expression | null | undefined
 ): Expression | null | undefined {
@@ -1708,7 +1708,7 @@ export function readCoefficientsOfCalls(
 
 /** `expr` with the calls that read one of the `names` through a stored formula
  * replaced (`expandFormulaCalls()`, `library/calculus-formulas.ts`), or `null` when one cannot be. */
-export function expandHiddenReads(
+function expandHiddenReads(
   expr: Expression,
   names: readonly string[],
   derivative: boolean

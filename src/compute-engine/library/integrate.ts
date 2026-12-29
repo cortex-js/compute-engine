@@ -36,7 +36,6 @@ import {
   functionLiteralParameterNames,
 } from '../boxed-expression/function-literal.js';
 import { hasDefinedEffect } from '../boxed-expression/effects-of.js';
-import { indefiniteIntegralVariables } from '../boxed-expression/binding-sites.js';
 import { continuousDistributionClosedForms } from './distributions.js';
 import {
   conditionalValue,
@@ -165,7 +164,7 @@ import { holdsKindValue } from '../boxed-expression/residue-class.js';
 import { isLibraryConstant, isLibraryOperator } from '../library-shadowing.js';
 import {
   LIST_OF_ANY_TYPE,
-  rebindEscapingBinderResult,
+  resultOfBinder,
   integrationVariableNames,
   constantListReader,
   type IntegrationRange,
@@ -586,7 +585,7 @@ export function integralValue(
       expression
     )
   );
-  return value && rebindIntegralResult(ce, value, expression, numeric);
+  return value && resultOfBinder(ce, value, expression);
 }
 
 /** Whether the limit `l` has the two bounds. */
@@ -649,30 +648,6 @@ function integralsOverPairedLists(
       rowsOfPoints: bounds.some((limit) => limit?.some(isMatrixBound)),
       compute: (e) => e.evaluate({ numericApproximation }),
     })
-  );
-}
-
-/** Move an antiderivative out of its binder, applying it to the
- * coordinates of a surrounding point application, if any.
- *
- * An antiderivative is an open expression in the integration variable, which
- * the `Integrate` node binds in its own scope. Without the re-binding, the
- * result refers to a binding that ends with the evaluation, and it is not
- * equal to the same expression written in the enclosing scope. */
-function rebindIntegralResult(
-  ce: ComputeEngine,
-  value: Expression,
-  expression: Expression | undefined,
-  numericApproximation: boolean | undefined,
-  coordinate?: Expression
-): Expression | undefined {
-  return rebindEscapingBinderResult(
-    ce,
-    value,
-    [...((expression && indefiniteIntegralVariables(expression)) ?? [])],
-    numericApproximation,
-    expression,
-    coordinate
   );
 }
 
