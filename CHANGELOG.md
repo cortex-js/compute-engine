@@ -2,10 +2,9 @@
 
 ### Resolved Issues
 
-- **ce-8p4: `solve()` gives all the roots of a factored or rational-root polynomial.**
-  A product of linear factors with constant coefficients, or a polynomial whose
-  roots the polynomial route finds only in part, now gives its full root set, or
-  `[]` when there is no real root. A partial set is no longer returned.
+- **`solve()` gives all the roots of an equation written as a product or a power of factors.**
+  `\pi(x-6)^5 = 0` was not solved and now gives `[6]`; for a real `x`,
+  `(x^2+1)^2(x^2+2) = 0` was not solved and now gives `[]`.
 
 ## 0.239.0 _2026-12-29_
 
