@@ -2,7 +2,6 @@ import {
   LAZY_VIEW_RECORDS,
   lazyViewActivationOf,
 } from './lazy-view-activation.js';
-import { carryImplicitLiteral } from './implicit-variable-rule.js';
 import { ruleWildcardNames } from './pattern-utils.js';
 import {
   canonicalRequest,
@@ -1642,7 +1641,6 @@ export function rewriteWithBinders(
   }
   if (expr !== result) {
     preserveConstruction(expr, result);
-    if (isFunction(expr, 'Function')) carryImplicitLiteral(expr, result);
     if (replacement === undefined || replacement === expr)
       options?.copied?.(expr, result, shadowed);
   }

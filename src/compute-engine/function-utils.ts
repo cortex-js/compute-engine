@@ -105,7 +105,6 @@ import {
   type CopiedNode,
 } from './boxed-expression/binders.js';
 import {
-  holdsArgumentAsWritten,
   isHeldParameter,
   markHeldParameter,
   registerHeldArgument,
@@ -276,7 +275,6 @@ import {
 } from './boxed-expression/parameter-defaults.js';
 import {
   implicitVariableCandidatesAsWritten,
-  isFormulaValue,
   isLibraryDefinition,
 } from './boxed-expression/implicit-variable-rule.js';
 import {
@@ -533,30 +531,6 @@ const MAP_ELEMENT_CHECKS = {
   literalApplication: true,
   mapElement: true,
 } as const;
-
-// Lazy reference to `openNumericalOperands` (`library/calculus.ts`, which
-// imports this module). Injected by that module.
-export type OpenNumericalOperandsFn = (
-  expr: Expression,
-  valueOf: (
-    name: string,
-    def: BoxedDefinition | undefined
-  ) => Expression | undefined,
-  usedNames: ReadonlyArray<Expression>,
-  binds: (node: Expression, names: readonly string[]) => readonly string[],
-  /** The values that are the arguments, as written, of `hold` parameters. */
-  heldValues: ReadonlySet<Expression>
-) =>
-  | {
-      opened: Expression;
-      close: (substituted: Expression) => Expression;
-    }
-  | undefined;
-
-let _openNumericalOperands: OpenNumericalOperandsFn | undefined;
-export function _setOpenNumericalOperands(fn: OpenNumericalOperandsFn): void {
-  _openNumericalOperands = fn;
-}
 
 let _validateArguments: ValidateArgumentsFn | undefined;
 export function _setValidateArguments(fn: ValidateArgumentsFn): void {
@@ -5381,14 +5355,6 @@ export function snapshotRunVariables(
   // walk below visits every element, and a loop that appends to a list
   // (`out = [...out, v]`) stores the whole list at each turn (CE-3494).
   if (isFunction(value) && value._isValueData()) return value;
-  // The formula of a numerical operator is read in its variable, as in
-  // `bindingKeyedSubs()`: with the local `c` that holds `x`,
-  // `NIntegrate(x ↦ x + c, 0, 1)` is the integral of `2x`.
-  const numerical =
-    only?.closing === undefined
-      ? openedNumericalOperands(value, runVariablesIn(ce, value, only))
-      : undefined;
-  if (numerical !== undefined) value = numerical.opened;
   const writesOf = namesWrittenBy();
   const writesOfFormula = namesWrittenBy({ inFunctions: true });
   // Check nested computations too. A write local to one deferred body
@@ -6294,56 +6260,13 @@ export function snapshotRunVariables(
     entry.set(key, result);
     return result;
   };
-  const result = walk(value, undefined, only?.closing !== undefined);
-  return numerical === undefined ? result : numerical.close(result);
+  return walk(value, undefined, only?.closing !== undefined);
 }
 
 /** The lazy collections that an assignment made with the values of the variables
  * in place. A loop that appends to a list stores the whole list at each turn, and
  * does not walk them again. */
 const STORED_VIEWS = new WeakSet<Expression>();
-
-/** The variables of the run that `value` names when it holds a numerical
- * operator, for `openedNumericalOperands()`. `only` is the one of
- * `snapshotRunVariables()`. */
-function runVariablesIn(
-  ce: ComputeEngine,
-  value: Expression,
-  only: { scope: Scope; locals: ReadonlyArray<string> } | undefined
-): ParameterSub[] {
-  if (!value.has([...NUMERICAL_CALCULUS])) return [];
-  const subs: ParameterSub[] = [];
-  const seen = new Set<string>();
-  const add = (scope: Scope, names: Iterable<string>): void => {
-    const isStatementList = isStatementListScope(scope);
-    for (const name of names) {
-      const binding = scope.bindings.get(name);
-      if (binding === undefined || seen.has(name)) continue;
-      seen.add(name);
-      if (!('value' in binding) || !value.has(name)) continue;
-      const def = binding.value;
-      if (
-        only === undefined &&
-        (valueIsHidden(def) ||
-          !(
-            isStatementList ||
-            isFunctionLiteralParameter(def) ||
-            isBinderVariable(def)
-          ))
-      )
-        continue;
-      const held = def.storedValue;
-      if (held === undefined) continue;
-      if (!keepsActivation(held) && readsDefinition(held, name, def)) continue;
-      subs.push([def, name, held, false]);
-    }
-  };
-  if (only !== undefined) add(only.scope, only.locals);
-  else
-    for (let s: Scope | null = ce.context.lexicalScope; s?.parent; s = s.parent)
-      add(s, s.bindings.keys());
-  return subs;
-}
 
 /** The arguments of the call whose frame is `scope`, less the symbols. */
 function argumentsOf(scope: Scope): ReadonlySet<Expression> {
@@ -7438,103 +7361,6 @@ function calculusNodeIn(
 }
 
 /**
- * `value`, the value of the calculus operator whose scope is `own`, with each
- * `D`, `Series`, `Integrate` and `JacobianMatrix` left in it taken at the value
- * that its variable has around the operator.
- *
- * With `f(t) = integrate(2q(t), t)`, the evaluation makes the `Integrate(q(t), t)`
- * of `2·Integrate(q(t), t)` in the scope of the operator, which binds `t`. The value
- * is outside that scope: the `t` around the new node is the parameter of `f`. So
- * the node is moved to the scope around the operator, and `f(5)` is
- * `2·EvaluateAt(t ↦ Integrate(q(t), t), 5)`.
- *
- * It is taken at the value here, not at the end of the call: before the end of
- * the call, a caller's integral with the same spelling would cancel it in a
- * subtraction, and a sum over `t` would add equal terms. A variable of the
- * program that is not local to a call, a block or an iteration stays a symbol, as
- * in a closed form.
- */
-export function calculusNodesAtValues(
-  value: Expression,
-  own: Scope
-): Expression {
-  const ce = value.engine;
-  let scope: Scope | null | undefined = ce.context.lexicalScope;
-  while (scope && scope !== own && scopeActivationTemplate(scope) !== own)
-    scope = scope.parent;
-  // The scope as written: a node that the caller passed is evaluated again in the
-  // call that reads it, and its variable is not a parameter of that call.
-  const around = own.parent;
-  if (!scope || !around) return value;
-  const isInside = (node: Expression): boolean => {
-    let s = node.localScope?.parent;
-    while (s && s !== scope && s !== own) s = s.parent;
-    return s != null;
-  };
-  const points = new Map<Expression, DerivativePoint>();
-  return rewriteWithBinders(
-    value,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    undefined,
-    (node, shadowed) => {
-      if (!isFunction(node) || !isCalculusNodeWithVariable(node))
-        return undefined;
-      const moved = isInside(node) ? calculusNodeIn(node, around) : node;
-      const subs = valuesAround(ce, moved, shadowed);
-      if (isFunction(moved) && subs.length > 0)
-        try {
-          const point = calculusAtArgument(
-            points,
-            moved,
-            moved.ops,
-            subs,
-            shadowed
-          );
-          if (point !== undefined) return point;
-        } catch (e) {
-          if (!(e instanceof UnavoidableCapture)) throw e;
-        }
-      return moved === node ? undefined : moved;
-    }
-  );
-}
-
-/** The value of each variable of the calculus node `node` that is a parameter, an
- * index or a local of a block around it, in the activation that is running. */
-function valuesAround(
-  ce: ComputeEngine,
-  node: Expression,
-  shadowed: ReadonlySet<string> | undefined
-): ParameterSub[] {
-  const subs: ParameterSub[] = [];
-  for (const { name, def } of pointVariables(node)) {
-    if (shadowed?.has(name)) continue;
-    const isLocal = def._blockLocal === true && !def._programVariable;
-    if (!isLocal && !isFunctionLiteralParameter(def) && !isBinderVariable(def))
-      continue;
-    const binding = bindingInContext(ce, name, def);
-    if (binding === undefined || !('value' in binding)) continue;
-    if (!sameBindingDef(binding.value, def) || valueIsHidden(binding.value))
-      continue;
-    const value = binding.value.storedValue;
-    if (value !== undefined) subs.push([def, name, value, false]);
-  }
-  return subs;
-}
-
-/** The value of each variable of the calculus node `node`, by name
- * (`valuesAround()`). */
-export function calculusPointValues(node: Expression): [string, Expression][] {
-  return valuesAround(node.engine, node, undefined).map(([, name, value]) => [
-    name,
-    value,
-  ]);
-}
-
-/**
  * True when the name `name` around the calculus node `app` denotes the parameter
  * `binding` (`sameBindingDef`): the first definition of `name` in the
  * scopes that enclose the scope of `app` (its parent and their parents).
@@ -8438,54 +8264,6 @@ function closedSymbol(name: string, value: Expression): Expression {
 }
 
 /**
- * `expr` prepared for the substitution of `subs` when it holds a numerical
- * operator whose variable was chosen at boxing, and the walk that chooses the
- * variable again after the substitution (`openNumericalOperands()`,
- * `library/calculus.ts`). `undefined` when no formula of `subs` changes such an
- * operator.
- */
-function openedNumericalOperands(
-  expr: Expression,
-  subs: ReadonlyArray<ParameterSub>,
-  kept?: ReadonlySet<Expression>
-): ReturnType<OpenNumericalOperandsFn> {
-  if (
-    _openNumericalOperands === undefined ||
-    subs.length === 0 ||
-    !expr.has(['NIntegrate', 'NLimit', 'ND'])
-  )
-    return undefined;
-  const heldValues = new Set(
-    subs
-      .filter(
-        ([binding, , value]) =>
-          binding !== undefined && holdsArgumentAsWritten(binding, value)
-      )
-      .map(([, , value]) => value)
-  );
-  if (
-    heldValues.size === 0 &&
-    !subs.some(([, , value]) => isFormulaValue(value, false))
-  )
-    return undefined;
-  return _openNumericalOperands(
-    expr,
-    (name, def) =>
-      subs.find(
-        ([binding, n]) =>
-          n === name &&
-          binding !== undefined &&
-          def !== undefined &&
-          'value' in def &&
-          sameBindingDef(def.value, binding)
-      )?.[2],
-    subs.map(([, , value]) => value),
-    parameterSubBinds(subs, kept),
-    heldValues
-  );
-}
-
-/**
  * The call `app` of `Latex` when a substitution replaces the parameters of a
  * `hold` application by their held arguments, `ops` being the operands after
  * the substitution. `heldValue` gives the argument that replaces a parameter.
@@ -8663,8 +8441,6 @@ function bindingKeyedSubs(
     binds,
     kept
   );
-  const numerical = openedNumericalOperands(expr, substituted, kept);
-  if (numerical !== undefined) expr = numerical.opened;
   const stateOf = calculusStateOf(expr);
   // Only combine points created by this substitution. A point already in
   // the formula can have a different binding for the same variable name.
@@ -8803,7 +8579,7 @@ function bindingKeyedSubs(
     }
     return undefined;
   };
-  const result = rewriteWithBinders(
+  return rewriteWithBinders(
     expr,
     visitSymbol,
     undefined,
@@ -8820,7 +8596,6 @@ function bindingKeyedSubs(
       ),
     }
   );
-  return numerical === undefined ? result : numerical.close(result);
 }
 
 /**
@@ -11781,33 +11556,6 @@ export function atCapturingPoint(
   if (renamed === undefined) return undefined;
   keepPendingFormulas(node, renamed, copied);
   return atWrittenPoint(node, renamed);
-}
-
-/**
- * The calculus node `node` with another name for its variable, which `rename`
- * gives when a function that the formula calls has a free name with the spelling of
- * the variable. `undefined` when `rename` gives none.
- *
- * A formula of the caller is read in the variable as written, so the values that
- * `valueAt` gives are put in the formula before the rename: with
- * `g(f, p) = limit(D(u*p + f(0), u), t, 2)`, the `u` of the argument `p` of
- * `g(z => u*z, u)` is the variable, and the one of the function is not.
- */
-export function renamedApartFromCalls(
-  node: Expression,
-  shadowed: ReadonlySet<string> | undefined,
-  valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
-  callValueAt: (app: Expression) => Expression | undefined,
-  rename: (node: Expression) => Expression | undefined
-): Expression | undefined {
-  if (rename(node) === undefined) return undefined;
-  const closing = closeFormula(node, shadowed, valueAt, callValueAt, new Set());
-  if (closing === 'captured') return undefined;
-  const closed = closing ?? node;
-  const renamed = rename(closed);
-  if (renamed === undefined) return closing;
-  keepPendingFormulas(closed, renamed);
-  return atWrittenPoint(closed, renamed);
 }
 
 /**

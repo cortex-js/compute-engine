@@ -690,7 +690,7 @@ const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
 
 /** The value that a rewrite of a formula puts in place of a symbol, where the
  * names `shadowed` are shadowed, or `undefined` to keep the symbol. */
-export type FormulaValueAt = (
+type FormulaValueAt = (
   s: Expression & { symbol: string },
   shadowed?: ReadonlySet<string>
 ) => Expression | undefined;
