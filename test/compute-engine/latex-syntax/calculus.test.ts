@@ -219,16 +219,8 @@ describe('INDEFINITE INTEGRAL', () => {
     ],
     [
       '\\int (x dx) - 1',
-      [
-        'Subtract',
-        ['Integrate', ['Delimiter', 'x'], 'x'],
-        1,
-      ],
-      [
-        'Add',
-        ['Integrate', 'x', ['Limits', 'x', 'Nothing', 'Nothing']],
-        -1,
-      ],
+      ['Subtract', ['Integrate', ['Delimiter', 'x'], 'x'], 1],
+      ['Add', ['Integrate', 'x', ['Limits', 'x', 'Nothing', 'Nothing']], -1],
     ],
     [
       '\\int (a+b) + \\frac{x\\,dx}{2} + 1',
@@ -497,9 +489,9 @@ describe('ORDER OF THE LIMITS OF A MULTIPLE INTEGRAL', () => {
     // `\iint` carries one set of bounds, which go with the outer integral
     // over `y`; the inner integral over `x` has no bounds. With the other
     // order the value would be `1/4 * y^2`.
-    expect(
-      ce.parse('\\iint_0^1 xy\\,dx\\,dy').evaluate().toString()
-    ).toBe('1/4 * x^2');
+    expect(ce.parse('\\iint_0^1 xy\\,dx\\,dy').evaluate().toString()).toBe(
+      '1/4 * x^2'
+    );
   });
 });
 
@@ -517,9 +509,9 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
       'y',
       'x',
     ]);
-    expect(
-      ce.parse('\\iint \\frac{dx\\,dy}{xy}').evaluate().toString()
-    ).toBe('ln(|x|) * ln(|y|)');
+    expect(ce.parse('\\iint \\frac{dx\\,dy}{xy}').evaluate().toString()).toBe(
+      'ln(|x|) * ln(|y|)'
+    );
     // A space after the last differential, or before the first one
     expect(raw('\\int_1^2 \\frac{dx\\,}{x}')).toEqual([
       'Integrate',
@@ -536,9 +528,9 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
       'y',
       'x',
     ]);
-    expect(
-      ce.parse('\\iint (x\\,dx\\,dy)').evaluate().toString()
-    ).toBe('1/2 * y * x^2');
+    expect(ce.parse('\\iint (x\\,dx\\,dy)').evaluate().toString()).toBe(
+      '1/2 * y * x^2'
+    );
   });
 
   test('consecutive signs: each sign takes one differential', () => {
@@ -561,10 +553,7 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
     // The bounds of each sign go with its own variable: x from 3 to 4, y
     // from 1 to 2
     expect(
-      ce
-        .parse('\\int_1^2\\int_3^4 \\frac{dx\\,dy}{x^2y}')
-        .evaluate()
-        .toString()
+      ce.parse('\\int_1^2\\int_3^4 \\frac{dx\\,dy}{x^2y}').evaluate().toString()
     ).toBe('1/12 * ln(2)');
   });
 
@@ -576,10 +565,7 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
         .toString()
     ).toBe('9');
     expect(
-      ce
-        .parse('\\int_0^1\\int_0^2 2\\frac{dx\\,dy}{x+1}')
-        .evaluate()
-        .toString()
+      ce.parse('\\int_0^1\\int_0^2 2\\frac{dx\\,dy}{x+1}').evaluate().toString()
     ).toBe('2ln(3)');
   });
 
@@ -710,10 +696,16 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
       '\\int_0^1 7-\\int_1^2 1+\\int_3^4 \\frac{1}{xyz}\\,dx\\,dy\\,dz'
     );
     expect(
-      ce.parse('\\int_1^2 1+\\int_3^4 \\frac{dx\\,dy}{xy}').evaluate().toString()
+      ce
+        .parse('\\int_1^2 1+\\int_3^4 \\frac{dx\\,dy}{xy}')
+        .evaluate()
+        .toString()
     ).toBe('1 + 2ln(2)^2 - ln(2) * ln(3)');
     expect(
-      ce.parse('\\int_1^2 1-\\int_3^4 \\frac{dx\\,dy}{xy}').evaluate().toString()
+      ce
+        .parse('\\int_1^2 1-\\int_3^4 \\frac{dx\\,dy}{xy}')
+        .evaluate()
+        .toString()
     ).toBe('1 - 2ln(2)^2 + ln(2) * ln(3)');
   });
 
@@ -838,9 +830,9 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
     expect(
       ce.parse('2\\int_0^1 \\frac{dx}{1+x^2} + 1').evaluate().toString()
     ).toBe('1 + 1/2 * pi');
-    expect(
-      ce.parse('-\\int_3^4 \\frac{dx}{x} + 5').evaluate().toString()
-    ).toBe('5 - 2ln(2) + ln(3)');
+    expect(ce.parse('-\\int_3^4 \\frac{dx}{x} + 5').evaluate().toString()).toBe(
+      '5 - 2ln(2) + ln(3)'
+    );
     expect(
       ce.parse('1-\\int_3^4 \\frac{dx}{x} + 5').evaluate().toString()
     ).toBe('6 - 2ln(2) + ln(3)');
@@ -964,7 +956,9 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
     // parentheses, the sum is at the top level of the body
     expect(value('\\int_0^1 x \\times \\sum_{k=1}^{3} k \\, dx')).toBe('3');
     expect(value('\\int_0^1 1 - 2\\sum_{k=1}^{3} k x \\, dx')).toBe('-5');
-    expect(value('\\int_0^1 \\frac{1}{2}\\sum_{k=1}^{3} k x \\, dx')).toBe('3/2');
+    expect(value('\\int_0^1 \\frac{1}{2}\\sum_{k=1}^{3} k x \\, dx')).toBe(
+      '3/2'
+    );
     expect(value('\\int_0^1 \\cos x \\sum_{k=1}^{3} k \\, dx')).toBe(
       '1/6 * sin(6)'
     );
@@ -1000,11 +994,7 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       'Integrate',
       [
         'Sum',
-        [
-          'Sum',
-          ['InvisibleOperator', 'i', 'j', 'x'],
-          ['Tuple', 'j', 1, 2],
-        ],
+        ['Sum', ['InvisibleOperator', 'i', 'j', 'x'], ['Tuple', 'j', 1, 2]],
         ['Tuple', 'i', 1, 2],
       ],
       ['Tuple', 'x', 0, 1],
@@ -1143,9 +1133,7 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
   });
 
   test('a sum in a group of the body keeps a d before a variable as a factor', () => {
-    expect(
-      raw('\\int_0^1 \\left(\\sum_{k=1}^{3} d x k\\right) dx')
-    ).toEqual([
+    expect(raw('\\int_0^1 \\left(\\sum_{k=1}^{3} d x k\\right) dx')).toEqual([
       'Integrate',
       [
         'Delimiter',
@@ -2312,9 +2300,9 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
     expect(ce2.box(['Derivative', 'f', -1], { form: 'raw' }).latex).toBe(
       '\\operatorname{Derivative}(f, -1)'
     );
-    expect(ce2.box(['Apply', ['Derivative', 'f', -1], 'x'], { form: 'raw' }).latex).toBe(
-      '\\operatorname{Apply}(\\operatorname{Derivative}(f, -1), x)'
-    );
+    expect(
+      ce2.box(['Apply', ['Derivative', 'f', -1], 'x'], { form: 'raw' }).latex
+    ).toBe('\\operatorname{Apply}(\\operatorname{Derivative}(f, -1), x)');
     for (const j of [
       ['Derivative', 'f', -1],
       ['Derivative', 'f', -2],

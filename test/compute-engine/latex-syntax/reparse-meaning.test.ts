@@ -100,11 +100,7 @@ describe('row 388: a big operator and what follows it', () => {
   test('a limit factor is written in parentheses too', () => {
     // Raw, so that the limit stays the first factor (the canonical order
     // puts `y` first, where no parentheses are needed).
-    const json = [
-      'Multiply',
-      ['Limit', ['Sin', 'x'], 'x', 0],
-      'y',
-    ];
+    const json = ['Multiply', ['Limit', ['Sin', 'x'], 'x', 0], 'y'];
     const latex = ce.box(json as any, { form: 'raw' } as any).latex;
     expect(latex).toMatch(/^\(\\lim_/);
     expect(ce.parse(latex).isSame(ce.box(json as any))).toBe(true);
@@ -121,10 +117,7 @@ describe('row 388: a big operator and what follows it', () => {
       '\\sin\\sum_{n=1}^{10}\\cos n',
       ['Sin', ['Sum', ['Cos', 'n'], ['Tuple', 'n', 1, 10]]],
     ],
-    [
-      '\\cos\\lim_{x\\to0}\\sin x',
-      ['Cos', ['Limit', ['Sin', 'x'], 'x', 0]],
-    ],
+    ['\\cos\\lim_{x\\to0}\\sin x', ['Cos', ['Limit', ['Sin', 'x'], 'x', 0]]],
     [
       '\\sin\\sum_{i=1}^{3} i !',
       ['Sin', ['Sum', ['Factorial', 'i'], ['Tuple', 'i', 1, 3]]],
@@ -373,13 +366,7 @@ describe('local and outer assignments in a block', () => {
     [['Block', ['Declare', 'k', "'unknown'", 2], ['Multiply', 'k', 'x']]],
     [['Block', ['Assign', 'k', 2], ['Multiply', 'k', 'x']], ['k']],
     [['Block', ['Assign', 'k', 2]], ['k']],
-    [
-      [
-        'Block',
-        ['Declare', 's', "'integer'", 1],
-        ['Add', 's', 1],
-      ],
-    ],
+    [['Block', ['Declare', 's', "'integer'", 1], ['Add', 's', 1]]],
     [['Block', ['Declare', 's', "'list<integer>'", ['List', 1]], 's']],
     [
       [
@@ -397,7 +384,18 @@ describe('local and outer assignments in a block', () => {
       ],
     ],
     // Types with an arrow or a quoted value; a symbol type.
-    [['Block', ['Declare', 'f', "'(real) -> real'", ['Function', ['Add', 'x', 1], 'x']], 'f']],
+    [
+      [
+        'Block',
+        [
+          'Declare',
+          'f',
+          "'(real) -> real'",
+          ['Function', ['Add', 'x', 1], 'x'],
+        ],
+        'f',
+      ],
+    ],
     [['Block', ['Declare', 's', '\'"a,b"\'', '\'"a,b"\''], 's']],
     [['Block', ['Declare', 'k', 'integer', 3], 'k']],
     // A function whose body is a block of several statements.
@@ -408,16 +406,15 @@ describe('local and outer assignments in a block', () => {
           'Declare',
           'k',
           "'function'",
-          [
-            'Function',
-            ['Block', ['Declare', 'j', "'unknown'", 'x'], 'j'],
-            'x',
-          ],
+          ['Function', ['Block', ['Declare', 'j', "'unknown'", 'x'], 'j'], 'x'],
         ],
         ['k', 2],
       ],
     ],
-    [['Assign', 'f', ['Function', ['Block', ['Assign', 'k', 'x']], 'x']], ['k']],
+    [
+      ['Assign', 'f', ['Function', ['Block', ['Assign', 'k', 'x']], 'x']],
+      ['k'],
+    ],
   ])('%j round-trips', (json, outer: string[] = []) => {
     // An `Assign` writes a variable that is in scope: `outer` names the
     // variables declared outside the block.
@@ -443,11 +440,7 @@ describe('local and outer assignments in a block', () => {
       engine.parse('\\text{let }s\\colon integer\\coloneq 1; s', {
         form: 'raw',
       }).json
-    ).toEqual([
-      'Block',
-      ['Declare', 's', "'integer'", 1],
-      's',
-    ]);
+    ).toEqual(['Block', ['Declare', 's', "'integer'", 1], 's']);
   });
 
   test('a let in a where clause or a cases block is a local of the block', () => {
@@ -479,10 +472,7 @@ describe('local and outer assignments in a block', () => {
     expect(
       engine.parse('\\text{let }k\\colon integer\\coloneq', { form: 'raw' })
         .json
-    ).toEqual([
-      'Block',
-      ['Declare', 'k', "'integer'", ['Error', "'missing'"]],
-    ]);
+    ).toEqual(['Block', ['Declare', 'k', "'integer'", ['Error', "'missing'"]]]);
   });
 
   test('a let with a type that is not one is an error in the block', () => {
@@ -503,11 +493,7 @@ describe('local and outer assignments in a block', () => {
     const engine = new ComputeEngine();
     expect(
       engine.parse('\\text{let } s\\colon integer = 1; s', { form: 'raw' }).json
-    ).toEqual([
-      'Block',
-      ['Declare', 's', "'integer'", 1],
-      's',
-    ]);
+    ).toEqual(['Block', ['Declare', 's', "'integer'", 1], 's']);
     expect(
       engine.parse('\\text{let } k = 2; k+1', { form: 'raw' }).json
     ).toEqual(['Block', ['Declare', 'k', "'unknown'", 2], ['Add', 'k', 1]]);
@@ -530,7 +516,10 @@ describe('local and outer assignments in a block', () => {
   test('a name is declared once per block', () => {
     const engine = new ComputeEngine();
     expect(
-      engine.parse('\\text{let } s\\coloneq 1; s\\coloneq 2; s+1').evaluate().toString()
+      engine
+        .parse('\\text{let } s\\coloneq 1; s\\coloneq 2; s+1')
+        .evaluate()
+        .toString()
     ).toBe('3');
     expect(
       engine.parse('x\\coloneq 1; x\\coloneq x+1; x').evaluate().toString()
@@ -578,11 +567,7 @@ describe('the outer assignment without an engine', () => {
     const { LatexSyntax } =
       await import('../../../src/compute-engine/latex-syntax/latex-syntax');
     const ls = new LatexSyntax({});
-    const block = [
-      'Block',
-      ['Declare', 's', 'integer', 1],
-      's',
-    ];
+    const block = ['Block', ['Declare', 's', 'integer', 1], 's'];
     expect(ls.parse(ls.serialize(block as any))).toEqual(block);
   });
 });

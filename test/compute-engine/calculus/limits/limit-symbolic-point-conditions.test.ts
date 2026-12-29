@@ -111,7 +111,13 @@ describe('A DIRECTION MARKER ON THE LAST TERM OF THE LIMIT POINT', () => {
   test('the serialized one-sided limit parses back', () => {
     const e = ce.box(['Limit', ['Function', 'x', 'x'], ['Add', 'a', 1], 1]);
     // `\lim` names its variable.
-    expect(ce.parse(e.latex).json).toEqual(['Limit', 'x', 'x', ['Add', 'a', 1], 1]);
+    expect(ce.parse(e.latex).json).toEqual([
+      'Limit',
+      'x',
+      'x',
+      ['Add', 'a', 1],
+      1,
+    ]);
     expect(ce.parse(e.latex).evaluate().isSame(e.evaluate())).toBe(true);
   });
 });
@@ -202,17 +208,17 @@ describe('Laurent limits around a symbolic point', () => {
     // stays unevaluated (as `lim_{x→0} 1/x` does).
     expect(evalLatex('\\lim_{x\\to a}\\frac{1}{(x-a)^2}')).toBe('+oo');
     expect(evalLatex('\\lim_{x\\to 0}\\frac{1}{x^2}')).toBe('+oo');
-    expect(laurentEngine.parse('\\lim_{x\\to a}\\frac{1}{x-a}').evaluate().operator).toBe(
-      'Limit'
-    );
+    expect(
+      laurentEngine.parse('\\lim_{x\\to a}\\frac{1}{x-a}').evaluate().operator
+    ).toBe('Limit');
   });
 
   test('a logarithm and a jump', () => {
     expect(evalLatex('\\lim_{x\\to a^+}\\ln(x-a)')).toBe('-oo');
     // From the left, the real logarithm is not defined: unevaluated, as at 0.
-    expect(laurentEngine.parse('\\lim_{x\\to a^-}\\ln(x-a)').evaluate().operator).toBe(
-      'Limit'
-    );
+    expect(
+      laurentEngine.parse('\\lim_{x\\to a^-}\\ln(x-a)').evaluate().operator
+    ).toBe('Limit');
     expect(evalLatex('\\lim_{x\\to a^+}\\frac{|x-a|}{x-a}')).toBe('1');
     expect(evalLatex('\\lim_{x\\to a^-}\\frac{|x-a|}{x-a}')).toBe('-1');
     expect(evalLatex('\\lim_{x\\to a^+}(x-a)\\ln(x-a)')).toBe('0');
@@ -239,7 +245,8 @@ describe('Laurent limits around a symbolic point', () => {
   test('a sign that depends on a parameter is not guessed', () => {
     // 1/(x² − a²) near a⁺ is 1/(2a·t + t²): its sign is the sign of `a`.
     expect(
-      laurentEngine.parse('\\lim_{x\\to a^+}\\frac{1}{x^2-a^2}').evaluate().operator
+      laurentEngine.parse('\\lim_{x\\to a^+}\\frac{1}{x^2-a^2}').evaluate()
+        .operator
     ).toBe('Limit');
     expect(
       laurentEngine.parse('\\lim_{x\\to a^+}\\frac{x}{x-a}').evaluate().operator
@@ -289,13 +296,13 @@ describe('One-sided limits with no Laurent expansion', () => {
     expect(evalLatex('\\lim_{x\\to a^+}e^{-1/(x-a)}')).toBe('0');
     expect(evalLatex('\\lim_{x\\to a^-}e^{-1/(x-a)}')).toBe('+oo');
     // The two sides disagree: no two-sided limit.
-    expect(laurentEngine.parse('\\lim_{x\\to 0}e^{-1/x}').evaluate().operator).toBe(
-      'Limit'
-    );
+    expect(
+      laurentEngine.parse('\\lim_{x\\to 0}e^{-1/x}').evaluate().operator
+    ).toBe('Limit');
     // A base whose position relative to 1 is not known.
-    expect(laurentEngine.parse('\\lim_{x\\to 0^+}b^{1/x}').evaluate().operator).toBe(
-      'Limit'
-    );
+    expect(
+      laurentEngine.parse('\\lim_{x\\to 0^+}b^{1/x}').evaluate().operator
+    ).toBe('Limit');
   });
 
   test('a nonzero numerator over a root that tends to 0', () => {
@@ -309,14 +316,17 @@ describe('One-sided limits with no Laurent expansion', () => {
     expect(evalLatex('\\lim_{x\\to 0^+}\\frac{\\sin x}{x^{3/2}}')).toBe('+oo');
     // From the side where the root is not real, no limit.
     expect(
-      laurentEngine.parse('\\lim_{x\\to 0^-}\\frac{1}{\\sqrt{x}}').evaluate().operator
+      laurentEngine.parse('\\lim_{x\\to 0^-}\\frac{1}{\\sqrt{x}}').evaluate()
+        .operator
     ).toBe('Limit');
     expect(
-      laurentEngine.parse('\\lim_{x\\to 1^+}\\frac{1}{\\sqrt{1-x}}').evaluate().operator
+      laurentEngine.parse('\\lim_{x\\to 1^+}\\frac{1}{\\sqrt{1-x}}').evaluate()
+        .operator
     ).toBe('Limit');
     // A constant factor of unknown sign.
     expect(
-      laurentEngine.parse('\\lim_{x\\to 0^+}\\frac{1}{b\\sqrt{x}}').evaluate().operator
+      laurentEngine.parse('\\lim_{x\\to 0^+}\\frac{1}{b\\sqrt{x}}').evaluate()
+        .operator
     ).toBe('Limit');
   });
 });

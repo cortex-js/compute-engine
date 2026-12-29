@@ -31,9 +31,7 @@ describe('CE-617 a derivative in an integrand leaves the differential to the int
   });
 
   test('the partial-derivative spellings stop before the differential', () => {
-    expect(
-      raw('\\int_0^1 \\frac{\\partial}{\\partial x}x^3\\,dx')
-    ).toBe(
+    expect(raw('\\int_0^1 \\frac{\\partial}{\\partial x}x^3\\,dx')).toBe(
       '["Integrate",["D",["Power","x",3],"x"],["Tuple","x",0,1]]'
     );
     expect(raw('\\int_0^1 \\partial_x x^3\\,dx')).toBe(
@@ -78,9 +76,7 @@ describe('CE-617 a derivative in an integrand leaves the differential to the int
     expect(bare('sin \\frac{d}{dx} cos x')).toBe(
       '["Sin",["D",["Cos","x"],"x"]]'
     );
-    expect(bare('sin \\partial_x cos x')).toBe(
-      '["Sin",["D",["Cos","x"],"x"]]'
-    );
+    expect(bare('sin \\partial_x cos x')).toBe('["Sin",["D",["Cos","x"],"x"]]');
     expect(bare('\\int_0^1 sin \\frac{d}{dx} cos x\\,dx')).toBe(
       '["Integrate",["Sin",["D",["Cos","x"],"x"]],["Tuple","x",0,1]]'
     );
@@ -129,18 +125,27 @@ describe('CE-617 a derivative in an integrand leaves the differential to the int
     ce2.declare('E', 'list<integer>');
     ce2.assign('E', ce2.box(['List', 1, 2]));
     expect(
-      ce2.parse('\\int_0^1 \\frac{d}{dx}x^3 \\cdot E\\,dx').evaluate().toString()
-    ).toBe('[1,2]');
-    expect(
-      ce2.parse('\\int_0^1 \\frac{d}{dx}x^3 \\cdot [1,2]\\,dx').evaluate().toString()
+      ce2
+        .parse('\\int_0^1 \\frac{d}{dx}x^3 \\cdot E\\,dx')
+        .evaluate()
+        .toString()
     ).toBe('[1,2]');
     expect(
       ce2
-        .parse('\\int_0^1 \\frac{d}{dx}x^3 \\cdot \\operatorname{Evaluate}(E)\\,dx')
+        .parse('\\int_0^1 \\frac{d}{dx}x^3 \\cdot [1,2]\\,dx')
+        .evaluate()
+        .toString()
+    ).toBe('[1,2]');
+    expect(
+      ce2
+        .parse(
+          '\\int_0^1 \\frac{d}{dx}x^3 \\cdot \\operatorname{Evaluate}(E)\\,dx'
+        )
         .evaluate().json
     ).toEqual(['List', 1, 2]);
-    expect(
-      ce2.parse('\\int_0^1 \\frac{d}{dx}x^3\\,dx').N().re
-    ).toBeCloseTo(1, 10);
+    expect(ce2.parse('\\int_0^1 \\frac{d}{dx}x^3\\,dx').N().re).toBeCloseTo(
+      1,
+      10
+    );
   });
 });

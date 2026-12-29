@@ -1218,7 +1218,12 @@ describe('compiled code (section 4)', () => {
     ce.declare('x', 'real');
     ce.declare('y', 'real');
     ce.declare('A', { macro: ['Sin', X2_Y2] });
-    const expr = ce.box(['Add', ['Multiply', 'x', 'A'], ['Divide', 1, 'A'], 'A']);
+    const expr = ce.box([
+      'Add',
+      ['Multiply', 'x', 'A'],
+      ['Divide', 1, 'A'],
+      'A',
+    ]);
     const c = compile(expr, { to: 'interval-js' }) as J;
     expect(c.success).toBe(true);
     const encloses = (

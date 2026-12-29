@@ -77,9 +77,12 @@ describe('A LAZY HANDLER THAT GIVES UP', () => {
     expect(e.isCollection).toBe(false);
     // The call is inert; an enclosing operator reads the error operand.
     expect(e.evaluate()).toBe(e);
-    expect(ce.box(['Add', 1, ['Interval', "'bad'", 1]]).evaluate().toString()).toBe(
-      'Error(ErrorCode("incompatible-type", "number", "string"), "bad")'
-    );
+    expect(
+      ce
+        .box(['Add', 1, ['Interval', "'bad'", 1]])
+        .evaluate()
+        .toString()
+    ).toBe('Error(ErrorCode("incompatible-type", "number", "string"), "bad")');
     expect(e.toString()).toBe(
       'Interval(Error(ErrorCode("incompatible-type", "number", "string"), "bad"), 1)'
     );
@@ -183,7 +186,10 @@ describe('A LAZY HANDLER THAT GIVES UP', () => {
   // With `ce.strict` false, no operand is refused: an integral of a string has no
   // value, and the limit of a constant is the constant.
   for (const [call, expected] of [
-    [['Integrate', "'s'", 'x'], ['Integrate', "'s'", 'x']],
+    [
+      ['Integrate', "'s'", 'x'],
+      ['Integrate', "'s'", 'x'],
+    ],
     [['Limit', "'s'", 'x', 1], "'s'"],
   ] as [any, any][]) {
     test(`with \`ce.strict\` false, \`${call[0]}("s", …)\``, async () => {

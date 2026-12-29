@@ -6259,8 +6259,7 @@ function canonicalSequence(
     }
   };
   if (scope) {
-    if (program)
-      for (const name of accepted) noteProgramName(ce, name);
+    if (program) for (const name of accepted) noteProgramName(ce, name);
     for (const name of hoistedNames)
       if (program || !scope.bindings.has(name)) hoistDeclared(scope, name);
     // Give each family a fresh target before canonicalizing any caller.
@@ -6523,7 +6522,10 @@ function canonicalSequence(
             programBindings.add(binding);
           const prior = previousBindings!.get(name);
           if (prior && !pairedSignatures.has(name))
-            noteProgramDeclarationPrevious(statement.op1, new Map([[name, prior]]));
+            noteProgramDeclarationPrevious(
+              statement.op1,
+              new Map([[name, prior]])
+            );
         }
         if (
           program &&

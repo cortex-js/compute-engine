@@ -95,9 +95,7 @@ export function declineInRanges(): undefined {
   declinedInRanges = true;
 }
 // The ranges are in `library/calculus-formulas.ts`, a layer above this one.
-let enclosingRanges: (
-  ce: ComputeEngine
-) => ReadonlyArray<{
+let enclosingRanges: (ce: ComputeEngine) => ReadonlyArray<{
   name: string;
   lower: Expression;
   upper: Expression;

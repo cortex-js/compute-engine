@@ -168,9 +168,7 @@ describe('Tycho row 410: a binder spelled as a subscript on a list', () => {
   });
 
   test('a limit variable', () => {
-    expect(raw('\\lim_{n_{0}\\to 0} n_{0}')).toBe(
-      '["Limit","n_0","n_0",0]'
-    );
+    expect(raw('\\lim_{n_{0}\\to 0} n_{0}')).toBe('["Limit","n_0","n_0",0]');
   });
 
   test('a quantified variable', () => {

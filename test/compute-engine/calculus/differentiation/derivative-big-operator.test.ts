@@ -133,12 +133,16 @@ describe('the derivative of a Sum', () => {
       ['a finite range', ['Range', 1, 3]],
       ['a set', ['Set', 1, 2, 3]],
     ])('%s', (_, value) => {
-      const result = engine(value).box(over('L') as never).evaluate();
+      const result = engine(value)
+        .box(over('L') as never)
+        .evaluate();
       expect(result.json).toEqual(6);
     });
 
     test('no value', () => {
-      const result = engine().box(over('L') as never).evaluate();
+      const result = engine()
+        .box(over('L') as never)
+        .evaluate();
       expect(result.json).toEqual(['Sum', 'k', ['Element', 'k', 'L']]);
     });
 
@@ -158,7 +162,9 @@ describe('the derivative of a Sum', () => {
       ['an infinite set', 'PositiveIntegers'],
       ['an infinite range', ['Range', 1, 'PositiveInfinity']],
     ])('%s stays unevaluated', (_, value) => {
-      const result = engine(value).box(over('L', SINE) as never).evaluate();
+      const result = engine(value)
+        .box(over('L', SINE) as never)
+        .evaluate();
       expect(result.operator).toBe('D');
     });
 
@@ -645,7 +651,7 @@ describe('the derivative of a Product', () => {
   });
 });
 
-describe("Derivative expressions in a sum or product", () => {
+describe('Derivative expressions in a sum or product', () => {
   /**
    * CE-1134: a derivative in a term is a formula in `x`, taken at the value of `x`,
    * so the sum of the values and the value of the sum agree.
@@ -678,8 +684,7 @@ describe("Derivative expressions in a sum or product", () => {
       expect(
         ce
           .parse('\\sum_{i=1}^{2}\\frac{\\partial}{\\partial x_i}x_i^2')
-          .evaluate()
-          .latex
+          .evaluate().latex
       ).toBe('2x_2+10');
     });
 
@@ -707,9 +712,12 @@ describe("Derivative expressions in a sum or product", () => {
       expect(evaluate('\\sum_{i=1}^{2} x')).toBe('10');
       expect(evaluate('\\sum_{i=1}^{2} (x + i)')).toBe('13');
       expect(evaluate('\\prod_{i=1}^{2} x')).toBe('25');
-      expect(ce.box(['Sum', ['List', 'x', 'x']]).evaluate().toString()).toBe(
-        '10'
-      );
+      expect(
+        ce
+          .box(['Sum', ['List', 'x', 'x']])
+          .evaluate()
+          .toString()
+      ).toBe('10');
     });
   });
 });
@@ -719,11 +727,7 @@ describe("Derivative expressions in a sum or product", () => {
 // the value of the index. The index stayed in the formula of the inner
 // derivative, and only the coefficients were added.
 describe('CE-3412: a sum in a function with a broadcastable parameter', () => {
-  const power = [
-    'Power',
-    ['Divide', 'x', 2],
-    ['Add', ['Multiply', 2, 'm'], 3],
-  ];
+  const power = ['Power', ['Divide', 'x', 2], ['Add', ['Multiply', 2, 'm'], 3]];
   const limits = ['Limits', 'm', 0, 4];
 
   function engine(coefficient: unknown) {

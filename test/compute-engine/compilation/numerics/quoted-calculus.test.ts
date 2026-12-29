@@ -38,8 +38,11 @@ test('folding a limit cannot invoke an effectful named function', () => {
 const heads = ['D', 'Integrate', 'Limit', 'Series'];
 describe.each(heads)('%s formula compilation', (head) => {
   const args =
-    head === 'Integrate' ? [['Limits', 'x', 0, 1]] :
-    head === 'Limit' ? ['x', 2] : ['x'];
+    head === 'Integrate'
+      ? [['Limits', 'x', 0, 1]]
+      : head === 'Limit'
+        ? ['x', 2]
+        : ['x'];
 
   test('lowering never runs an escape, even within a larger expression', () => {
     const ce = new ComputeEngine();

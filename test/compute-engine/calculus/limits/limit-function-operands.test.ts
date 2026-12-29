@@ -79,7 +79,13 @@ describe('CE-1951: limit of an operand that denotes a function', () => {
     const byName = scoped.box(['Limit', 'G', 2]);
     expect(byName.latex).toBe('\\operatorname{Limit}(G, 2)');
     expect(byName.evaluate().operator).toBe('Error');
-    expect(scoped.box(['Limit', 'G', 'x', 2]).N().re).toBeCloseTo(Math.sin(2), 10);
-    expect(scoped.box(['Limit', ['Evaluate', 'G'], 2]).N().re).toBeCloseTo(Math.sin(2), 10);
+    expect(scoped.box(['Limit', 'G', 'x', 2]).N().re).toBeCloseTo(
+      Math.sin(2),
+      10
+    );
+    expect(scoped.box(['Limit', ['Evaluate', 'G'], 2]).N().re).toBeCloseTo(
+      Math.sin(2),
+      10
+    );
   });
 });

@@ -11,8 +11,14 @@ const run = (source: string): string =>
 
 describe('CE-3878 limits at infinity from an asymptotic expansion', () => {
   test.each([
-    'x*ln(x^2)', 'x*x^x', 'ln(x)*sqrt(x)', 'ln(x^2)*sqrt(x)',
-    '(1-cos(x))*sqrt(x)', 'x*sqrt(x)', 'ln(abs(x))*sqrt(x)', 'sqrt(x)*sin(x)',
+    'x*ln(x^2)',
+    'x*x^x',
+    'ln(x)*sqrt(x)',
+    'ln(x^2)*sqrt(x)',
+    '(1-cos(x))*sqrt(x)',
+    'x*sqrt(x)',
+    'ln(abs(x))*sqrt(x)',
+    'sqrt(x)*sin(x)',
   ])('CE-3876: %s times ln(sin(x)) only has a right limit', (factor) => {
     const body = '1+3*' + factor + '*ln(sin(x))';
     expect(run('limit(' + body + ',x,0,1)')).toBe('1');
