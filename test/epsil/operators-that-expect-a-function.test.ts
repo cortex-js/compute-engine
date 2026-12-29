@@ -131,11 +131,50 @@ describe('A function and a named variable', () => {
     );
   });
 
+  it.each([
+    'limit(f, 1)',
+    'solve(f)',
+    'nSolve(f)',
+    'nLimit(f, 1)',
+    'nIntegrate(f, 0, 1)',
+    'nd(f, 1)',
+  ])('%s of a function of two variables is an error', (call) => {
+    const error = /^Error\(ErrorCode\("unexpected-argument"/;
+    expect(valueOf(`let f = (a, b) => a^2*b\n${call}`)).toMatch(error);
+    const literal = call.replace(/\bf\b/, '(a, b) => a^2*b');
+    expect(valueOf(literal)).toMatch(error);
+  });
+
   it('is the formula f(x) for the name of a function', () => {
     const ce = new ComputeEngine();
     ce.assign('f', ce.parse('z \\mapsto z^2'));
     expect(ce.parse('\\frac{df}{dx}').evaluate().toString()).toBe('2x');
   });
+});
+
+describe('The derivative of a function is a function of the same parameter', () => {
+  check([
+    ['let t = 7\nlet k = x => t*x^2\nlet f = t => k(t)\nD(f)', '(t) => 14t'],
+    ['let a = 7\nD(t => a*t^2)', '(t) => 14t'],
+    ['let f = t => t^3\nD(D(f))', '(t) => 6t'],
+  ]);
+});
+
+// The unknown has no type: the domain says that it is a real number.
+describe('An unknown with a domain', () => {
+  check([
+    ['solve(sin(x) == 0, x in interval(0, 10))', '[0,pi,2pi,3pi]'],
+    ['nSolve(cos(x) == 1, x in interval(-1, 1))', '[0]'],
+    [
+      'function f(a) { solve(sin(x) == 0, x in interval(0, a)) }\nf(4)',
+      '[0,pi]',
+    ],
+    ['solve(x^2 == 4, x in 1..5)', '[2]'],
+    ['solve(x^2 == 4, x in [1, 2, 3])', '[2]'],
+    ['solve(x^2 == -4, x in realNumbers)', '[]'],
+    ['solve([x + y == 3, x - y == 1], [x in 0..5, y in 0..5])', '[(2, 1)]'],
+    ['nSolve([x + y == 3, x - y == 1], x in 0..5, y in 0..5)', '[(2, 1)]'],
+  ]);
 });
 
 describe('The value of the formula', () => {

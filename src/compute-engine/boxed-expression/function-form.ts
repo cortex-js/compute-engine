@@ -87,7 +87,7 @@ export function isFunctionForm(
     return (
       ops.length <= 3 &&
       (isFunction(ops[0], 'Function')
-        ? ops[0].nops === 2
+        ? ops[0].nops >= 2
         : denotesFunction(ops[0].engine, ops[0]))
     );
   return head === 'Integrate' && isFunctionWithBounds(ops);
@@ -96,6 +96,11 @@ export function isFunctionForm(
 /** The parameters of the function `f`, a value: the names in a literal, or a
  * name for each argument of a function that has only a signature. */
 export function parameterNames(f: Expression): string[] | undefined {
+  // The name of a function that a literal defines.
+  const literal = isSymbol(f)
+    ? (f.valueDefinition?.value ?? f.operatorDefinition?._lambdaLiteral)
+    : undefined;
+  if (isFunction(literal, 'Function')) f = literal;
   if (isFunction(f, 'Function')) {
     const names = f.ops.slice(1).map((x) => functionLiteralParameterName(x));
     return names.includes('') ? undefined : names;
@@ -188,17 +193,23 @@ export function integralWithVariable(
   return isFunction(formula) ? formula : undefined;
 }
 
-/** The error of a derivative or an integral of a function of several variables,
- * which does not say in which one. */
-function variableNotNamed(
-  head: 'D' | 'Integrate' | 'Series',
+/** The error of the operator `head` on a function of several variables, which does not
+ * say in which one. */
+export function variableNotNamed(
+  head: string,
   ce: ComputeEngine,
   names: string[]
 ): Expression {
-  const call = `f(${names.join(', ')}), ${names[0]}`;
+  const spellings: Record<string, string> = { D: 'D', ND: 'nd' };
+  const name = spellings[head] ?? head[0].toLowerCase() + head.slice(1);
+  const f = `f(${names.join(', ')})`;
+  const call =
+    head === 'NIntegrate'
+      ? `${f}, (${names[0]}, 0, 1)`
+      : `${f}, ${names[0]}${/Limit$|^ND$/.test(head) ? ', 0' : ''}`;
   return ce.error([
     'unexpected-argument',
-    `the function has ${names.length} variables: name one, as in ${head === 'D' ? 'D' : head.toLowerCase()}(${call})`,
+    `the function has ${names.length} variables: name one, as in ${name}(${call})`,
   ]);
 }
 
@@ -228,6 +239,23 @@ function withParameterNames(
     value: value.subs(substitution, { canonical: false }),
     names: chosen,
   };
+}
+
+/** The function `f` with the parameters `names`, and the values of its other names. */
+function functionWithParameters(
+  f: Expression,
+  names: ReadonlyArray<string>
+): Expression {
+  if (!isFunction(f, 'Function') || f.nops !== 2) return f;
+  const v = variableFor(names[0], f);
+  const ce = f.engine;
+  const value = ce.function('Apply', [f, ce.symbol(v)]).evaluate();
+  if (!value.isValid || value.isNaN) return f;
+  const body = withParameterNames(value, [v], names);
+  return ce.function('Function', [
+    body.value,
+    ce.symbol(body.names[0], { canonical: false }),
+  ]);
 }
 
 type Plan = {
@@ -264,13 +292,12 @@ function plan(
     ]);
   }
   if (names === undefined || names.length === 0) return undefined;
-  if (
-    names.length > 1 &&
-    (head === 'D' || head === 'Integrate' || head === 'Series')
-  )
-    return variableNotNamed(head, ce, names);
+  if (names.length > 1) return variableNotNamed(head, ce, names);
   if (head === 'D')
-    return { call: ce._fn('Derivative', [f, ce.One]), result: (x) => x };
+    return {
+      call: ce._fn('Derivative', [f, ce.One]),
+      result: (x) => functionWithParameters(x, names),
+    };
 
   const spellings: string[] = [];
   const variables: Expression[] = [];

@@ -534,17 +534,6 @@ arc(A, B, C)
 // ➔ Arc(A, B, C)
 ```
 
-### asFunction
-
-MathJSON `AsFunction` · `(any, string, list<integer>, boolean) -> function`
-
-The function that an operator reads in an expression, once the value of each `evaluate` in it is in place.
-
-```epsil
-asFunction(x * evaluate(1 + 1), "Map", [1], False)
-// ➔ (x) => 2x
-```
-
 ### AssertPresent
 
 `(any) -> unknown`
