@@ -32,7 +32,6 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
-  solverVariables,
 } from '../boxed-expression/quotation.js';
 import {
   prepareQuotation,
@@ -183,7 +182,6 @@ import {
   noteShieldedResult,
   shadowsQualifiedName,
   snapshotRunVariables,
-  solverApartFromCallees,
   withWrittenScope,
   viewOverSavedValues,
   type ApplyOptions,
@@ -348,8 +346,6 @@ import {
 import {
   canonicalSolve,
   evaluateSolve,
-  isRestrictedUnknown,
-  solveForConstants,
   solveUnknownNames,
 } from '../boxed-expression/solve-domain.js';
 import { readCoefficientsOfCalls } from '../symbolic/derivative.js';
@@ -473,7 +469,6 @@ import {
   callsImpureHostOperator,
   formulaSymbols,
   withDecidedJuxtapositions,
-  withBodiesReadingUnknowns,
   needsNumericResult,
   numericResult,
   withNumericResult,
@@ -14190,15 +14185,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce, scope }) =>
         withWrittenScope(canonicalSolve(ce, ops), scope),
       ...functionOperatorHandlers('Solve', (ops, options) =>
-        numericResult(
-          solvePrepared(
-            options.engine,
-            ops,
-            false,
-            options.expression?.localScope
-          ),
-          options
-        )
+        numericResult(solvePrepared(options.engine, ops), options)
       ),
     },
 
@@ -14332,8 +14319,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // root near its start value, and a list of one root would read as the
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
-      ...functionOperatorHandlers('NSolve', (ops, { engine, expression }) =>
-        solvePrepared(engine, ops, true, expression?.localScope)
+      ...functionOperatorHandlers('NSolve', (ops, { engine }) =>
+        solvePrepared(engine, ops, true)
       ),
     },
 
@@ -21482,49 +21469,9 @@ function* declareValueSteps(
 function solvePrepared(
   ce: ComputeEngine,
   ops: readonly Expression[],
-  numeric = false,
-  scope?: Scope
+  numeric = false
 ): Expression {
   if (!ops[0]) return evaluateSolve(ce, ops);
-  const head = numeric ? 'NSolve' : 'Solve';
-  // Before the canonical form of the equation, which reads the constant.
-  const solved = solveForConstants(ce, head, ops, scope, (renamed) =>
-    solvePrepared(ce, renamed, numeric, scope)
-  );
-  if (solved !== undefined) return solved;
-  // Before the reduction of the equation, which writes the body of a called
-  // function in place of its call.
-  const node = ce._fn(head, [...ops], { scope });
-  const unknowns = new Set(solverVariables(node).flatMap((x) => sym(x) ?? []));
-  const { eq, isComplete } = withBodiesReadingUnknowns(ops[0], unknowns);
-  const apart = solverApartFromCallees(
-    eq === ops[0] ? node : ce._fn(head, [eq, ...ops.slice(1)], { scope })
-  );
-  if (apart === null || (apart && !isComplete)) return node;
-  if (apart && isFunction(apart)) {
-    // The solver reads the declared type of an unknown, and the assumptions about
-    // it, by its name. The new name can also be a declared one.
-    const renamed = new Set(
-      solverVariables(apart).flatMap((x) => sym(x) ?? [])
-    );
-    for (const name of new Set([...unknowns, ...renamed]))
-      if (
-        !(unknowns.has(name) && renamed.has(name)) &&
-        isRestrictedUnknown(ce, name)
-      )
-        return node;
-    ops = apart.ops;
-  }
-  return solveWithUnknownsApart(ce, ops, numeric);
-}
-
-/** `solvePrepared()` for an equation whose called functions have no free name
- * with the spelling of an unknown, except the functions called by their name. */
-function solveWithUnknownsApart(
-  ce: ComputeEngine,
-  ops: readonly Expression[],
-  numeric: boolean
-): Expression {
   const [written, ...rawSpecs] = ops;
   // A domain whose unknown read as a constant is held as written
   // (`canonicalSolve()`). Here the name is a variable: the parameter `i` of a

@@ -716,13 +716,22 @@ function* namedVariableSteps(
   const failed = read.find(isError);
   if (failed) return failed;
 
-  if (isLongList(formula) && !isSolverHead(head) && head !== 'JacobianMatrix')
+  const longList =
+    isSolverHead(head) || head === 'JacobianMatrix'
+      ? undefined
+      : [formula, ...bounds].find(isLongList);
+  if (longList)
     return outside(() => {
       const symbols = new Map(names.map((n) => [n, ce.symbol(n)]));
       const written: Rename = (x) => withNames(x, symbols);
       const args = specs.map((spec) => spec(written));
       if (head === 'Limit') args.unshift(symbols.get(names[0])!);
-      return forEachElement(head, written(formula), args);
+      return forEachElement(
+        head,
+        written(formula),
+        args,
+        Number(longList.count)
+      );
     });
 
   // The code of the operator runs on the names as written, except the name of a
@@ -1033,36 +1042,47 @@ const isLongList = (x: Expression): boolean =>
   x.isFiniteCollection === true &&
   x.count! > MAX_WRITTEN_ELEMENTS;
 
-/** The value of an operator on a list that is not written out: the lazy list of its
- * values on each element. An argument that is a list of the same length gives its
- * elements too. */
+/** The number of elements of the list `x`. A tuple is a point. */
+const elementCount = (x: Expression): number | undefined =>
+  isFunction(x) && x.operator !== 'Tuple' && x.isIndexedCollection
+    ? Number(x.count)
+    : undefined;
+
+/** The value of an operator on a list of `count` elements that is not written out:
+ * the lazy list of its values on each element. An argument that is a list of the same
+ * length gives its elements too. */
 function forEachElement(
   head: string,
   formula: Expression,
-  args: Operands
+  args: Operands,
+  count: number
 ): Expression {
   const ce = formula.engine;
+  if (head === 'Integrate') {
+    const other = args
+      .flatMap((x) => (isFunction(x) ? x.ops : []))
+      .concat(formula)
+      .find((x) => elementCount(x) !== undefined && x.count !== count);
+    if (other)
+      return ce.error('incompatible-dimensions', `${count} vs ${other.count}`);
+  }
   const k = ce.symbol(freeName(ce, 'k', [formula, ...args]), {
     canonical: false,
   });
   const at = (x: Expression): Expression =>
     isFunction(x, 'Limits')
       ? ce._fn('Limits', x.ops.map(at))
-      : isFunction(x) && x.isIndexedCollection && x.count === formula.count
-        ? ce.function('At', [x, k])
+      : elementCount(x) === count
+        ? ce.function('At', [x, k], { form: 'raw' })
         : x;
   return ce
     .function('Map', [
       ce.function('Function', [
         // Canonical in the scope of the literal, whose parameter it reads.
-        ce.function(
-          head,
-          [ce.function('At', [formula, k], { form: 'raw' }), ...args.map(at)],
-          { form: 'raw' }
-        ),
+        ce.function(head, [formula, ...args].map(at), { form: 'raw' }),
         k,
       ]),
-      ce.function('Range', [ce.One, ce.number(formula.count!)]),
+      ce.function('Range', [ce.One, ce.number(count)]),
     ])
     .evaluate();
 }
