@@ -49,6 +49,10 @@
 
 ### Resolved Issues
 
+- **`N()` of a tower of powers returns at once.** `9^{9^{9^9}}` ran for 7 s, past any
+  time limit, and gave an `internal-error`. It now gives `+oo`, and `9^{-9^{9^9}}` gives
+  `0`. `(-9)^{9^{9^9}}` threw a `SyntaxError` and now stays a power, because its sign is
+  not known (#739).
 - **Nested delimiters that do not close no longer take exponential time to
   parse.** `\sin(\sin(…(x+)…))` 10 levels deep ran for more than 25 s, and a run
   of `|`, unclosed `\left|`, and nested `[`, `\ln(` or `\sum…(` had the same

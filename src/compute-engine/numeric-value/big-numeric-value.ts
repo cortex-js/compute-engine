@@ -19,7 +19,7 @@ import {
   numberToExpression,
 } from '../numerics/expression.js';
 import { withFractionPart } from '../numerics/strings.js';
-import { bigint } from '../numerics/bigint.js';
+import { bigint, MAX_EXPANDED_EXPONENT } from '../numerics/bigint.js';
 import { isInteger } from '../numerics/rationals.js';
 import { NumericPrimitiveType } from '../../common/type/types.js';
 import { complexNoiseRatio, isComplexDust } from './roundoff.js';
@@ -908,16 +908,7 @@ export class BigNumericValue extends NumericValue {
       return guarded(this, prec, (p) => {
         const main = b.pow(n, p);
         const correction = main.mul(a).mul(n.neg()).div(b, p);
-        switch (Number(n.toBigInt() % BigInt(4))) {
-          case 0:
-            return [main, correction];
-          case 1:
-            return [correction.neg(), main];
-          case 2:
-            return [main.neg(), correction.neg()];
-          default:
-            return [correction, main.neg()];
-        }
+        return turnQuarters(main, correction, n);
       });
     }
 
@@ -933,11 +924,19 @@ export class BigNumericValue extends NumericValue {
     // multiplication has no such limit, and `(1.1+i)^{10^{20}}` would give a
     // value with an exponent of about `1.7e19`, which does not print
     // correctly. Beyond the limit the result is the complex infinity, and
-    // below its opposite it is `0`.
+    // below its opposite it is `0`. In between, a power of an imaginary number
+    // is a real power and a quarter turn, and needs no repeated
+    // multiplication. For another base of modulus 1, no digit of the result is
+    // known when the exponent is too large to expand.
     if (isInteger && a.isFinite() && b.isFinite()) {
       const magnitude = n.toNumber() * log10Modulus(a, b);
       if (magnitude > 9e15) return this.clone({ re: Infinity, im: Infinity });
       if (magnitude < -9e15) return this.clone(0);
+      if (n.exponent > MAX_EXPANDED_EXPONENT) return this.clone(NaN);
+      if (a.isZero()) {
+        const [re, im] = turnQuarters(b.pow(n, prec), BigDecimal.ZERO, n);
+        return this.clone({ re, im });
+      }
       return integerPower(this, a, b, n.toBigInt(), prec);
     }
 
@@ -1382,6 +1381,25 @@ function isSmallBeside(
     .abs()
     .mul(weight)
     .lt(y.abs().mul(complexNoiseRatio(prec)));
+}
+
+/** The parts of `(re + i·im)·iⁿ`, for a non-negative integer `n`. */
+function turnQuarters(
+  re: BigDecimal,
+  im: BigDecimal,
+  n: BigDecimal
+): [BigDecimal, BigDecimal] {
+  // A multiple of 100 is a multiple of 4.
+  switch (n.exponent >= 2 ? 0 : Number(n.toBigInt() % BigInt(4))) {
+    case 0:
+      return [re, im];
+    case 1:
+      return [im.neg(), re];
+    case 2:
+      return [re.neg(), im.neg()];
+    default:
+      return [im, re.neg()];
+  }
 }
 
 /** The modulus `√(a² + b²)`. When a part is small beside the other (see

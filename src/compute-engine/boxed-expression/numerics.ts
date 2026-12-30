@@ -60,8 +60,10 @@ export function asRational(expr: Expression): Rational | undefined {
   }
 
   const bignumRe = num.bignumRe;
-  if (bignumRe !== undefined && bignumRe.isInteger())
-    return [bigint(bignumRe)!, BigInt(1)];
+  if (bignumRe !== undefined && bignumRe.isInteger()) {
+    const n = bigint(bignumRe);
+    return n === null ? undefined : [n, BigInt(1)];
+  }
 
   const re = num.re;
   if (Number.isInteger(re)) return [re, 1];

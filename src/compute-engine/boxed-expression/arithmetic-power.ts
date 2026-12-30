@@ -6,6 +6,7 @@ import { SMALL_INTEGER, machineNthRoot } from '../numerics/numeric.js';
 import {
   bigintMaximalPerfectPower,
   integerDigitCount,
+  MAX_EXPANDED_EXPONENT,
 } from '../numerics/bigint.js';
 import { inverse, reduceRationalRoot } from '../numerics/rationals.js';
 import type { Rational } from '../numerics/types.js';
@@ -1787,6 +1788,26 @@ export function pow(
           return ce.number(
             ce._numericValue(exp.numericValue).exp(ce.precision)
           );
+      }
+
+      // An exponent too large to expand is a rounded float: its parity is not
+      // known, so neither is the sign of a power of a negative base, or the
+      // argument of a power of a complex one. The power stays symbolic, unless
+      // its value does not depend on them (`(-0.5)^n` is 0).
+      if (
+        (x.isComplex || x.isNegative) &&
+        typeof exp !== 'number' &&
+        isNumber(exp) &&
+        exp.isFinite &&
+        !exp.isComplex &&
+        (exp.bignumRe?.exponent ?? 0) > MAX_EXPANDED_EXPONENT
+      ) {
+        const value = x.isComplex
+          ? complexPowN(x, exp)
+          : pow(x.neg(), exp, { numericApproximation: true });
+        if (value?.is(0) || (x.isComplex && value?.isNaN === false))
+          return value;
+        return pow(x, exp, { numericApproximation: false });
       }
 
       // Negative real base with a non-integer real exponent. `Math.pow` (and

@@ -785,6 +785,46 @@ describe('pow()', () => {
     expect(new BigDecimal('1e100').pow(1e15).isFinite()).toBe(false);
   });
 
+  // The exponent `4e369693099` has more digits than a bigint can hold: the
+  // magnitude of the result is decided before the exponent is expanded.
+  describe('an integer exponent too large to expand (#739)', () => {
+    const huge = new BigDecimal('4.28e369693099');
+    const pow = (x: string, n = huge) => new BigDecimal(x).pow(n).toString();
+
+    test('overflows or underflows', () => {
+      expect(pow('9')).toBe('Infinity');
+      expect(pow('-9')).toBe('Infinity');
+      expect(pow('0.5')).toBe('0');
+      expect(pow('9', huge.neg())).toBe('0');
+      expect(pow('0.5', huge.neg())).toBe('Infinity');
+    });
+
+    test('a base of 1, -1, 0 or infinity keeps its value', () => {
+      expect(pow('1')).toBe('1');
+      expect(pow('-1')).toBe('1');
+      expect(pow('-1', huge.neg())).toBe('1');
+      expect(pow('0')).toBe('0');
+      expect(pow('-Infinity')).toBe('Infinity');
+      expect(pow('Infinity', huge.neg())).toBe('0');
+    });
+
+    test('a base near 1 is not read as 1', () => {
+      const near = '1.' + '0'.repeat(29) + '1';
+      expect(pow(near)).toBe('Infinity');
+      expect(pow('0.' + '9'.repeat(30))).toBe('0');
+      expect(pow(near, new BigDecimal('1e60'))).toBe('Infinity');
+      // (1 + 10^-30)^(10^30) is e, to 30 digits
+      expect(pow(near, new BigDecimal('1e30'))).toMatch(/^2\.71828182845904523536/);
+    });
+
+    test('the parity of an odd exponent is kept', () => {
+      const odd = new BigDecimal('1' + '0'.repeat(400) + '1');
+      expect(pow('-1', odd)).toBe('-1');
+      expect(pow('-9', odd)).toBe('-Infinity');
+      expect(pow('-Infinity', odd)).toBe('-Infinity');
+    });
+  });
+
   test('x^1 = x', () => {
     const x = new BigDecimal('42.5');
     expect(x.pow(new BigDecimal('1')).eq(x)).toBe(true);

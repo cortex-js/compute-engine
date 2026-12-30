@@ -1014,19 +1014,23 @@ export class BigDecimal {
     // Infinite exponent → NaN
     if (!n.isFinite()) return BigDecimal.NAN;
 
-    // Integer exponent path (exact via repeated squaring)
+    // Integer exponent path (exact via repeated squaring). The exponent is
+    // expanded to a bigint only after the magnitude of the result is known to
+    // be in range: `4e369693099` has more digits than a bigint can hold, and
+    // no time limit can stop the conversion.
     if (n.isInteger()) {
-      const expValue = n.toBigInt();
-
       // x^0 → 1
-      if (expValue === 0n) return fromRaw(1n, 0);
+      if (n.significand === 0n) return fromRaw(1n, 0);
+
+      const positive = n.significand > 0n;
+      // A multiple of 10 is even.
+      const odd = n.exponent > 0 ? false : n.toBigInt() % 2n !== 0n;
 
       // Handle infinity base
       if (!this.isFinite()) {
-        if (expValue > 0n) {
+        if (positive) {
           // Inf^positive: sign depends on parity
-          if (this.significand < 0n && expValue % 2n !== 0n)
-            return BigDecimal.NEGATIVE_INFINITY;
+          if (this.significand < 0n && odd) return BigDecimal.NEGATIVE_INFINITY;
           return BigDecimal.POSITIVE_INFINITY;
         }
         // Inf^negative → 0
@@ -1035,20 +1039,25 @@ export class BigDecimal {
 
       // 0^n
       if (this.isZero()) {
-        if (expValue > 0n) return fromRaw(0n, 0); // 0^positive → 0
+        if (positive) return fromRaw(0n, 0); // 0^positive → 0
         // 0^negative → Infinity (like Decimal.js: 1/0^|n| = 1/0 = Infinity)
         return BigDecimal.POSITIVE_INFINITY;
       }
 
       // Negative exponent: compute positive power then invert
-      if (expValue < 0n) {
+      if (!positive) {
         return this.pow(n.neg(), prec).inv(prec);
       }
 
-      // Check if the result would overflow (exponent magnitude > 9e15)
-      // Estimate: log10(result) ≈ expValue * log10(|this|)
       const absSig =
         this.significand < 0n ? -this.significand : this.significand;
+
+      // (±1)^n → ±1, without a squaring for each bit of the exponent
+      if (absSig === 1n && this.exponent === 0)
+        return fromRaw(this.significand < 0n && odd ? -1n : 1n, 0);
+
+      // Check if the result would overflow (exponent magnitude > 9e15)
+      // Estimate: log10(result) ≈ n * log10(|this|)
       // log10(|significand|), NOT its digit count: `bigintDigits` returns
       // floor(log10)+1, overestimating by up to a full order of magnitude.
       // Multiplied by a large exponent this falsely overflows — e.g.
@@ -1060,11 +1069,16 @@ export class BigDecimal {
       const lead =
         dropped > 0 ? Number(absSig / 10n ** BigInt(dropped)) : Number(absSig);
       const thisLog10 = Math.log10(lead) + dropped + this.exponent;
-      // Use Number for the estimate — safe since we only need a rough magnitude
-      const resultLog10 = Number(expValue) * thisLog10;
+      // Use Number for the estimate — safe since we only need a rough magnitude.
+      // Near 1 the double logarithm has few correct digits, or is 0: use the
+      // first-order term `(|x| − 1)/ln 10`.
+      const resultLog10 =
+        Math.abs(thisLog10) < 1e-8
+          ? this.abs().sub(BigDecimal.ONE).mul(n).toNumber() / Math.LN10
+          : n.toNumber() * thisLog10;
       if (resultLog10 > 9e15) {
         // Result is too large to represent
-        return this.significand < 0n && expValue % 2n !== 0n
+        return this.significand < 0n && odd
           ? BigDecimal.NEGATIVE_INFINITY
           : BigDecimal.POSITIVE_INFINITY;
       }
@@ -1079,13 +1093,13 @@ export class BigDecimal {
       // therefore accumulated ~n/2 ulp of error (e.g. 0.999999999999^1e6 at
       // precision 34 was wrong from digit ~28). Carry ~2·log2(n) guard digits
       // through the ladder and round once at the end. (NU-P1-4)
-      const ladderSteps = expValue.toString(2).length; // ≈ log2(n) + 1
+      let exp = n.toBigInt();
+      const ladderSteps = exp.toString(2).length; // ≈ log2(n) + 1
       const guard = Math.min(2 * ladderSteps + 5, 100);
       const workPrec = prec + guard;
       let result: BigDecimal = fromRaw(1n, 0);
       // eslint-disable-next-line @typescript-eslint/no-this-alias
       let base: BigDecimal = this;
-      let exp = expValue;
 
       while (exp > 0n) {
         if (exp & 1n) {
