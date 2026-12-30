@@ -49,6 +49,9 @@
 
 ### Resolved Issues
 
+- **`solve` reads a coefficient whose assigned value is 0.** With `a := 0`,
+  `ax^2 + x - 2 = 0` gave `[]` and now gives `[2]`. An equation that is true for
+  every `x`, as `a(x - 1)^2 = 0`, now gives `null` (#735).
 - **`Solve` gives every root of a polynomial with repeated factors**, each once.
   `(x-1)^40(x-2)^40 = 0` gave `null` and now gives `[1, 2]` (#733).
 - **Limits at infinity of a product with a factor that tends to 0 are correct.**

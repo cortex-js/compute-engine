@@ -30,6 +30,7 @@ import {
 } from './arbitrary-constants.js';
 import {
   polynomialDegree,
+  reducedPolynomialDegree,
   getPolynomialCoefficients,
   fromCoefficients,
   polynomialDivide,
@@ -5604,6 +5605,39 @@ function stepUnivariateRoots(
  */
 let solvingInexactEquation = false;
 
+/**
+ * True when `expr` evaluates to 0 for any value of `x`, with the values that
+ * are assigned in the current scope. `x` is replaced by a fresh unknown with
+ * no value (declared in a new scope, see `temporaryUnknownName()`), so that
+ * an assigned value of `x` does not apply.
+ */
+function isZeroForEveryValue(expr: Expression, x: string): boolean {
+  const ce = expr.engine;
+  const name = temporaryUnknownName(expr, x);
+  if (name === undefined) return false;
+  ce.pushScope();
+  try {
+    ce.declare(name, 'unknown');
+    const value = expr.subs({ [x]: ce.symbol(name) }).evaluate();
+    // `.is(0)` reads a small exact value as 0 within the tolerance (`π/10^{40}`,
+    // `10^{-12}`), so the test is exact.
+    return value.isSame(0) === true;
+  } finally {
+    ce.popScope();
+  }
+}
+
+/** `expr` with 0 for each symbol other than `x` whose assigned value is 0. */
+function withAssignedZeros(expr: Expression, x: string): Expression {
+  const values: Record<string, Expression> = {};
+  for (const name of expr.symbols) {
+    if (name === x) continue;
+    const value = expr.engine.symbol(name).valueDefinition?.storedValue;
+    if (value?.isSame(0)) values[name] = value;
+  }
+  return Object.keys(values).length === 0 ? expr : expr.subs(values).canonical;
+}
+
 /** The roots of `expr` for `x`: see `findUnivariateRoots()`. */
 function univariateRoots(
   expr: Expression,
@@ -5662,6 +5696,54 @@ function univariateRoots(
   // operands is equal. The steps below read only the first two operands.
   if (isFunction(expr, 'Equal') && expr.nops > 2)
     return chainedEqualityRoots(expr, x, depth, stats);
+
+  // An equation that the assigned values make true for every `x` (`a(x-1)=0`
+  // with `a := 0`) has no finite set of roots: the answer is null, not `[]`.
+  // The difference is evaluated with a fresh unknown in place of `x`, so that
+  // an assigned value of `x` is not read. The test is skipped when the
+  // difference has no `x` (`x = x` is an identity with an arbitrary root),
+  // when no other symbol has an assigned value, and when the evaluation has an
+  // effect.
+  if (depth === 0) {
+    const difference = isFunction(expr, 'Equal')
+      ? expr.op1.sub(expr.op2)
+      : expr;
+    if (
+      difference.has(x) &&
+      difference.isPure &&
+      difference.symbols.some(
+        (name) =>
+          name !== x &&
+          expr.engine.symbol(name).valueDefinition?.storedValue !== undefined
+      ) &&
+      isZeroForEveryValue(difference, x)
+    ) {
+      if (stats) stats.undecided = true;
+      return [];
+    }
+  }
+
+  // A value of 0 assigned to a leading coefficient lowers the degree, and the
+  // formula with the name of the coefficient divides by it: `a x^2 + x - 2 = 0`
+  // with `a := 0` is `x - 2 = 0`. Solve the equation with these zeros put in.
+  // Other equations keep the names (and `(x-1)^2/a = 0` its root).
+  const zeroed = withAssignedZeros(expr, x);
+  if (zeroed !== expr) {
+    const degree = (e: Expression) =>
+      reducedPolynomialDegree(
+        isFunction(e, 'Equal') ? e.op1.sub(e.op2) : e,
+        x
+      );
+    const before = degree(expr);
+    const after = degree(zeroed);
+    if (
+      before !== undefined &&
+      after !== undefined &&
+      after > 0 &&
+      after < before
+    )
+      return univariateRoots(zeroed, x, depth, trace, stats);
+  }
 
   // An integer-valued float exponent is a degree: `x^{2.0} + 3x + 2 = 0` is
   // solved as `x^2 + 3x + 2 = 0`, which has the same roots (see
