@@ -806,7 +806,7 @@ export function closedFormIntegral(
         // and the closed form is handed to a radian-based code generator.
         // What the search requires of a name is not a requirement of the program.
         return engine._withTransientAngularUnit('rad', () =>
-          engine._boxingState.withTrial(() =>
+          engine._boxingState.withSearch(() =>
             engine.function('Integrate', ops).evaluate()
           )
         );

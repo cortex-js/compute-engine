@@ -53,9 +53,38 @@ export class EngineBoxingState<Scope extends object> {
     return trials.length === 0 ? undefined : trials[trials.length - 1];
   }
 
+  /** The number of trials in progress that test a hypothesis (`withTrial()`). */
+  private _hypotheses = 0;
+
+  /** True in a trial that tests a hypothesis: a result computed now can
+   * depend on it, so a cache does not keep it (`_resultMayBeDiscarded()`). */
+  get testsHypothesis(): boolean {
+    return this._hypotheses > 0;
+  }
+
   /** Run `fn`, a trial (see `_trials`), in an environment of its own, which
-   * is thrown away at the end, also on a throw. */
+   * is thrown away at the end, also on a throw. The trial tests a hypothesis:
+   * the operands of an arm of an overload have the types of that arm. */
   withTrial<T>(fn: () => T): T {
+    this._hypotheses += 1;
+    try {
+      return this._inTrialEnvironment(fn);
+    } finally {
+      this._hypotheses -= 1;
+    }
+  }
+
+  /** Run `fn`, an evaluation that the program does not contain, such as the
+   * search of a closed form: what it requires of a name is not a requirement
+   * of the program, and is thrown away as in a trial. It tests no hypothesis,
+   * so the caches keep its results, as those of any evaluation. Without them,
+   * the signature of each function in a chain of calls is derived again at
+   * each read, in a time exponential in the length of the chain. */
+  withSearch<T>(fn: () => T): T {
+    return this._inTrialEnvironment(fn);
+  }
+
+  private _inTrialEnvironment<T>(fn: () => T): T {
     const enclosing = this.trialEnvironment();
     const env =
       enclosing === undefined

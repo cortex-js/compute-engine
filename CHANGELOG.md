@@ -20,6 +20,10 @@
 - In the compile mode `complex`, a function declared to return `list<number>` or
   `list<tuple<number, number>>` compiles when an element can be complex, as in
   `[(sqrt(n), 1)]` (CE-5504).
+- **An integral whose integrand calls a chain of functions compiles quickly again.**
+  When the functions were declared with the result type `unknown`, the compile time was
+  multiplied by about 10 with each function of the chain: 40 seconds for five
+  functions, now 20 ms. This was a regression of 0.239.0 (CE-5516).
 
 ## 0.239.0 _2026-12-29_
 
