@@ -49,6 +49,8 @@
 
 ### Resolved Issues
 
+- **A residue is no longer read from a series that is too short.** The residue of
+  `(tan x − x)/(x⁴ sin² x)` at 0 was `1/9` and is `11/45` (#731).
 - **`simplify` of an odd root of a negative value with no minus sign no longer
   overflows the stack**, as in `(x + 1)·root(3)(sin(4))` (#730).
 - **`solve` returns every complex root of `x^n = c` with its imaginary part.**
