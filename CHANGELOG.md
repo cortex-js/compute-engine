@@ -49,6 +49,8 @@
 
 ### Resolved Issues
 
+- **`simplify` of an odd root of a negative value with no minus sign no longer
+  overflows the stack**, as in `(x + 1)·root(3)(sin(4))` (#730).
 - **`solve` returns every complex root of `x^n = c` with its imaginary part.**
   `x^4 = -8` gave numbers that are not roots, and `x^8 = 8` missed some.
   `simplify` dropped the imaginary part of a factor such as `√2 + i√2` (#729).
