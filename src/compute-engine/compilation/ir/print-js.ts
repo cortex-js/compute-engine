@@ -1246,6 +1246,7 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'sigma1': '_SYS.bint.sigma1($0)',
     'nextprime': '_SYS.bint.nextprime($0)',
     'nextprimek': '_SYS.bint.nextprimek($0, $1)',
+    'ackermann': '_SYS.bint.ackermann($0, $1)',
     'lucas': '_SYS.bint.lucas($0)',
     'catalan': '_SYS.bint.catalan($0)',
     'subfactorial': '_SYS.bint.subfactorial($0)',

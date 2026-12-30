@@ -42,6 +42,7 @@ import {
   isTriangularBigint,
 } from '../numerics/figurate-numbers.js';
 import {
+  ackermann,
   bellNumber,
   catalanNumber,
   digitsOf,
@@ -697,6 +698,7 @@ export const INTEGER_FUNCTIONS = {
   sigma1: defined((n: bigint) => (n === 0n ? undefined : sigma1(abs(n)))),
   nextprime: (n: bigint): bigint => nextPrime(n, 1n),
   nextprimek: (n: bigint, k: bigint): bigint => nextPrime(n, k),
+  ackermann: defined(ackermann),
   lucas: defined((n: bigint) => lucasNumber(n)),
   catalan: defined((n: bigint) => catalanNumber(n)),
   subfactorial: defined((n: bigint) => subfactorial(n)),

@@ -1,6 +1,6 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { isNumber } from '../../../src/compute-engine/boxed-expression/type-guards';
-import type { Expression } from '../../../src/compute-engine/global-types';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { isNumber } from '../../../src/compute-engine/boxed-expression/type-guards.js';
+import type { Expression } from '../../../src/compute-engine/global-types.js';
 
 // A function that is defined only on integers accepts a float with an
 // integer value (`5.0`), because the type of that value is `integer`. A
@@ -18,6 +18,9 @@ const f = (s: string) => ({ num: s });
 
 // [operator, operands with one float, the value of the result]
 const CASES: [string, unknown[], number][] = [
+  ['Ackermann', [3, f('3.0')], 61],
+  ['KnuthUpArrow', [2, 2, f('4.0')], 65536],
+  ['ConwayChain', [2, f('4.0'), 2], 65536],
   ['Fibonacci', [f('5.0')], 5],
   ['Lucas', [f('5.0')], 11],
   ['LucasL', [f('5.0')], 11],

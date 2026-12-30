@@ -7101,6 +7101,7 @@ const INTEGER_DOMAINS: Readonly<Record<string, [index: number, min?: number, max
   Sigma1: [[0]],
   FactorInteger: [[0, -Infinity]],
   IntegerSqrt: [[0, 0]],
+  Ackermann: [[0, 0], [1, 0]],
   CatalanNumber: [[0, 0]],
   Subfactorial: [[0, 0]],
   BellNumber: [[0, 0]],

@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+### New Features
+
+- **`Ackermann(m, n)`** computes the two-argument Ackermann–Péter function
+  on nonnegative integers. `Ackermann(3, 3)` gives 61 and `Ackermann(4, 2)`
+  gives the exact 19,729-digit integer `2^65536 - 3`. Larger towers such as
+  `Ackermann(4, 3)` return an exact symbolic expression, `2 ↑↑ 6 − 3`.
+  `KnuthUpArrow(a, k, b)` places `k` arrows between `a` and `b`. LaTeX
+  accepts repeated `\uparrow` or a count such as `\uparrow^{4}`.
+  JavaScript's `bigint` mode gives exact compiled integers. Compiled calls
+  return `NaN` when the result needs a symbolic expression.
+- **`ConwayChain(a, b, k)`** evaluates the chain `a → b → k` as
+  `KnuthUpArrow(a, k, b)`. Both `ConwayChain(2, 4, 2)` and
+  `KnuthUpArrow(2, 2, 4)` give 65,536. Use the named chain to preserve
+  the existing meaning of `\to` for mappings. See the
+  [notation and limits](docs/ACKERMANN.md).
+
 ## 0.239.1 _2026-12-29_
 
 ### Behavior Changes

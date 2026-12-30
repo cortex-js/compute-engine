@@ -3663,6 +3663,40 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     },
   },
   {
+    name: 'KnuthUpArrow',
+    kind: 'infix',
+    latexTrigger: '\\uparrow',
+    precedence: EXPONENTIATION_PRECEDENCE - 1,
+    associativity: 'right',
+    parse: (parser, lhs, until) => {
+      let count: MathJsonExpression = 1;
+      if (parser.match('^'))
+        count = missingIfEmpty(parser.parseGroup() ?? parser.parseToken());
+      else {
+        while (parser.match('\\uparrow')) count++;
+      }
+      const rhs = parser.parseExpression({
+        ...until,
+        minPrec: EXPONENTIATION_PRECEDENCE - 1,
+      });
+      return ['KnuthUpArrow', lhs, count, missingIfEmpty(rhs)];
+    },
+    serialize: (serializer, expr) => {
+      if (nops(expr) !== 3)
+        return `\\operatorname{KnuthUpArrow}${serializer.wrapArguments(expr)}`;
+      const count = operand(expr, 2);
+      const arrows =
+        count === 1 || count === 2 || count === 3
+          ? '\\uparrow'.repeat(count)
+          : `\\uparrow^{${serializer.serialize(count)}}`;
+      return joinLatex([
+        serializer.wrap(operand(expr, 1), EXPONENTIATION_PRECEDENCE),
+        arrows,
+        serializer.wrap(operand(expr, 3), EXPONENTIATION_PRECEDENCE),
+      ]);
+    },
+  },
+  {
     name: 'Ceil',
     kind: 'matchfix',
     openTrigger: '\\lceil',

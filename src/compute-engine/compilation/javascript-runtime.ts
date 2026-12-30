@@ -2267,6 +2267,8 @@ export const REAL_FUNCTIONS = Object.freeze({
     exactly('NextPrime', 'nextprime', Math.floor(n)),
   nextprimek: (n: number, k: number): number =>
     exactly('NextPrime', 'nextprimek', k < 0 ? Math.ceil(n) : Math.floor(n), k),
+  ackermann: (m: number, n: number): number =>
+    exactly('Ackermann', 'ackermann', m, n),
   lucas: (n: number): number => exactly('LucasL', 'lucas', n),
   catalan: (n: number): number => exactly('CatalanNumber', 'catalan', n),
   subfactorial: (n: number): number =>

@@ -1817,12 +1817,12 @@ declines.
 The exact functions of integers are the functions of
 `numerics/integer-functions.ts`, which the interpreter calls too: `IntegerSqrt`,
 `Totient`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Sigma0`, `Sigma1`,
-`NextPrime`, `LucasL`, `CatalanNumber`, `Subfactorial`, `BellNumber`,
+`NextPrime`, `Ackermann`, `LucasL`, `CatalanNumber`, `Subfactorial`, `BellNumber`,
 `NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`, `PowerMod`,
 `ModularInverse` and `DigitSum` (`INTEGER_FUNCTIONS`, `_SYS.bint`), and the
 lists `FactorInteger`, `PrimeFactors`, `Divisors` and `IntegerDigits`
 (`INTEGER_LISTS`, `_SYS.blist`). Where the interpreter leaves the call
-unevaluated, a result too large to compute included, the value is the pole
+unevaluated or returns a symbolic tower for `Ackermann`, the value is the pole
 `NaN`. On doubles, the ones with no kernel of their own call the same function
 (`exactly()` of `javascript-runtime.ts`): the operands must be in the safe
 range, and the result is the nearest double. `FactorInteger` is the region

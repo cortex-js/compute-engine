@@ -502,6 +502,89 @@ export function digitsOf(
   return [...Array<bigint>(size - digits.length).fill(0n), ...digits];
 }
 
+const MAX_BINARY_EXPONENT = BigInt(
+  Math.floor(MAX_EXACT_RESULT_DIGITS / Math.log10(2))
+);
+
+/**
+ * Knuth's a ↑^k b. For a ≥ 2, the smallest towers past the digit limit
+ * are 2 ↑↑ 6, 2 ↑↑↑ 4 and 2 ↑↑↑↑ 3. With b = 2 the only exception
+ * at high ranks is 2 ↑^k 2 = 4, since 3 ↑↑↑↑ 2 = 3 ↑↑↑ 3.
+ * These bounds leave at most five iterations and two levels of descent.
+ */
+export function knuthUpArrow(
+  a: bigint,
+  k: bigint,
+  b: bigint
+): bigint | undefined {
+  if (a < 1n || k < 1n || b < 0n) return undefined;
+  if (b === 0n || a === 1n) return 1n;
+  if (b === 1n) return a;
+  if (a === 2n && b === 2n) return 4n;
+  if (k === 1n) {
+    if (b > MAX_BINARY_EXPONENT) return undefined;
+    if (a === 2n) return 1n << b;
+    // For bases beyond the double range the bit length gives a safe
+    // upper bound on log2(a), without converting to decimal.
+    const bits = Math.log2(Number(a));
+    const size = Number(b) * (Number.isFinite(bits) ? bits : bitLength(a));
+    if (size > MAX_EXACT_RESULT_DIGITS / Math.log10(2)) return undefined;
+    return a ** b;
+  }
+  if (k > 3n || b > (k === 2n ? 5n : 3n)) return undefined;
+  let result = a;
+  for (let i = 1n; i < b; i++) {
+    const next = knuthUpArrow(a, k - 1n, result);
+    if (next === undefined) return undefined;
+    result = next;
+  }
+  return result;
+}
+
+/** A Conway chain is one operation on the whole sequence. A 1 ends
+ * the effective prefix, and a chain beginning 2 → 2 always gives 4.
+ * Keep other chains longer than three symbolic, without recursive expansion. */
+export function conwayChain(chain: readonly bigint[]): bigint | undefined {
+  if (chain.length === 0 || chain.some((x) => x < 1n)) return undefined;
+  const one = chain.indexOf(1n);
+  const length = one < 0 ? chain.length : one;
+  if (length <= 1) return chain[0];
+  const [a, b, k] = chain;
+  if (a === 2n && b === 2n) return 4n;
+  if (length > 3) return undefined;
+  return knuthUpArrow(a, length === 2 ? 1n : k, b);
+}
+
+// The only large materializable tower in rows 4 and above. Retain its
+// immutable 8 KiB bigint on first use, never a boxed value or an engine.
+let ackermann42: bigint | undefined;
+
+/**
+ * Ackermann–Péter on nonnegative integers. The defining recursion gives
+ * A(m+1, 0) = A(m, 1) and A(m+1, n+1) = A(m, A(m+1, n)).
+ * Rows 0–2 grow at most linearly in the input. Bound the exponential
+ * row before shifting, even when n itself would not fit a machine word.
+ */
+export function ackermann(m: bigint, n: bigint): bigint | undefined {
+  if (m < 0n || n < 0n) return undefined;
+  if (m === 0n) return n + 1n;
+  if (m === 1n) return n + 2n;
+  if (m === 2n) return 2n * n + 3n;
+  if (m === 3n) {
+    if (n > MAX_BINARY_EXPONENT - 3n) return undefined;
+    return (1n << (n + 3n)) - 3n;
+  }
+
+  // A(4,n) + 3 is a tower of n+3 twos. The first three exponents
+  // are 4, 16 and 65536. The next exponent alone has 19729 digits.
+  // A(5,0) = A(4,1). By monotonicity A(5,1) and A(6,0) are too large.
+  if (m === 5n && n === 0n) return 65533n;
+  if (m !== 4n || n > 2n) return undefined;
+  if (n === 0n) return 13n;
+  if (n === 1n) return 65533n;
+  return (ackermann42 ??= (1n << 65536n) - 3n);
+}
+
 /** The Lucas number `L(n)`; `L(−n) = (−1)ⁿ L(n)`. */
 export function lucasNumber(
   n: bigint,
