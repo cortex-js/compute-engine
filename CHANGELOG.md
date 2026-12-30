@@ -49,6 +49,11 @@
 
 ### Resolved Issues
 
+- **Nested delimiters that do not close no longer take exponential time to
+  parse.** `\sin(\sin(…(x+)…))` 10 levels deep ran for more than 25 s, and a run
+  of `|`, unclosed `\left|`, and nested `[`, `\ln(` or `\sum…(` had the same
+  problem. So did valid nested bars, as in `|x-|y-|z-1|||`. They now take a few
+  milliseconds, with the same result as before (#738).
 - **A large power of a fraction is computed quickly.** `(100001/100000)^{14000}` took
   seconds and now takes a few milliseconds. As a result,
   `nLimit(n => a*(1 + 1/n)^n, oo)`, where `a` has no value, no longer runs for more than

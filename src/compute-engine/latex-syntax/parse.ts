@@ -446,9 +446,9 @@ function isKeywordEntry(def: { latexTrigger?: unknown; parse?: unknown }) {
   );
 }
 
-/** The number of keyword handler results that a parser keeps before it
- * clears them. See `recordKeywordResult()`. */
-const MAX_KEYWORD_RESULTS = 100_000;
+/** The number of results of `_knownResults` that a parser keeps before it
+ * clears them. See `recordResult()`. */
+const MAX_KNOWN_RESULTS = 100_000;
 
 /** The terminator of the look-ahead calls of `wouldMatchTextInfix()`. */
 const LOOK_AHEAD_TERMINATOR: Readonly<Terminator> = { minPrec: 0 };
@@ -1086,24 +1086,49 @@ export class _Parser implements Parser {
     ids: newSymbolIds(),
   };
 
+  /** For each table from the root to `symbolTable`, a number that stands for
+   * the declarations in it and in its parents. Two tables with the same
+   * declarations, made in the same order, have the same number, so a result
+   * kept for one parse of a scope is found again by the next parse of it. */
+  private _scopeStates: number[] = [0];
+  private _scopeStateIds = new Map<string, number>();
+
+  private get scopeState(): number {
+    return this._scopeStates[this._scopeStates.length - 1];
+  }
+
+  private nextScopeState(change: string): number {
+    const key = `${this.scopeState}|${change}`;
+    let id = this._scopeStateIds.get(key);
+    if (id === undefined) {
+      id = this._scopeStateIds.size + 1;
+      this._scopeStateIds.set(key, id);
+    }
+    return id;
+  }
+
   pushSymbolTable(): void {
-    this._symbolTableGen += 1;
+    this._scopeStates.push(this.nextScopeState(''));
     this.symbolTable = { parent: this.symbolTable, ids: newSymbolIds() };
   }
 
   popSymbolTable(): void {
-    this._symbolTableGen += 1;
-    this.symbolTable = this.symbolTable.parent ?? this.symbolTable;
+    if (this.symbolTable.parent === null) return;
+    this._scopeStates.pop();
+    this.symbolTable = this.symbolTable.parent;
   }
 
   addSymbol(id: string, type: BoxedType | TypeString): void {
-    this._symbolTableGen += 1;
     if (typeof type === 'string') type = new BoxedType(type);
     // Conflict only when re-declaring with a *different* type. The check was
     // inverted (`.is()` is type-equality), so re-declaring with the same type
     // threw while a genuinely different type silently overwrote.
     if (id in this.symbolTable.ids && !this.symbolTable.ids[id].is(type.type))
       throw new Error(`Symbol ${id} already declared as a different type`);
+    if (!(id in this.symbolTable.ids))
+      this._scopeStates[this._scopeStates.length - 1] = this.nextScopeState(
+        `${id}:${type}`
+      );
     this.symbolTable.ids[id] = type;
   }
 
@@ -1143,17 +1168,14 @@ export class _Parser implements Parser {
    * See `matchingCloseBrace()`. */
   private _closeBraceOf: Map<number, number> | undefined = undefined;
 
-  /** For each token index, the keys (`keywordCallKey()`) of the keyword
-   * handler calls made there, each with true when the call gave an
-   * expression and false when it declined. Cleared when the symbol table
-   * changes (`_keywordResultsGen` is not `_symbolTableGen`), because a
-   * declaration can change how the tokens parse, and when it holds more
-   * than `MAX_KEYWORD_RESULTS` results (`_keywordResultCount`). See
-   * `keywordResult()`. */
-  private _keywordResults = new Map<number, Map<string, boolean>>();
-  private _keywordResultsGen = -1;
-  private _keywordResultCount = 0;
-  /** A number for each object in a key of `_keywordResults`. */
+  /** For each token index, the keys of the calls made there of a keyword
+   * handler (`keywordCallKey()`) or of `parseEnclosure()`, each with true
+   * when the call gave an expression and false when it declined. Cleared
+   * when it holds more than `MAX_KNOWN_RESULTS` results
+   * (`_knownResultCount`). See `knownResult()`. */
+  private _knownResults = new Map<number, Map<string, boolean>>();
+  private _knownResultCount = 0;
+  /** A number for each object in a key of `_knownResults`. */
   private _objectIds = new WeakMap<object, number>();
   private _nextObjectId = 1;
 
@@ -1317,13 +1339,12 @@ export class _Parser implements Parser {
   // Cache for the speculative `parseSymbol()` performed by the
   // `symbolTrigger` path of `peekDefinitions()`. The parsed candidate
   // depends only on the (immutable) token stream, the position, and the
-  // symbol table (tracked by `_symbolTableGen` — the ambient environment
+  // symbol table (tracked by `scopeState` — the ambient environment
   // consulted via `options.resolveSymbol` is stable for the duration of a
   // parse), so it can be reused across the several
   // `peekDefinitions()` calls made at the same position (once per kind).
-  private _symbolTableGen = 0;
   private _symCandidateIndex = -1;
-  private _symCandidateGen = -1;
+  private _symCandidateScope = -1;
   private _symCandidate: string | null = null;
   private _symCandidateCount = 0;
 
@@ -2521,7 +2542,7 @@ export class _Parser implements Parser {
       let n: number;
       if (
         this._symCandidateIndex === this.index &&
-        this._symCandidateGen === this._symbolTableGen
+        this._symCandidateScope === this.scopeState
       ) {
         // Reuse the candidate speculatively parsed at this position by a
         // previous call (typically for another kind)
@@ -2533,7 +2554,7 @@ export class _Parser implements Parser {
         n = this.index - start;
         this.index = start;
         this._symCandidateIndex = start;
-        this._symCandidateGen = this._symbolTableGen;
+        this._symCandidateScope = this.scopeState;
         this._symCandidate = candidate;
         this._symCandidateCount = n;
       }
@@ -3605,13 +3626,12 @@ export class _Parser implements Parser {
         if (triedBuilds?.has(build)) continue;
         (triedBuilds ??= new Set()).add(build);
         declineKey = this.keywordCallKey(build, rhsUntil);
-        if (this.keywordResult(start, declineKey) === false) continue;
+        if (this.knownResult(start, declineKey) === false) continue;
       }
       this.index = start + n;
       const rhs = def.parse(this, rhsUntil);
       if (rhs !== null) return this._liftConnectiveOperands(rhs);
-      if (declineKey !== undefined)
-        this.recordKeywordResult(start, declineKey, false);
+      if (declineKey !== undefined) this.recordResult(start, declineKey, false);
     }
     this.index = start;
     return null;
@@ -3653,31 +3673,55 @@ export class _Parser implements Parser {
    * A key for a call of the keyword `build` at the index with the terminator
    * `until`. Whether the call declines depends on the tokens ahead and on the
    * parser state that the key holds: the terminator, the open boundaries and
-   * their barrier, the depth counters, the visual space stops, and the end of
-   * the last authored `Nothing`. It does not depend on the left operand: a
+   * the rest of `parseStateKey()`. It does not depend on the left operand: a
    * keyword handler that can decline (`for`, `where`) decides from its right
    * operand only.
    */
   private keywordCallKey(build: unknown, until: Readonly<Terminator>): string {
-    const boundaries = this._boundaries
-      .map((b) => `${b.index},${b.minIndex ?? ''},${b.tokens.join(' ')}`)
-      .join(';');
     return [
       this.objectId(build as object),
       until.minPrec,
       this.objectId(until.condition),
-      this._boundaryBarrier,
-      this._reversedIntervalDepth,
-      this._reversedIntervalBodyLevel,
-      this._quantifierScopeDepth,
-      this._authoredNothingEnd,
-      this.objectId(this._visualSpaceStops),
-      boundaries,
+      this.parseStateKey(),
     ].join('|');
   }
 
   /**
-   * The recorded result of a call with this key (`keywordCallKey()`) at the
+   * A key for the parser state, other than the index, that can change how the
+   * tokens ahead parse.
+   *
+   * The open boundaries are a set in this key: a boundary stops the parse of
+   * the tokens ahead in the same way at any depth, and however many times it
+   * is open. A boundary that `atBoundary` hides is left out, and so is a
+   * `minIndex` that the index has reached. So the number of keys at one index
+   * depends on the kinds of delimiters that are open, not on the nesting
+   * depth.
+   */
+  private parseStateKey(): string {
+    const boundaries = new Set<string>();
+    this._boundaries.forEach(({ tokens, minIndex }, i) => {
+      if (i < this._boundaryBarrier && isBarBoundary(tokens)) return;
+      const inertUntil =
+        minIndex !== undefined && minIndex > this.index ? minIndex : '';
+      boundaries.add(`${inertUntil},${tokens.join(' ')}`);
+    });
+    return [
+      this.scopeState,
+      this._reversedIntervalDepth,
+      this._reversedIntervalDepth > 0
+        ? this._boundaries.length - this._reversedIntervalBodyLevel
+        : '',
+      this._quantifierScopeDepth,
+      this._authoredNothingEnd,
+      this.objectId(this._visualSpaceStops),
+      isFunctionArgumentStopSuspended(),
+      this.environmentName(),
+      ...[...boundaries].sort(),
+    ].join('|');
+  }
+
+  /**
+   * The recorded result of a call with this key (see `_knownResults`) at the
    * index `start`: true when it gave an expression, false when it declined,
    * undefined when it was not recorded.
    *
@@ -3688,33 +3732,24 @@ export class _Parser implements Parser {
    * \text{for} x_2 …`, each level repeated the work of the next one, in
    * exponential time.
    */
-  private keywordResult(start: number, key: string): boolean | undefined {
-    if (this._keywordResultsGen !== this._symbolTableGen) {
-      this._keywordResults.clear();
-      this._keywordResultCount = 0;
-      this._keywordResultsGen = this._symbolTableGen;
-    }
-    return this._keywordResults.get(start)?.get(key);
+  private knownResult(start: number, key: string): boolean | undefined {
+    return this._knownResults.get(start)?.get(key);
   }
 
   /** Record the result of a call with this key at the index `start`. A
    * handler that makes a new terminator at each call (the quantifiers) gives
    * keys that do not occur again, so the results are cleared when there are
    * too many of them, and the memory stays bounded. */
-  private recordKeywordResult(
-    start: number,
-    key: string,
-    applied: boolean
-  ): void {
-    if (this._keywordResultCount >= MAX_KEYWORD_RESULTS) {
-      this._keywordResults.clear();
-      this._keywordResultCount = 0;
+  private recordResult(start: number, key: string, applied: boolean): void {
+    if (this._knownResultCount >= MAX_KNOWN_RESULTS) {
+      this._knownResults.clear();
+      this._knownResultCount = 0;
     }
-    this._keywordResultCount += 1;
-    let results = this._keywordResults.get(start);
+    this._knownResultCount += 1;
+    let results = this._knownResults.get(start);
     if (results === undefined) {
       results = new Map();
-      this._keywordResults.set(start, results);
+      this._knownResults.set(start, results);
     }
     results.set(key, applied);
   }
@@ -3750,12 +3785,12 @@ export class _Parser implements Parser {
       // The terminator that `parsePrefixOperator()` gives the handler.
       const rhsUntil = { ...until, minPrec: def.precedence + 1 };
       const key = this.keywordCallKey(build, rhsUntil);
-      let result = this.keywordResult(start, key);
+      let result = this.knownResult(start, key);
       if (result === undefined) {
         this.index = start + n;
         result = def.parse(this, rhsUntil) !== null;
         this.index = start;
-        this.recordKeywordResult(start, key, result);
+        this.recordResult(start, key, result);
       }
       if (result) {
         applies = true;
@@ -3811,7 +3846,7 @@ export class _Parser implements Parser {
           // parses its right operand before it declines.
           if (KEYWORD_INFIX_PARSE_HANDLERS.get(def.parse)?.mayDecline) {
             declineKey = this.keywordCallKey(build, until);
-            if (this.keywordResult(start, declineKey) === false) continue;
+            if (this.knownResult(start, declineKey) === false) continue;
           }
         }
         this.index = start + n;
@@ -3835,7 +3870,7 @@ export class _Parser implements Parser {
           ];
         if (rhs !== null) return rhs;
         if (declineKey !== undefined)
-          this.recordKeywordResult(start, declineKey, false);
+          this.recordResult(start, declineKey, false);
       } else if (n > blockedLength) blockedLength = n;
     }
     this.index = start;
@@ -3970,7 +4005,7 @@ export class _Parser implements Parser {
    *
    * The left operand and the terminator are the same at each call, so the
    * result depends on the index, on the handler and on the parser state that
-   * `keywordCallKey()` holds: it is kept with `recordKeywordResult()`. A
+   * `keywordCallKey()` holds: it is kept with `recordResult()`. A
    * keyword entry is keyed by the `build` function of its keyword, which
    * `\text{for}` and `\operatorname{for}` share. The `for` handler parses the
    * rest of the input, which can hold more `for` clauses, so without the
@@ -3993,12 +4028,12 @@ export class _Parser implements Parser {
           KEYWORD_PARSE_HANDLERS.get(def.parse)?.build ?? def.parse,
           LOOK_AHEAD_TERMINATOR
         );
-      let matched = this.keywordResult(start, key);
+      let matched = this.knownResult(start, key);
       if (matched === undefined) {
         this.index = start + n;
         // Use a dummy lhs — we only care if the parse succeeds (matches keyword)
         matched = def.parse(this, 'Nothing', LOOK_AHEAD_TERMINATOR) !== null;
-        this.recordKeywordResult(start, key, matched);
+        this.recordResult(start, key, matched);
       }
       if (matched) {
         this.index = start;
@@ -4314,28 +4349,57 @@ export class _Parser implements Parser {
    * An enclosure is an opening matchfix operator, an optional expression,
    * optionally followed multiple times by a separator and another expression,
    * and finally a closing matching operator.
+   *
+   * An enclosure that does not close is read more than once: with and without
+   * its boundary, for each matchfix entry of the opening delimiter, and again
+   * by a caller that tries another reading (`parseArguments()`). A decline is
+   * kept, so that nested enclosures do not repeat the work of the inner ones,
+   * in exponential time.
    */
   parseEnclosure(): MathJsonExpression | null {
     const start = this.index;
-    const currentToken = this.peek;
+    const defs = this.enclosureDefinitions(this.openingDelimiter());
+    if (defs.length === 0) return null;
+    const key = `enclosure|${this.parseStateKey()}`;
+    if (this.knownResult(start, key) === false) return null;
+    const scope = this.scopeState;
+    const result = this.parseEnclosureWith(defs);
+    // A declaration that the declined parse left in the table would be lost
+    // if the next parse were skipped.
+    if (result === null && scope === this.scopeState)
+      this.recordResult(start, key, false);
+    return result;
+  }
 
-    // Use the matchfix index for fast lookup of relevant definitions
-    // If there's a delimiter prefix like \left, \mathopen, peek ahead to get the actual delimiter
-    const hasPrefix = OPEN_DELIMITER_PREFIX[currentToken];
-    let lookupToken = hasPrefix ? this._tokens[this.index + 1] : currentToken;
-    // Handle braced form: \mathopen{(} - skip past the brace to get the actual delimiter
-    if (hasPrefix && lookupToken === '<{>')
-      lookupToken = this._tokens[this.index + 2];
+  /** The delimiter ahead, without its prefix: `(` for `(`, `\left(` and
+   * `\mathopen{(}`. */
+  private openingDelimiter(): LatexToken | undefined {
+    if (!OPEN_DELIMITER_PREFIX[this.peek]) return this.peek;
+    const token = this._tokens[this.index + 1];
+    return token === '<{>' ? this._tokens[this.index + 2] : token;
+  }
 
+  /** The matchfix entries that the opening delimiter ahead can start. */
+  private enclosureDefinitions(
+    lookupToken: LatexToken | undefined
+  ): readonly IndexedMatchfixEntry[] {
     // Get only the matchfix defs that could match this opening token
     // Note: some tokens (like |) may match multiple defs (|| and |)
-    let defs = this._dictionary.matchfixByOpen.get(lookupToken) ?? [];
+    if (lookupToken)
+      return this._dictionary.matchfixByOpen.get(lookupToken) ?? [];
 
-    // If no defs found and lookupToken is undefined, fall back to all matchfix defs
+    // With no token to look up, fall back to all matchfix defs
     // (This handles edge cases with complex delimiters)
-    if (defs.length === 0 && !lookupToken) {
-      defs = [...this.getDefs('matchfix')] as IndexedMatchfixEntry[];
-    }
+    return [...this.getDefs('matchfix')] as IndexedMatchfixEntry[];
+  }
+
+  private parseEnclosureWith(
+    defs: readonly IndexedMatchfixEntry[]
+  ): MathJsonExpression | null {
+    const start = this.index;
+    const currentToken = this.peek;
+    const hasPrefix = OPEN_DELIMITER_PREFIX[currentToken];
+    const lookupToken = this.openingDelimiter();
 
     const numbers = this.parseNumberList(defs);
     if (numbers !== null) return numbers;
