@@ -1,11 +1,10 @@
 /**
- * The rule that says whether a symbol can be the implicit variable of a
- * calculus operator whose variable is not written (`Limit(√x, a)`,
- * `D(x^3)`, `Series(sin x)`, `Integrate(√x, Limits(Nothing, 0, 1))`).
+ * Which symbols can supply an implicit integration variable in
+ * `Integrate(√x, Limits(Nothing, 0, 1))`.
  *
  * A leaf module on purpose: the canonical form of the calculus operators
  * (through `implicitVariableCandidates()`, which `utils.ts` re-exports) and
- * `implicitIntegralVariables()` (`binding-sites.ts`, which cannot import
+ * `implicitFormulaVariables()` (`binding-sites.ts`, which cannot import
  * `utils.ts`) both read the rule here, so that the variable that the
  * canonical form chooses and the variable that the free-variable walk and
  * `subs()` treat as bound are the same, for a canonical and for a

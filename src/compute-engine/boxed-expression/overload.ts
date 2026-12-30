@@ -1660,6 +1660,7 @@ export function armAdmission(
   for (let i = 0; i < ops.length; i++) {
     const param = paramAt(arm, i);
     if (param === undefined) return 'refute';
+    if (ops[i].type.type === 'missing' && !hasValueComponent(param)) continue;
     let a = admissionOf(ops[i], param);
     // `admissionOf()` reads a nominal type through its definition, so it
     // leaves `box(1, 2)` undecidable at a parameter typed `node` when both

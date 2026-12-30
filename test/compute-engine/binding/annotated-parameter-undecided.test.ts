@@ -274,20 +274,21 @@ describe('an annotated parameter and a symbol that its type lists', () => {
   test('an absent value does not wait for a later value', () => {
     expect(run('function h(k: integer) { 2*k }\nh(Missing)')).toBe('Missing');
     expect(run('let h = (k: integer) => 2*k\nh(Missing)')).toBe('Missing');
-    expect(errorCode(run('function s(k: string) { k }\ns(Missing)'))).toBe(
-      INCOMPATIBLE
-    );
+    expect(run('function s(k: string) { k }\ns(Missing)')).toBe('Missing');
   });
 });
 
 describe('the order of the checks of an annotated parameter', () => {
-  test('an absent value beside an undecided argument gives Missing', () => {
-    expect(
-      runWith(['m'], 'function f(k: integer, x: real) { k + x }\nf(m, Missing)')
-    ).toBe('Missing');
-    expect(
-      runWith(['m'], 'let f = (k: integer, x: real) => k + x\nf(m, Missing)')
-    ).toBe('Missing');
+  test.each([
+    'function f(k: integer, x: real) { k + x }',
+    'let f = (k: integer, x: real) => k + x',
+  ])('Missing leaves the other argument check pending in %s', (definition) => {
+    const source = `${definition}\nf(m, Missing)`;
+    expect(runWith(['m'], source)).toEqual(['f', 'm', 'Missing']);
+    const later = (m: number) =>
+      runWith(['m'], `${definition}\nlet r = f(m, Missing)\nm = ${m}\nr`);
+    expect(later(2)).toBe('Missing');
+    expect(errorCode(later(2.5))).toBe(INCOMPATIBLE);
   });
 
   test('a value that does not fit beside an undecided argument is an error', () => {

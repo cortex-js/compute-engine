@@ -117,7 +117,7 @@ describe('A POINT OR A LIST OF POINTS at a point parameter (CE-407)', () => {
     ce.assign('L', ce.box(['List', 'Missing', ['Tuple', 3, 4]]));
     expect(ce.parse('f(L)').evaluate().json).toEqual([
       'List',
-      'Missing',
+      ['Tuple', 'Missing', 'Missing'],
       ['Tuple', 4, 5],
     ]);
   });

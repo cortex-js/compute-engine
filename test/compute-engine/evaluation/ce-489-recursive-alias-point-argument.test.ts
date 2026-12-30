@@ -316,7 +316,7 @@ describe('CE-489: more recursive aliases at a declared point parameter', () => {
   // A declared type cannot name `missing` (`docs/ERROR-MODEL.md`,
   // "`Missing` is a result only — user decision of 2026-11-02"), so an alias
   // with a `missing` arm is an error. A `Missing` row or point of a list
-  // literal maps to a `Missing` cell.
+  // literal reaches the body, whose arithmetic gives NaN.
   test('an alias with a missing arm is an error', () => {
     const ce = new ComputeEngine();
     expect(() =>
@@ -325,11 +325,11 @@ describe('CE-489: more recursive aliases at a declared point parameter', () => {
   });
 
   test.each([
-    [['List', 'Missing', ['List', ['Tuple', 1, 2]]], '["Missing",[3]]'],
-    [['List', 'Missing', ['Tuple', 1, 2]], '["Missing",3]'],
+    [['List', 'Missing', ['List', ['Tuple', 1, 2]]], '[NaN,[3]]'],
+    [['List', 'Missing', ['Tuple', 1, 2]], '[NaN,3]'],
     [
       ['List', ['List', 'Missing'], ['List', ['Tuple', 1, 2]]],
-      '[["Missing"],[3]]',
+      '[[NaN],[3]]',
     ],
   ])('an absent cell of a list literal: %j', (value, expected) => {
     const ce = withY(undefined, `list<${P}>`);
@@ -568,15 +568,11 @@ describe('CE-505, CE-506: more cases at a point parameter', () => {
     }
   });
 
-  // An absent value makes the call `Missing`: an operator over `Missing`
-  // gives `Missing` (`docs/ERROR-MODEL.md`, "`Missing` is a result only —
-  // user decision of 2026-11-02"). A declared type cannot name `missing`, so
-  // the absent value is the written `Missing`.
-  test('a call over Missing is Missing', () => {
+  test('a missing point reaches the coordinate arithmetic', () => {
     const ce = withK();
     for (const e of routes(ce, 'Missing', '\\operatorname{Missing}')) {
       const v = e.evaluate();
-      expect(v.toString()).toBe('"Missing"');
+      expect(v.isNaN).toBe(true);
       expect(v.type.matches(e.type)).toBe(true);
     }
   });

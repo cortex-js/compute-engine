@@ -839,7 +839,7 @@ describe('A function or a formula that a function receives', () => {
 
   it('the derivative of a function is a function', () => {
     expect(evaluated('g(f) = D(D(f))(2)\ng(t => t^3)')).toBe('12');
-    expect(evaluated('D(D(x^3))')).toBe('(x) => 6x');
+    expect(evaluated('D(D(x => x^3))')).toBe('(x) => 6x');
   });
 });
 

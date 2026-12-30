@@ -33,8 +33,8 @@ const variables = (e: Expression) =>
 describe('the canonical form names the variable of each limit', () => {
   test.each([
     [
-      'a formula of two variables',
-      ['Integrate', xy, limits(NONE, 0, 1), limits(NONE, 0, 2)],
+      'a formula with two named variables',
+      ['Integrate', xy, limits('x', 0, 1), limits('y', 0, 2)],
       ['x', 'y'],
     ],
     [
@@ -71,8 +71,7 @@ describe('the canonical form names the variable of each limit', () => {
 
   // `docs/SCOPING-MODEL.md`, "Operators that expect a function".
   test.each([
-    [['Sqrt', 'x'], [0, 1], 'Integrate((x) => sqrt(x), 0, 1)'],
-    [['Sin', 'x'], [NONE, NONE], 'Integrate((x) => sin(x))'],
+    [literal(['Sin', 'x'], 'x'), [NONE, NONE], 'int(sin(x) dx)'],
     [['Power', '_', 2], [0, 1], 'Integrate((_) => _^2, 0, 1)'],
     ['x', [0, 1], 'Integrate(x, 0, 1)'],
     [
@@ -81,7 +80,7 @@ describe('the canonical form names the variable of each limit', () => {
       'Integrate((x) => sqrt(x), 0, 1)',
     ],
   ])(
-    'one limit with no variable: %j is read as a function',
+    'one limit with no variable: %j supplies a function',
     (body, bounds, expected) => {
       const e = box(['Integrate', body, limits(NONE, ...bounds)]);
       expect(e.toString()).toBe(expected);
@@ -143,12 +142,6 @@ describe('the canonical form names the variable of each limit', () => {
       '\\int_0^1\\int_0^1 xy\\,dx\\,dy',
       '\\int_{0}^{1}\\!\\int_{0}^{1}\\!xy\\, \\differentialD x\\, \\differentialD y',
     ],
-    // An integral sign with no differential is ambiguous in a sum.
-    [
-      '\\int_0^1 \\sqrt{x}',
-      '\\operatorname{Integrate}(x\\mapsto\\sqrt{x}, 0, 1)',
-    ],
-    ['\\int \\sin(x)', '\\operatorname{Integrate}(x\\mapsto\\sin(x))'],
   ])('the LaTeX of %s', (latex, expected) => {
     const ce = new ComputeEngine();
     const e = ce.parse(latex);
@@ -157,10 +150,18 @@ describe('the canonical form names the variable of each limit', () => {
   });
 });
 
+test.each(['\\int_0^1 \\sqrt{x}', '\\int \\sin(x)'])(
+  'a formula without a differential requires a function: %s',
+  (latex) => {
+    expect(new ComputeEngine().parse(latex).evaluate().toString()).toContain(
+      'incompatible-type'
+    );
+  }
+);
+
 // The bound `x` of the inner integral is the variable of the outer one, also
 // when the inner integral has a variable of the same name.
 test.each([
-  '\\int_0^1\\int_0^x \\sqrt{x}',
   '\\int_0^1\\int_0^x \\sqrt{x}\\,dx\\,dx',
   '\\int_0^1\\int_0^x e^{xy}\\,dy\\,dx',
   '\\int_0^2\\int_0^x xy\\,dy\\,dx',
@@ -218,7 +219,6 @@ describe('the scope of an integral binds a variable that no limit wrote', () => 
   test.each([
     ['a function', literal(xy, 'x', 'y')],
     ['a function with other names', literal(['Multiply', 's', 't'], 's', 't')],
-    ['an expression read as a function', xy],
   ])('and not in the bound of a later limit: %s', (_, f) => {
     const json = ['Integrate', f, limits(NONE, 0, 1), limits(NONE, 0, 'x')];
     expect(box(json).freeVariables).toEqual(['x']);

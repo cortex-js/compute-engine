@@ -31,7 +31,7 @@ import {
   isRestriction,
   restrictionParts,
 } from './conditional-value.js';
-import { implicitFunction } from './implicit-function.js';
+import { callbackOperand } from './implicit-function.js';
 import {
   namesReadByCalledFunctions,
   readValuesAndCalls,
@@ -331,8 +331,7 @@ export interface SolveSpec {
  */
 export function canonicalSolve(
   ce: ComputeEngine,
-  ops: ReadonlyArray<Expression>,
-  head: 'Solve' | 'NSolve' = 'Solve'
+  ops: ReadonlyArray<Expression>
 ): Expression {
   // An empty list names no variable.
   if (ops.length === 2 && isFunction(ops[1], 'List') && ops[1].nops === 0)
@@ -348,12 +347,7 @@ export function canonicalSolve(
         ...[...bundled].map((x) => ce.symbol(x, { canonical: false })),
       ]);
     // With no unknown, the operand is a function (`withFunctionForms()`).
-    const f = implicitFunction(ops[0], {
-      operator: head,
-      counts: [1],
-      takesNumbers: true,
-    });
-    return ce._fn('Solve', [f ?? ops[0].canonical]);
+    return ce._fn('Solve', [callbackOperand(ops[0], true)]);
   }
 
   if (ops.length < 2) {

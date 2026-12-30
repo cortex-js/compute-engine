@@ -2,6 +2,17 @@
 
 ### Behavior Changes
 
+- **Supply a function wherever an operator needs a callback.** Write
+  `map(x => x^2, xs)` and `D(x => x^2)`. A call that returns a function also
+  works. For a formula, name its variable explicitly, as in `D(x^2, x)`.
+  The engine no longer chooses parameters from the names in a formula.
+- **User functions receive supplied `Missing` values.** As with declarations,
+  parameter types and clauses check the present parts. The body can run
+  effects even if it ignores the argument. Use `x?!` to require a value.
+  Only an omitted argument gets a default.
+- **A finite list keeps the values it read.** Passing a list directly or
+  saving it before a call gives the same elements when the call changes a
+  variable used by the list. Endless streams still compute on demand.
 - **A filter or a comprehension waits while its condition is not decided.** With no
   value for `n`, `[filter([1, 2, 3], x => x <= n), 1]` was `[[], 1]`, also after
   `n = 2`, and `sum([x for x in [n, 1] if x > 1])` was 0. Both now stay unevaluated and

@@ -11,6 +11,67 @@ and [cortexjs.io/compute-engine](https://cortexjs.io/compute-engine/). Internal
 architecture history is summarized in
 [`docs/STATUS_REPORT.md`](./docs/STATUS_REPORT.md).
 
+## Language rules
+
+Design for predictability first. A user should be able to put a calculation
+inside a larger one and explain any difference from the syntax. Give different
+intentions distinct spellings. Apply the same rule across operators and
+execution paths. Among designs that meet these goals, prefer the one with
+fewer distinctions, then measure performance. Compatibility informs the
+migration, without deciding the semantics.
+
+Start here to predict a program. Each link leads to the contract that
+settles the details. A documented implementation gap describes work to do.
+A plan or an old test records evidence and cannot override a contract.
+
+1. **Values.** [An early answer holds later](#an-early-answer-holds-later).
+   If the available information cannot settle a pure calculation, leave
+   it symbolic. An unknown input can still get a value. An absent result
+   says the calculation found none.
+2. **Names.** A declaration creates a binding. Assignment updates an
+   existing one. A function uses the bindings where it was written and
+   reads them when called. A computed value keeps what it already read.
+   [Names and calls](docs/SCOPING-MODEL.md#the-arguments-of-a-call)
+3. **Calls.** Evaluate ordinary arguments once in the caller. A held
+   argument keeps the caller's syntax and bindings. Each
+   [operand position](docs/OPERAND-EVALUATION-MODEL.md) says what it
+   receives and when it runs. An unchosen branch does no work.
+4. **Formulas.** An expression with unresolved names is a value. A
+   parameter or loop index introduces a fresh name. A calculation like
+   `D(e, x)` selects the name `x` in the formula, including formulas it
+   reads. A callback requires a function value with its own parameters.
+   [Function and formula forms](docs/SCOPING-MODEL.md#operators-that-expect-a-function)
+5. **Types.** A [declared type](docs/TYPE-SYSTEM.md#what-a-type-says)
+   constrains successful values. Inference describes what the engine
+   knows so far. Variables, parameters and clause selection check the
+   present parts of an argument. Check presence explicitly when a value is required.
+6. **Errors.** A container keeps the position of a failed part. Reading
+   another part can succeed. An operation that needs the failed part
+   reports the error. [Propagation and call boundaries](docs/ERROR-MODEL.md)
+7. **Collections.** A tuple is one item. An elementwise operation requires
+   matching list lengths. Explicit pairing stops at the shortest input.
+   Preserve matrix order whenever the operands can be matrices.
+   [Broadcasting and pairing](docs/BROADCAST-MODEL.md#the-rule)
+8. **Effects.** Each invocation computes its own result. Reusing it
+   never repeats its effects. Compute bounded effectful collections once
+   in order. Read streams on demand. [Collection evaluation](docs/COLLECTIONS-MODEL.md#evaluation-of-collection-values)
+   and [effects](docs/EFFECTS-MODEL.md)
+9. **Comparison.** Structural identity asks about the expression.
+   Mathematical equality asks about its value and can remain undecided.
+   [Equality in Epsil](docs/EPSIL-LANGUAGE-MODEL.md#equality-surfaces)
+10. **Arithmetic.** Canonical form standardizes representation.
+    Simplification preserves meaning under the stated assumptions.
+    Evaluate exactly before approximating when intermediate rounding
+    would matter. [Symbolic conventions](#generic-symbol-conventions-at-canonicalization)
+    and [numerical evaluation](#what-n-promises-user-decision-2026-12-27)
+11. **Limits.** A [resource limit](docs/TIMEOUT-MODEL.md) stops work.
+    It gives no mathematical answer. A symbolic calculation may decline
+    an expansion before reaching a limit.
+12. **Compilation.** For supported inputs, give the interpreter's answer
+    within the [target's guarantees](docs/COMPILATION-MODEL.md#caveats-of-compiled-code)
+    or decline. Establish shape statically or by a justified check on
+    the target. Never guess. [Shape checks](docs/COMPILATION-MODEL.md#shapes-are-settled-at-compile-time)
+
 ## What the Compute Engine does
 
 The Compute Engine parses, manipulates, evaluates, and serializes mathematical
@@ -572,8 +633,8 @@ evaluation, what matters is whether the operator **binds** a variable:
   name. The variable that `D`, `Integrate`, `Limit`, `Series` or `Solve` names is that
   name: with `G := x²`, `D(G, x)` is `2x`. The rule is in
   [Operators that expect a function](docs/SCOPING-MODEL.md#operators-that-expect-a-function),
-  with what the engine does not follow yet. An expression with no named variable is a
-  function: `D(x²)` is `x ↦ 2x`.
+  with what the engine does not follow yet. Without a named variable supply a function.
+  `D(x ↦ x²)` is `x ↦ 2x`.
 - **Non-binder operators** such as `Together`, `Expand`, `Factor` and
   `Simplify` introduce no bindings. Free names in operands they evaluate
   read their values. `Together(1/x + a/x²)` with those assignments is `8/25`.
@@ -689,12 +750,9 @@ the types of mathematical expressions. It models:
   declaration (`list`, `list<unknown>`, bare `tuple` or `record`) it asks the
   engine to refine from each assignment. Rules: `docs/TYPE-SYSTEM.md`, section
   "The subtype hierarchy and the role of `unknown`".
-- **Declared types and absence**: a declared type is a contract on every value
-  the symbol takes, so `s: string` refuses `Missing`, `real` refuses `NaN`, and
-  `string | missing` or `real | nan` admits them. A library parameter typed as
-  data refuses an absent argument. The postfix `x?!` (`AssertPresent`) asserts
-  presence at run time. Rules: `docs/TYPE-SYSTEM.md`, section "Declared types
-  and absence".
+- **Declared types and absence**: see [what a type says](docs/TYPE-SYSTEM.md#what-a-type-says)
+  for admission of values and [the error model](docs/ERROR-MODEL.md) for
+  propagation. The postfix `x?!` (`AssertPresent`) asserts presence at run time.
 
 Types are written as strings in a small grammar and parsed through
 `lexer.ts → parser.ts → type-builder.ts` into a `Type` AST; `subtype.ts` and

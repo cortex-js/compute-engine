@@ -892,12 +892,10 @@ The program pulls together most of the language:
   `(v, j) := parseValue(cs, j)`.
 - `parseValue` dispatches on the next character with a **`match`
   expression**; the string scanner decodes escapes with another.
-- The character predicates take a `character`. An indexed read `cs[j]` is
-  typed `character` and gives `missing` past the end of input, and a
-  `missing` argument at a `character` parameter is an `incompatible-type`
-  error. So each scanning loop tests `j <= length(cs)` before it reads.
-  Where a program must read an absent value, it uses `isMissing`, `??`,
-  `?!` or a default parameter.
+- Each scanning loop checks `j <= length(cs)` before reading `cs[j]`.
+  Past the end of input the read gives `missing`. A predicate with a
+  `character` parameter would receive that value, so the loop handles the
+  end of input before asking the predicate about a character.
 
 ```epsil
 type alias json = number | string | boolean | list<json> | dictionary

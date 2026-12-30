@@ -395,22 +395,25 @@ let first = xs[1] ?? 0
 `??` discharges **absence**. It does _not_ rescue an `Error`: an error operand
 is an error, not a missing value, and propagates.
 
-A function does not accept an absent value at a parameter annotated with a
-non-numeric type, and a declared type cannot name `missing`. With
-`function f(p: string)` and `xs: list<string>`, the read `xs[i]` is typed
-`string`, and the call `f(xs[i])` is an `incompatible-type` error when `i`
-is past the end. Write `f(xs[i] ?? "")` to give a fallback, or leave the
-parameter without an annotation and test `isMissing(p)` in the body. A
-parameter with no annotation receives the absent value, and a parameter
-annotated with a numeric type (`number`, `integer`, `real`) reads it as
-`NaN`, which such a parameter accepts. A read past the end of a list of
+A user function receives `missing` even when its parameter has a type.
+The body can test for absence with `isMissing` or choose a fallback with
+`??`. A parameter default applies only when the caller omits the argument.
+
+```epsil-live
+function label(s: string) { s ?? "unknown" }
+let names = ["Iris"]
+(label(names[1]), label(names[2]))
+// ➔ ("Iris", "unknown")
+```
+
+A read past the end of a list of
 points is a point whose coordinates are `NaN`: when no point matches,
 `first(filter(xs, c => c[1] > 5))` is `(NaN, NaN)`, which a parameter
 `p: tuple<number, number>` accepts. `??` and `isMissing` read such a point
 as absent: `ps[i] ?? (0, 0)` is `(0, 0)` when
 `i` is past the end.
 
-It is right-associative, so a chain falls through left to right:
+`??` is right-associative, so a chain falls through left to right:
 
 ```epsil
 a ?? b ?? c      // Coalesce(a, Coalesce(b, c))

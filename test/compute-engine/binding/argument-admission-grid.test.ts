@@ -100,7 +100,7 @@ const KNOWN: [RegExp, string][] = [
   ],
   [
     /\| \(b\) typed .*, value .*"Missing".*: /,
-    'Missing at a numeric or a point parameter makes the call Missing, and the type of the call has no missing member',
+    'the identity function returns Missing even when its result type names only present values',
   ],
   [
     /\| \(b\) typed list<nothing\^2>, value \["Nothing","Nothing"\]: list<nothing>$/,

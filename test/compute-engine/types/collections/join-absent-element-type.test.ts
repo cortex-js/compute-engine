@@ -297,14 +297,8 @@ describe('AN ABSENT ELEMENT KEEPS ITS MISSING ARM IN THE RESULT TYPE', () => {
 });
 
 //
-// A callback whose result type is DECLARED (a library operator, a function
-// symbol with a declared signature) says nothing about an absent cell. The
-// call answers `Missing` there (`Sqrt(Missing)` is `Missing`, and a call of
-// a function with a numeric parameter over `Missing` is `Missing`), so the
-// element type of `Map` gains a `missing` arm: `Map(Sqrt, L)` is
-// `list<complex | missing^3>` (`docs/ERROR-MODEL.md`, "`Missing` is a result
-// only — user decision of 2026-11-02").
-//
+// The type must cover absent results of the operations inside a callback.
+// For example, Sqrt(Missing) and Missing + 1 both give Missing.
 describe('A DECLARED CALLBACK ON AN ABSENT CELL', () => {
   // The lists are assigned without a declaration: a declared type cannot
   // name `missing`, and the inferred type of each has a `missing` arm.

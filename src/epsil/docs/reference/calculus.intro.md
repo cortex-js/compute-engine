@@ -59,14 +59,16 @@ let n = 2
 // ➔ (9, x^2)
 ```
 
-When you omit the variable, the expression is a function of the name written in
-it, and `D` gives a function. A stored formula is not a function: use
-`evaluate` to put it in the expression.
+When you omit the variable, pass a function. For a stored formula, name
+the variable even if the formula has only one unknown. To update an older
+call such as `D(x^2)`, use `D(x => x^2)` to get a function or `D(x^2, x)`
+to get a formula.
 
 ```epsil
 let p = x^2
-(D(x^2), D(evaluate(p)))
-// ➔ ((x) => 2x, (x) => 2x)
+let square = x => x^2
+(D(p, x), D(square)(3))
+// ➔ (2x, 6)
 ```
 
 The derivative and the antiderivative are formulas in `x`, so they have the

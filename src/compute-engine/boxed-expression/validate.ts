@@ -5888,13 +5888,6 @@ export interface ValidateArgumentsInternals {
    * call is boxed, also when the collection holds its elements
    * (`liftedOperandCannotFit`). */
   calleeHasNoBody?: boolean;
-  /** The callee is a function literal whose parameter annotations are
-   * enforced when it is applied (`enforcesParameterAnnotations`,
-   * `boxed-operator-definition.ts`). An argument that is absent, or that
-   * may be absent while an Epsil static pre-pass runs, is refused at a
-   * parameter whose annotation is not numeric and has no `missing` member —
-   * see `refusesAbsentArgument`. */
-  enforcesParameterAnnotations?: boolean;
   /** Whether a symbol with an inferred type is admitted provisionally at a
    * collection parameter (`isProvisionalCollectionOperand`). Unset, the
    * answer is true for a library operator and false for a user function
@@ -6219,13 +6212,7 @@ function admitsProvisionalCollectionOperands(
  * its static type is `nan`: a function application reports `isNaN` only
  * once it is evaluated, so `f(g())` with `g: () -> nan` was refused at
  * boxing where `f(NaN)` was accepted. The argument is not evaluated here.
- * An argument typed `missing` (the literal `Missing`) is accepted too: the
- * call of a user function with an absent argument at a numeric parameter is
- * `Missing`, whatever the body (`apply()`, `function-utils.ts`), as an
- * operator over `Missing` is `Missing`. A parameter default does not
- * replace an absent argument: it fills only an argument that the call
- * leaves out, so with `g = (k: real = 2) ↦ k + 1`, `g(First([]))`
- * is `Missing`.
+ * Missing is supplied like any argument. A default fills only an omitted slot.
  */
 function acceptsNaNArgument(
   op: Expression,
@@ -6233,31 +6220,19 @@ function acceptsNaNArgument(
   internals: ValidateArgumentsInternals | undefined
 ): boolean {
   if (internals?.userFunction !== true) return false;
-  // The rule is shared with the evaluation of a function literal and with
-  // the type of a call (`acceptsAbsentOrNaNTypeAt()`): `NaN` and the absent
-  // value at a numeric parameter, the absent value at a point parameter
-  // (`pointArity()`), whose call is `Missing`, and a `NaN` point (the value
-  // of a read past the end of a list of points) at a parameter with a point
-  // arm of its arity (`tuple<real, real> | string`, `acceptsNaNPointAt()`).
-  // The scalar `NaN` is still refused at a point parameter: it is not a
-  // point. At a parameter declared `broadcastable<T>`, an argument that is
-  // not a collection binds whole and is read as a `T`.
   return acceptsAbsentOrNaNValueAt(op, param);
 }
 
-export function refusesAbsentArgument(
-  ce: ComputeEngine,
+function refusesAbsentArgument(
   op: Expression,
   param: Type,
   internals: ValidateArgumentsInternals | undefined,
-  index?: number
+  index: number
 ): boolean {
   const libraryRefuses =
-    index !== undefined &&
     internals?.diagnostic === true &&
     internals?.refusesAbsentAt?.(index) === true;
-  if (internals?.enforcesParameterAnnotations !== true && !libraryRefuses)
-    return false;
+  if (!libraryRefuses) return false;
   if (
     param === 'unknown' ||
     isSubtype('missing', param) ||
@@ -7319,10 +7294,8 @@ export function validateArguments(
         deferredIdx.add(result.length - 1);
         continue;
       }
-      // An absent argument at an annotated parameter of a function literal
-      // is refused before any provisional admission — see
-      // `refusesAbsentArgument`.
-      if (refusesAbsentArgument(ce, op, param, internals, idx)) {
+      // Only a library operator can require presence at this boundary.
+      if (refusesAbsentArgument(op, param, internals, idx)) {
         result.push(ce.typeError(shownParam ?? param, op.type, op));
         isValid = false;
         continue;

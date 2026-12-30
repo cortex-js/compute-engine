@@ -370,26 +370,36 @@ let r = Rule(x, x + 1)
 
 ### Expressions as functions
 
-`map`, `filter`, `D`, `integrate`, `limit`, `solve`, `nIntegrate` and other operators
-expect a function. You can always write one:
-
-```epsil
-(map(x => x^2, [1, 2]), integrate(x => x^2, 0, 1))
-// ➔ ([1, 4], 1/3)
-```
-
-For short formulas you can leave out the `x =>`. An expression that is not a function
-is then read as one, and its parameter is the name in it. The expression is not
-evaluated first, so it does not matter whether the name has a value:
+Pass a function to `map`, `filter` and other operators that call an argument.
+Write a [function literal](/epsil/operators/#anonymous-functions) with `=>`
+or use a slot such as `_`. The function supplies its own parameters. A name
+in a formula never becomes a callback parameter on its own.
 
 ```epsil
 let x = 7
-(map(x^2, [1, 2]), nIntegrate(x^2, 0, 1))
+(map(_^2, [1, 2]), nIntegrate(x => x^2, 0, 1))
 // ➔ ([1, 4], 0.3333333333333333)
 ```
 
-An expression with several names does not say which one is the parameter, and is an
-error. Constants such as `pi` do not count. Write the function, or name the variable:
+A function can come from a name or another call. Here `make(3)` returns
+a function that triples its argument. You can save it or pass it directly.
+
+```epsil
+make(k) = x => k*x
+let triple = make(3)
+(map(triple, [1, 2]), map(make(3), [1, 2]))
+// ➔ ([3, 6], [3, 6])
+```
+
+To update an older program, change `map(x^2, xs)` to `map(x => x^2, xs)`
+or `map(_^2, xs)`. In `x => k*x`, the function supplies `x` and reads
+`k` from its surroundings.
+
+### Formulas with a named variable
+
+`D`, `integrate`, `limit` and `solve` also let you pass a formula and
+name its variable. For example, use `integrate(x => x^2, 0, 1)` for a
+function or `integrate(x^2, (x, 0, 1))` for a formula.
 
 ```epsil
 let k = 2
@@ -397,9 +407,9 @@ let k = 2
 // ➔ ([2, 4], 1, 4x)
 ```
 
-When you name the variable, the operator is about that name: every `x` in the formula is
-the variable, also in a formula that another name holds. The other names have their
-value:
+When you name `x` as the variable, every `x` in the formula counts,
+including the ones in stored formulas it reads. The other names have
+their values.
 
 ```epsil
 let G = x^2
@@ -491,7 +501,7 @@ alongside other names, use `[...vs, z]`. A domain applies to the names
 supplied by a request. For example, with `let v = x`,
 `solve(x^2 - 4, Element(evaluate(v), 1..5))` gives `[2]`.
 
-## Collections: literals are values, pipelines are generators
+## Collection values and streams {#collections-literals-are-values-pipelines-are-generators}
 
 A collection **literal** — a list `[…]`, set `set(…)` or dictionary — and a
 tuple `(…)` evaluate their elements when the statement executes. Assigning
@@ -609,8 +619,7 @@ values of the variables that it reads. Three things are not saved:
   itself, so an infinite collection sees a later write to one of its fields
   or elements. A finite collection that reads an object or an array is
   stored as a list, whatever its length.
-- What a function defined with `function` or `f(x) = …` reads. See the end of
-  this section.
+- What a named function reads when an endless stream calls it.
 - Any variable of an infinite collection whose function has an effect, or
   calls a function whose effects are not known (an element of a list of
   functions). The function reads the variables when an element is computed.
@@ -655,6 +664,12 @@ on demand. Taking a finite prefix produces a bounded result.
 creates a function that keeps a running sum starting at zero,
 `tabulate(acc(), 3)` gives `[1, 3, 6]`. Writing `tabulate(i => acc()(i), 3)`
 creates a fresh accumulator for each index and gives `[1, 2, 3]`.
+The same rule applies to `map`. With that accumulator,
+`listFrom(map(acc(), [1, 2]))` gives `[1, 3]` and
+`listFrom(map(x => acc()(x), [1, 2]))` gives `[1, 2]`.
+
+When `f` is a variable, `map(f, xs)` reads its function once. To read
+the current value of `f` at each step, write `map(x => f(x), xs)`.
 
 Automatic evaluation of an effectful collection is subject to the
 [materialization cap](/epsil/reference/collections/#the-materialization-cap).
@@ -678,35 +693,22 @@ with more elements than the
 stays lazy when pure. Earlier statements still compute bounded effectful
 values.
 
-The test "reads a variable" looks at the expression as written, and does not
-look inside a named user function. An inline function that reads a variable
-makes the `map` read it, so the assignment stores the elements. A named
-function that reads the same variable does not: the `map` stays lazy, and
-its elements are computed when they are read, with the value the variable
-has then.
+Passing a finite list to a function has the same effect as saving it
+first. The list keeps the values it read, even if the function changes
+a variable before reading the first element. A named callback and an
+inline callback agree.
 
 ```epsil
 let n = 1
-let v = map((k) => k * n, 1..3)
+function scale(x) { x * n }
+let xs = map(scale, 1..3)
 n = 10
-v
-// ➔ [1, 2, 3]
+(xs, map(scale, 1..3))
+// ➔ ([1, 2, 3], [10, 20, 30])
 ```
 
-```epsil
-let n = 1
-function scale(k) { k * n }
-let v = map(scale, 1..3)
-n = 10
-v
-// ➔ [10, 20, 30]
-```
-
-To get the elements with the value of `n` at the `let`, write the function
-inline, or make a list literal of the elements:
-`let v = [...map(scale, 1..3)]` gives `[1, 2, 3]` after `n = 10`.
-
-Such a function can also read the collection that the statement assigns.
+An endless stream calls a named function on demand. Such a function
+can read the collection that the statement assigns.
 By the time the function runs, the variable holds the collection. For
 example, the second element below needs only the first element.
 

@@ -136,10 +136,11 @@ describe('APPLY TYPED LET MENTIONING OUTER PARAMETERS', () => {
         'acc',
       ];
       const r = ce.expr(apply(step, ['List', 5, 6, 7]) as J);
-      const out = JSON.stringify(r.evaluate().json);
+      const result = r.evaluate();
+      const out = JSON.stringify(result.json);
       expect(out).not.toMatch(/"acc"/);
       expect(out).not.toMatch(/acc_1_/);
-      expect(out.match(/"acc_1"/g)).toHaveLength(2);
+      expect([...result.each()].map((x) => x.json)).toEqual([205, 206]);
     } finally {
       ce.forget('acc_1');
     }

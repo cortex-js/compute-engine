@@ -430,6 +430,6 @@ describe('CE-4711 a declined call with no known length keeps its elements', () =
   test('a reduction of the joined list stays unevaluated', () => {
     const r = 'let r = [...D(sort([x, 2]), x), 1]\n';
     expect(value(`${r}sum(r)`)).toBe('sum(r)');
-    expect(value(`${r}r + 1`)).toBe('Map((_) => _ + 1, r)');
+    expect(value(`${r}r + 1`)).toBe('Map((_) => _ + 1, ListJoin(D(Sort([x,2]), x), [1]))');
   });
 });

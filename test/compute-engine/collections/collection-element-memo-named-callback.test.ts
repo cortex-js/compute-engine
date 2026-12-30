@@ -247,10 +247,7 @@ describe('an Epsil program', () => {
     expect(c2).toBe(0);
   });
 
-  test('a variable holding a function literal: reassigning the variable refills', () => {
-    // The value of the `map` statement is the lazy `Map` itself (a `let`
-    // would evaluate it to a list). The reassignment is a second program on
-    // the same engine, as a host's next cell is.
+  test('a call keeps its function argument and a new call reads it again', () => {
     const value = viewOf('let f = n => tick(n^2)\nmap(f, 1..5)');
     const [v1, c1] = counting(() => walk(value));
     expect(v1).toEqual([1, 4, 9, 16, 25]);
@@ -259,7 +256,8 @@ describe('an Epsil program', () => {
     const r2 = executeEpsil(ce, 'f = n => tick(n + 1)');
     expect(r2.diagnostics).toEqual([]);
     const [v2, c2] = counting(() => walk(value));
-    expect(v2).toEqual([2, 3, 4, 5, 6]);
-    expect(c2).toBe(5);
+    expect(v2).toEqual(v1);
+    expect(c2).toBe(0);
+    expect(walk(viewOf('map(f, 1..5)'))).toEqual([2, 3, 4, 5, 6]);
   });
 });

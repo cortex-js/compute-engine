@@ -120,6 +120,13 @@ an annotation is a promise about the data, not an unchecked override.
 
 ### Evaluation of collection values
 
+A computed list keeps the values its elements read, whether passed directly,
+returned or saved first. With `k = 1`, the first element of
+`[x + k for x in 1..3]` is 2 even if the reader assigns 5 to `k` before
+indexing the list. Computing the list again after the assignment gives 6.
+This rule concerns values available when the list was computed. A name
+still awaiting a value follows [early evaluation](../ARCHITECTURE.md#an-early-answer-holds-later).
+
 A bounded collection whose elements have observable effects is a value
 at the point of evaluation. Evaluate its sources once, then compute its
 elements once in order in the current activation and effect frame. Finish

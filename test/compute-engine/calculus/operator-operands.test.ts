@@ -60,7 +60,7 @@ describe('The operands of an operator with a named variable', () => {
   });
 
   test('evaluate(…) in an integrand with several limits', async () => {
-    const source = 'let G = x*y\nintegrate(evaluate(G), (0, 1), (0, 1))';
+    const source = 'let G = x*y\nintegrate(evaluate(G), (x, 0, 1), (y, 0, 1))';
     const { value } = await executeEpsilAsync(new ComputeEngine(), source);
     expect(value.toString()).toBe('1/4');
     expect(executeEpsil(new ComputeEngine(), source).value.toString()).toBe(

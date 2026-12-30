@@ -6,12 +6,13 @@ import type {
 import { isFunction, isString, isSymbol } from './type-guards.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import { functionLiteralParameterName } from './function-literal.js';
+import { provablyDisjoint } from '../../common/type/subtype.js';
 import { copyContextStack } from './evaluation-epoch.js';
 import { withSmallOpenValues } from './open-values.js';
 
 /**
- * The function forms: `D(f)`, `Integrate(f)`, `Integrate(f, a, b)`, `Solve(f)`
- * and `NSolve(f)`. The operator receives a function and names no variable, so
+ * The function forms include `D(f)`, `Integrate(f)`, `Integrate(f, a, b)`,
+ * `Solve(f)`, `NSolve(f)` and `JacobianMatrix(f)`. They name no variable, so
  * the function is an ordinary argument and its parameter an ordinary local
  * (`docs/SCOPING-MODEL.md`, "The function forms").
  *
@@ -94,9 +95,10 @@ export function isFunctionForm(
   if (ops.length === 0) return false;
   if (ops.length === 1)
     return (
-      (FUNCTION_VALUED.has(head) || head === 'Solve' || head === 'NSolve') &&
-      // A name alone is the name of a function.
-      (isSymbol(ops[0]) || denotesFunction(ops[0].engine, ops[0]))
+      FUNCTION_VALUED.has(head) ||
+      head === 'Solve' ||
+      head === 'NSolve' ||
+      head === 'JacobianMatrix'
     );
   // `Limit(x ↦ e, a)`, `Limit(f, a)`. With a fourth operand, the limit names its
   // variable (`namedLimit()`), and so does `Limit(f, x, a)`: only a literal has its
@@ -106,8 +108,8 @@ export function isFunctionForm(
       ops.length <= 3 &&
       (isFunction(ops[0], 'Function')
         ? ops[0].nops >= 2
-        : !(ops.length === 3 && isVariableName(ops[1])) &&
-          denotesFunction(ops[0].engine, ops[0]))
+        : ((ops.length === 2 && !isFunction(ops[1], 'To')) ||
+            (!isVariableName(ops[1]) && denotesFunction(ops[0].engine, ops[0]))))
     );
   return head === 'Integrate' && isFunctionWithBounds(ops);
 }
@@ -469,6 +471,16 @@ export function withFunctionForms<T extends Evaluation>(
   withValues: WithValues,
   { isHeld, limitOfSamples }: FunctionFormOptions = {}
 ): T {
+  // Bare names are checked by withNameOfFunction, which distinguishes
+  // Integrate(p, x, y) with two named variables from a call with bounds.
+  const checked = (op: Expression, f: Expression): Expression | undefined => {
+    if (!f.isValid) return f;
+    // A list of functions sharing their parameters supplies the rows.
+    if (head === 'JacobianMatrix' && isFunction(f, 'List')) return undefined;
+    if (!isSymbol(op) && provablyDisjoint(f.type.type, 'function'))
+      return f.engine.typeError('function', f.type, op);
+    return undefined;
+  };
   const isPlan = (x: Plan | Expression): x is Plan => 'call' in x;
   const isForm = (ops: ReadonlyArray<Expression>) => isFunctionForm(head, ops);
   const { evaluate, evaluateAsync } = handlers;
@@ -497,7 +509,12 @@ export function withFunctionForms<T extends Evaluation>(
     evaluate: (ops: ReadonlyArray<Expression>, options: any) => {
       if (!isForm(ops)) return evaluate(ops, options);
       const [f, ...bounds] = ops.map((x) => x.evaluate());
-      if (!f.isValid) return f;
+      const error = checked(ops[0], f);
+      if (error) return error;
+      // The Jacobian uses all parameters in order. Its handler takes
+      // the function value directly, without choosing a single variable.
+      if (head === 'JacobianMatrix')
+        return evaluate([f], options) ?? onValues(ops, [f]);
       const { engine, numericApproximation } = options;
       const spellings: string[] = [];
       try {
@@ -542,7 +559,10 @@ export function withFunctionForms<T extends Evaluation>(
         const values: Expression[] = [];
         for (const x of ops) values.push(await valueOf(x));
         const [f, ...bounds] = values;
-        if (!f.isValid) return f;
+        const error = context(() => checked(ops[0], f));
+        if (error) return error;
+        if (head === 'JacobianMatrix')
+          return (await evaluateAsync(values, options)) ?? onValues(ops, values);
         const spellings: string[] = [];
         try {
           const p = context(() =>

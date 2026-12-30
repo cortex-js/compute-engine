@@ -205,13 +205,10 @@ describe('Rule stages', () => {
     expect(value.toString()).toBe('[1,2,3]');
   });
 
-  // The list is not a list of rules, so it is read as a function. Known limitation: a
-  // rule is a value, and its names (`t`) are not counted as names of the function, so
-  // this is a function of `identities`, and not the error of two names.
-  test('a rule list cannot contain another rule list', () => {
+  test('a nested list of rules is neither a rule stage nor a function', () => {
     const src = 'let identities = [Rule(x,3)]\nx |> [identities, t -> 0]';
-    expect(executeEpsil(new ComputeEngine(), src).value.toString()).toBe(
-      '[x,Rule(t, 0)]'
+    expect(executeEpsil(new ComputeEngine(), src).value.toString()).toMatch(
+      /incompatible-type.*function/
     );
   });
 

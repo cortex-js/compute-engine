@@ -81,9 +81,7 @@ describe('NAMED CALLBACK — DIRECT APPLICATION', () => {
     );
   });
 
-  test('an absent argument at a numeric parameter is Missing', () => {
-    // The call gives `Missing` without running the body (`docs/ERROR-MODEL.md`,
-    // "`Missing` is a result only").
+  test('addition propagates Missing in a callback', () => {
     expect(run(engine(), 'map(num, [1, missing, 3])')).toBe(
       '[2,"Missing",4]'
     );

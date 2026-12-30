@@ -131,7 +131,6 @@ import {
   inferNumericArgs,
   pointComponentRefuted,
   listElementRefuted,
-  refusesAbsentArgument,
   runtimeCheckExemptParam,
 } from './validate.js';
 import {
@@ -3517,7 +3516,6 @@ export function validatedLiteralApplicationOperands(
     {
       operatorName: 'Apply',
       userFunction: true,
-      enforcesParameterAnnotations: true,
       noInference: diagnostic,
       diagnostic,
     }
@@ -3544,7 +3542,7 @@ export function validatedLiteralApplicationOperands(
     return x;
   });
   if (mapped.every((x, i) => x === ops[i])) return undefined;
-  return keepProvisionalOperands(ce, ops, mapped, checkedType, true);
+  return keepProvisionalOperands(ops, mapped, checkedType);
 }
 
 /**
@@ -3590,17 +3588,12 @@ function mappedOperandCannotFit(t: Type, elements: Type): boolean {
  * the Epsil static pre-pass recorded ASSIGNMENT EVIDENCE for is not
  * provisional either: the pass established its type from an actual
  * assignment (`x = g()` ⇒ `x: number`), so a rejection against that type is
- * as definite as one against a held value. An argument refused because it
- * is absent is refused by its `missing` member, which the type states
- * whatever value the free variables take (`refusesAbsentArgument`,
- * `validate.ts`), when `enforcesAnnotations` is true.
+ * as definite as one against a held value.
  */
 function keepProvisionalOperands(
-  ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   invalid: ReadonlyArray<Expression>,
-  checkedType: Type,
-  enforcesAnnotations: boolean
+  checkedType: Type
 ): Expression[] {
   return invalid.map((r, i) => {
     const orig = ops[i];
@@ -3627,16 +3620,6 @@ function keepProvisionalOperands(
               !typesOverlap(orig.type.type, p) ||
               pointComponentRefuted(orig, p) ||
               listElementRefuted(orig, p)
-        )
-      )
-        return r;
-      if (
-        enforcesAnnotations &&
-        params.length > 0 &&
-        params.every((p) =>
-          refusesAbsentArgument(ce, orig, p, {
-            enforcesParameterAnnotations: true,
-          })
         )
       )
         return r;
@@ -5028,12 +5011,6 @@ function makeCanonicalFunctionCore(
         pinned || partial
           ? pinnedValidationSignature(valueType, boxedOps.length, pinnedLiteral)
           : placeholderSlotsAs(valueType, def.value._signatureSkeleton, 'any');
-      const enforcesAnnotations =
-        pinnedLiteral !== undefined &&
-        isFunction(pinnedLiteral, 'Function') &&
-        pinnedLiteral.ops
-          .slice(1)
-          .some((p) => functionLiteralParameterType(p) !== undefined);
       const invalid = validateArguments(
         ce,
         boxedOps,
@@ -5074,22 +5051,12 @@ function makeCanonicalFunctionCore(
             heldLiteral === undefined &&
             !def.value._programVariable &&
             !readsActivation(def),
-          // An absent argument at an annotated parameter of a pinned
-          // literal is refused, as at the call of a `function` definition
-          // (`refusesAbsentArgument`, `validate.ts`).
-          enforcesParameterAnnotations: enforcesAnnotations,
         }
       );
       if (invalid) {
         // Only a closed operand stays rejected, or one whose type refutes
         // the parameter (`keepProvisionalOperands`).
-        const cleaned = keepProvisionalOperands(
-          ce,
-          boxedOps,
-          invalid,
-          checkedType,
-          enforcesAnnotations
-        );
+        const cleaned = keepProvisionalOperands(boxedOps, invalid, checkedType);
         // `validateArguments` returns a non-null list not only when an
         // operand was REJECTED but also when one was SUBSTITUTED and every
         // entry is valid — a one-cluster string literal narrowed to the
@@ -6262,9 +6229,6 @@ function applyOperatorDefinition(
           resolutionOut,
           operatorName: name,
           operatorDefinition: opDef,
-          // An absent argument at an annotated parameter of a function
-          // literal is refused (`refusesAbsentArgument`, `validate.ts`).
-          enforcesParameterAnnotations: opDef.enforcesParameterAnnotations,
           // Contract B NaN admission (`docs/ERROR-MODEL.md` §4): the policy
           // is tested ahead of carrier disjointness — see
           // `nanPolicyAdmitsParam` in `validate.ts`.

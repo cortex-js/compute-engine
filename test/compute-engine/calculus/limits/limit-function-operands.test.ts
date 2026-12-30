@@ -59,9 +59,8 @@ describe('CE-1951: limit of an operand that denotes a function', () => {
   test('the LaTeX form is a call of Limit that reads back as the same limit', () => {
     // Only a `Function` literal has a body and a variable for the
     // `\lim_{x\to a}` notation. Named functions keep their call form.
-    // A bare scalar becomes the variable of a function literal.
     expect(ce.box(['Limit', arcsin, 0]).latex).toBe(
-      '\\operatorname{Limit}(\\sin^{-1}, 0)'
+      '\\operatorname{Limit}(\\arcsin, 0)'
     );
     expect(ce.box(['Limit', 'Sin', 0]).latex).toBe(
       '\\operatorname{Limit}(\\sin, 0)'
@@ -87,9 +86,8 @@ describe('CE-1951: limit of an operand that denotes a function', () => {
       Math.sin(2),
       10
     );
-    expect(scoped.box(['Limit', ['Evaluate', 'G'], 2]).N().re).toBeCloseTo(
-      Math.sin(2),
-      10
+    expect(scoped.box(['Limit', ['Evaluate', 'G'], 2]).evaluate().operator).toBe(
+      'Error'
     );
   });
 });

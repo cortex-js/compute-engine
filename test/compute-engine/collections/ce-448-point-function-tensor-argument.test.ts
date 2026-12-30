@@ -157,20 +157,31 @@ describe('CE-448: a function of a point maps over a tensor of points', () => {
     ]);
   });
 
-  test('an absent row is a Missing element of the top list, and the type says so', () => {
-    // The `missing` arm is on the rows of the result, not on its cells:
-    // the value `["Missing", [21]]` is not a `list<list<real | missing>>`.
+  test('an absent row gives one result at the depth of the row', () => {
+    // The result type allows a scalar or Missing at the row position.
+    // Here the coordinate sum propagates Missing.
     expect(literal(['List', 'Missing', ['List', ['Tuple', 1, 2]]])).toEqual([
-      'list<list<real> | missing>',
+      'list<list<real> | missing | real>',
       '["Missing",[21]]',
     ]);
     // Absent rows and absent points: an arm at each depth.
     expect(
       literal(['List', 'Missing', ['List', 'Missing', ['Tuple', 1, 2]]])
     ).toEqual([
-      'list<list<missing | real> | missing>',
+      'list<list<missing | real> | missing | real>',
       '["Missing",["Missing",21]]',
     ]);
+  });
+
+  test('a body can supply a scalar for an absent row', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', `(broadcastable<${POINT}>) -> real`);
+    ce.assign('h', ce.box(['Function', ['Coalesce', ['PointX', 'p'], 0], 'p']));
+    const arg = ce.box(['List', 'Missing', ['List', ['Tuple', 1, 2]]]);
+    const call = ce.box(['h', arg]);
+    const value = call.evaluate();
+    expect(value.json).toEqual(['List', 0, ['List', 1]]);
+    expect(value.type.matches(call.type)).toBe(true);
   });
 
   test('a tensor whose points are all absent maps to Missing cells', () => {

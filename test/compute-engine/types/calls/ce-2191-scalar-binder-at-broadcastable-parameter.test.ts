@@ -115,8 +115,8 @@ describe('a call at a broadcastable<unknown> parameter of a scalar-binder variab
 
   test('the variable of a limit, in both forms', () => {
     const ce = engine();
-    const implicit = ce.box(['Limit', ['K', 'x'], 0]);
-    expect(at(implicit, 0).type.toString()).toBe('(x: unknown) -> number');
+    const literal = ce.box(['Limit', ['Function', ['K', 'x'], 'x'], 0]);
+    expect(at(literal, 0).type.toString()).toBe('(x: unknown) -> number');
     const explicit = ce.box(['Limit', ['K', 'x'], 'x', 0]);
     expect(at(explicit, 0).type.toString()).toBe('(x: unknown) -> number');
     const parsed = ce.parse(String.raw`\lim_{x\to 0} K(x)`);

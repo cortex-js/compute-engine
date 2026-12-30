@@ -9,7 +9,42 @@ two passages seem to disagree. The programs shown below as "now" were run on
 `a95f799e7`. The rules are proposed as a summary: the documents stay the reference
 until the user approves a change.
 
-## The rules a user needs
+## Disposition
+
+The [language rules](../../ARCHITECTURE.md#language-rules) replace the draft
+summary below. A sum introduces an index. A mathematical variable selects a
+name in a formula. Shapes may be checked at run time under the compilation
+model. A direct error argument stops an ordinary call.
+
+- A. Check the present parts of arguments, including at clause selection.
+  A literal pattern still needs a match. Keep the numeric policy for
+  `NaN` separate from admission of `Missing`.
+- B. Preserve bounded collection values at calls and across broadcasts.
+  An endless stream invokes a named callback on demand.
+- C. Keep `bind` for now. The two application examples inspect the name
+  as well as forwarding it. Standard operators do not require a mutable
+  user-defined name parameter.
+- D. Keep the current selection behavior. Tycho uses `Which` in
+  `src/plot-core/classify-formula.ts`. A scalar selection without a
+  match gives `Missing`. A numeric mask uses `NaN` for a masked cell.
+- Require functions in callback positions, including factory results.
+  Keep explicit variable forms. The operator no longer has to infer
+  intent from free names.
+
+The review grouped 338 open reports by their main subject. There were
+49 about names, 29 about calls, 26 about formulas, 11 about values,
+67 about types, 13 about errors, 19 about collections, 14 about effects,
+17 about comparisons, 51 about arithmetic, 19 about limits, 19 about
+compilation and 4 about tooling. Only selected examples were replayed.
+
+In the backlog review, CE-5197, CE-5199 and CE-5201 showed intermediate
+rounding allowed by the numerical model. CE-3909 kept each tuple whole
+(two items). CE-4289 still reproduces for the host map and remains open.
+CE-2846 now has passing controls for the types of present arguments.
+These observations leave board dispositions unchanged. The historical
+draft below records the alternatives before the reset.
+
+## Original draft of the rules
 
 **Names and calls**
 

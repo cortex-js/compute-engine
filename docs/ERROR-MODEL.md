@@ -1,73 +1,31 @@
 # Error Model
 
-**Status:** part normative reference, part proposal — revision 3,
-incorporating two rounds of external review (2026-08-25). Each section is
-marked:
+## Reading a result
 
-- **Settled** — describes behavior that is shipped and ruled; the section is
-  documentation, not a request.
-- **Proposed** — a rule recommended for adoption. Not yet ruled; deviations
-  from it are listed in §7, not silently absorbed.
-- **Open** — a question that needs a ruling before it can be settled either
-  way.
-- **Agreed direction, implementation pending** — the intended rule is
-  decided, but current behavior still differs. Do not use it as an
-  implemented guarantee.
+- A value can still depend on an unknown. [An early answer holds later](../ARCHITECTURE.md#an-early-answer-holds-later)
+  explains when to leave the calculation pending.
+- An absent result is decided. Use `isMissing` to test for it, `??` to give
+  a fallback or `?!` to require a value. These work for `Missing`, `NaN`
+  and a point with every coordinate `NaN`. A later assignment cannot
+  supply a result for a selection that already found no match.
+- A failure has a diagnostic. A collection keeps a failed element in place.
+  Reading another element can succeed. [Propagation](#3-propagation--rules-agreed-2026-12-28-implementation-pending-where-marked)
+  defines which operations require which parts.
+- A [type](TYPE-SYSTEM.md#what-a-type-says) describes successful values.
+  See [Absent arguments](#absent-arguments) for the current call rules.
 
-The Compute Engine serves two audiences with different needs. As the
-infrastructure for Epsil, precise early diagnostics with source provenance
-are valuable. As an interactive symbolic/numeric system, leeway and low
-ceremony are valuable: guide the user when they did something they surely
-did not mean, but do not reject input that could still become meaningful.
-This document says how those two needs are reconciled: which failure channel
-answers which kind of wrongness, when each fires (boxing time vs. evaluation
-time), how each propagates, and what function signatures do and do not
-promise.
+Sections marked proposed or open describe alternatives. The
+[conformance snapshot](#7-conformance-snapshot-and-open-questions)
+records measurements at earlier revisions. Use the rules above and the
+marked implementation gaps to interpret those records.
 
 ### Inference and content contracts — clarification of 2026-10-20
 
-**Implemented 2026-10-21** (`docs/plans/2026-10-21-unknown-inference-marker.md`):
-`unknown` is an inference marker/placeholder, not a concrete content type.
-It asks the engine to determine a type. It does not promise either the
-presence or absence of a datum, and it does not establish that a runtime
-value satisfies the type a consumer requires. In the subtype relation every
-type is a subtype of `unknown` (the markers and `any` included) and
-`unknown` is a subtype only of `any` and itself. A site that needs
-EVIDENCE that a type admits a marker asks `provablyAdmits()`
-(`common/type/subtype.ts`), which does not read an `unknown` arm as a
-proof.
-
-Use explicit content contracts for those restrictions:
-
-- `value` accepts data values, excluding functions, symbols, and the
-  immediate markers `missing`, `nothing`, and `error`.
-- `expression` also accepts functions and symbolic expressions, but still
-  excludes those immediate markers.
-- `any` accepts unrestricted content types, including the markers.
-- `list<expression>` excludes immediate `missing`, `nothing`, and `error`
-  elements.
-  `list<expression | missing>` permits missing elements; a missing whole
-  list is instead expressed by `list<expression> | missing`.
-- `list<unknown>` asks to infer an element type from each assignment, as
-  the bare `list` does, and imposes no absence restriction:
-  `xs: list<unknown> := [1, Missing]` reports `list<integer | missing>`.
-
-These are immediate-content restrictions, not guarantees about every nested
-element. A collection containing `Missing` is itself a collection value.
-Both `value` and `expression` include numeric `nan`, and therefore `NaN`.
-These contracts alone do not establish presence for
-`IsMissing`, `??`, or the presence assertion `x?!` (`AssertPresent`); the
-absence predicate (`isMissingValue`) includes `NaN`.
-Evaluation failure is separate: an expression with a successful-value
-contract may still fail when evaluated.
-
-A join derived from a value keeps the unresolved part
-(`joinUnresolvedArm()` in `subtype.ts`: the slots of a tuple and the
-element join of `ListJoin`), so a value-derived type does not drop a slot it
-could not resolve. The general join is neutral in `unknown`
-(`widen(unknown, integer)` is `integer`), because the inference joins read
-`unknown` as "no information yet". `never` is the bottom type, below every content type; it is
-neither an absent datum nor an inference placeholder.
+The [type model](TYPE-SYSTEM.md#the-subtype-hierarchy-and-the-role-of-unknown)
+defines `unknown`, `any`, `expression` and `value`. An inference marker
+provides no evidence of presence. Use `provablyAdmits()` in
+`common/type/subtype.ts` when a check requires evidence that a type
+admits a marker.
 
 A lazy view keeps each raw callback result, and `ListFrom` materializes it
 as a list with the same elements. Storing, passing or nesting a view does
@@ -76,14 +34,9 @@ closed, a field can be optional (`b: string?`), and a field that holds
 `Missing` keeps its key (user decision of 2026-11-07,
 `docs/plans/2026-11-07-ce71-record-fields.md`).
 
-The presence contracts were decided and implemented on 2026-10-21 (user
-decisions P1 to P5, `docs/plans/2026-10-21-presence-contracts-and-assertion.md`;
-the decision records are in section 4 of this file, "What a signature
-promises"). A
-declared type refuses an absent value (`s: string` refuses `Missing`); a
-library parameter that excludes absence refuses an absent argument with
-`incompatible-type`; the Epsil static check reports a possibly absent value
-at such a parameter or declaration. The presence assertion is the postfix
+A [declared variable](TYPE-SYSTEM.md#declared-types-and-absence) accepts
+`Missing`. A library operator can refuse it at a data parameter.
+The presence assertion is the postfix
 `x?!` (alias `⁈`, MathJSON `AssertPresent`). It is a runtime check that uses
 the same absence predicate as `??`: it fails with `expected-present` for
 `Missing`, `NaN` and a `NaN` point, and passes `Nothing`
@@ -140,8 +93,10 @@ second marker, `Indeterminate`, of this decision is removed.
    `Missing`. So `Sin(If(c, (0, 1)))` is `(NaN, NaN)`, and an accessor
    of a point over an absent list of points gives the point of `NaN`
    coordinates: `First(If(c, [(1, 2), (3, 4)]))` is `(NaN, NaN)`, while
-   the restricted list itself is `Missing`. A `Which` with no match
-   stays `Missing`.
+   the restricted list itself is `Missing`. A scalar `Which` with no match
+   gives `Missing` even for numeric arms. The proposed
+   [alignment with If](plans/2026-12-29-rules-review.md#d-the-value-of-a-selection-with-no-match)
+   would change that result.
    Compiled code tests every point for this absent value at
    `AssertPresent`, as it tests every `real` for `NaN`: a point
    typed `tuple<real, real>` can be the point of `NaN` coordinates that a
@@ -160,15 +115,12 @@ second marker, `Indeterminate`, of this decision is removed.
    that the call leaves out (user decision of 2026-11-02, which reverses
    the "or absent" half of R6 of
    `docs/plans/2026-11-01-absent-value-contract.md`), so with
-   `g = (k: real = 2) ↦ k + 1`, `g(First([]))` is `Missing`. Any
-   other operator over `Missing` gives `Missing` in the interpreter:
-   `Missing + 2`, `Sin(Missing)`, `Max(1, Missing)`, `Sum([1,
-   Missing])`, `Mean([1, Missing])`, `Norm((1, Missing))` and the
-   methods `ce.box("Missing").add(1)` are `Missing`, and a broadcast
-   gives a `Missing` cell (`[1, Missing] + 1` is `[2, Missing]`). A
-   comparison, a connective and a boolean predicate of the collection
-   libraries give `False` ("A comparison is two-valued", below). An
-   aggregate over a `NaN` datum or over no data is still `NaN`. Compiled
+   `g = (k: real = 2) ↦ k + 1`, `g(First([]))` is `Missing`.
+   Arithmetic propagates an existing `Missing`. For instance,
+   `Missing + 2`, `Sin(Missing)` and `Sum([1, Missing])` all give
+   `Missing`. Broadcasting preserves the position of each missing cell,
+   so `[1, Missing] + 1` gives `[2, Missing]`. A connective reads
+   `Missing` as false. See "A comparison is two-valued" below. Compiled
    code keeps its caveats: `NaN`, `undefined` or a throw where the
    interpreter gives `Missing`.
 4. **`Undefined` is not an absent value.** It is an ordinary symbol with
@@ -183,7 +135,7 @@ second marker, `Indeterminate`, of this decision is removed.
    with no else is `(boolean, T) -> T`, `IsMissing` is `(any) ->
    boolean` and `Coalesce` is `(any, T) -> T`. A read whose position
    is proved not to exist is typed by its marker (`At([1, 2], 5)` is
-   typed `nan`). An operator over an operand typed `missing` is typed
+   typed `nan`). An operator that propagates an operand typed `missing` is typed
    `missing` (`Missing + 2`); over an operand that may be absent, the
    result gains a `missing` arm. A constructed value can hold the marker,
    and inference gives it a `missing` arm (`list<string | missing>`),
@@ -214,15 +166,6 @@ second marker, `Indeterminate`, of this decision is removed.
 | `Coalesce(At(ps, 9), (0, 0))` with `ps = [(1, 2)]` | `(0, 0)`                              | `(0, 0)`, unchanged, and in compiled JavaScript |
 | `Coalesce(At(xs, 99), 0)` with `xs: list<real>`    | `0`                                   | `0`, unchanged, and `0` in compiled JavaScript |
 | `Missing + 2` in the interpreter                   | `NaN`                                 | `Missing`, typed `missing`                     |
-
-This decision supersedes, in the text below: the absorption of `Missing`
-into `NaN` by a numeric operator ("In a *numeric* slot, `Missing` is
-normalized to `NaN`", the 2026-07-24 and 2026-09-25 readings, `NaN` as
-the value of an aggregate over a `Missing` datum); every passage that
-reads `Undefined` as an absent value (the rulings of 2026-09-21 and
-2026-09-22); and every passage that declares an input or a parameter
-`T | missing` (`w: real | missing`, `list<expression | missing>`).
-Those passages are kept as history.
 
 ### One static error, one dynamic non-value per domain — user decision of 2026-11-02
 
@@ -462,7 +405,7 @@ value and reports its error; a failed RHS does not overwrite a numeric slot.
 `docs/plans/2026-11-02-language-axes-options.md`). A comparison is `True`
 or `False`, in the interpreter and in every compiled target. An operand
 that does not decide it makes it `False`: `NaN`, an
-absent value (`Missing`, `Undefined`), a pole, a value with no order.
+absent value (`Missing`), a pole, a value with no order.
 `NotEqual` is `Not(Equal)`, so it is `True` there. `ApproxEqual` and
 `NotApproxEqual` follow the same rule (2026-12-23). A connective
 (`And`, `Or`, `Not`, `Xor`, `Equivalent`, `Implies`, `Nand`, `Nor`) and
@@ -526,7 +469,7 @@ collection (`Reverse(Missing)` and `Length(Missing)` are `Missing`, by the decis
 "`Missing` is a result only", above).
 
 A boolean predicate of the collection and set libraries is two-valued too:
-an absent operand (`Missing`, `Undefined`, or a restriction whose condition
+an absent operand (`Missing` or a restriction whose condition
 is false) makes it `False`, and makes its negated form (`NotElement`,
 `NotSubset`, `NotSuperset`, `NotSupersetEqual`) `True`. The predicates are
 `Any`, `All`, `Contains`, `ContainsSequence`, `StartsWith`, `EndsWith`,
@@ -596,58 +539,8 @@ What the decision does NOT change:
   `javascript` target, the same arm as `If(¬(NaN = 0), a, b)`.
   The GPU targets took the then arm before and still do. `interval-js`
   still answers `'maybe'` for `\sqrt{x} \ne 0` over an `empty` operand.
-- **`Missing`** kept its Kleene reading in the interpreter until the
-  user decision of 2026-11-02 (two-valued comparisons, above): `Less(Missing,
-  1)` was `Missing`, and an `If` on it was the absent-condition error
-  (§3.D). Since that decision both are `False`/the else arm. In compiled code a comparison, a connective or a branch
-  condition over an absent operand is unspecified (decision of 2026-11-01,
-  §6): the `javascript` target gives the IEEE answer for the
-  absent object (`false`), so `If(w > 0, 1, 0)` with `w: real | missing`
-  absent takes the else arm and gives 0; `interval-js` gives `'false'` for
-  a comparison with an `empty` operand, whatever produced the `empty`.
-  Arithmetic over a `missing`-typed value is typed `number`: `Missing + 1`
-  is `NaN` in the interpreter, and `undefined + 1` is `NaN` on `javascript`,
-  so `If(If(c > 0, 1) + 1 > 0, 1, 0)` at `c = -1` is `0` on every route.
-- **A comparison of two collections with an absent cell** keeps the
-  2026-09-21 marker ruling in the interpreter: the comparison is `Missing`
-  and a branch on it takes no arm. Compiled, it is unspecified (§6).
-- **An error that the static type does not show, or an input value outside
-  its declared type**, in compiled code. *Contract* (user decision
-  2026-10-31, option (b) of
-  `docs/plans/2026-10-31-compiled-code-contract-for-errors.md`): an
-  expression with an invalid sub-expression, or a sub-expression whose
-  static type is `error`, declines (`ADD("ab", u)` with
-  `ADD = (x, y) ↦ x + y`). Otherwise, when the interpreter gives an error,
-  the compiled result is unspecified (`If(u > 1, "ab", 1) + 1` can give
-  `"ab1"` on `javascript`), and so is a run with an input value outside its
-  declared type (`"ab"`, `NaN` or `7` for an input declared `real`, `real`,
-  `real<0..5>`). The full statement is in `docs/COMPILATION-MODEL.md`, "Fail
-  closed".
-- **An unsupplied variable** of compiled code (a variable that the caller
-  leaves out of the vars object, which reads as `undefined` on JavaScript).
-  *Contract* (user decision 2026-10-31): the host supplies every input with
-  a value of its declared type. For an input left out, the result is
-  undefined: it can differ from the value of the interpreter, and it can
-  differ between targets. Compiled code has no test for an input left out.
-  With `x` declared `real` and `run({})` on `javascript`, `x > 0` compiles
-  to `0 < _.x` and gives `false`, where the interpreter has no value;
-  `If(x > 0, 1, -1)` compiles to `((0 < _.x) ? (1) : (-1))` and gives `-1`;
-  `x = y`, with `y` declared `real` too, compiles to `((_.x) === (_.y))`
-  and gives `true`. A host that can leave an input out tests each name of
-  `freeSymbols` before it runs the code. The rule is R5 of
-  `docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time".
-- **An unsupplied collection input** that the compiled code iterates or
-  reads as a collection (`Sum(L)`, `Length(L)`, a `Loop` over `L`) follows
-  the same contract: the result is undefined. With `L` declared
-  `list<real>` and left out, `Sum(L)` compiles to
-  `(_.L).reduce((_a, _b) => _a + _b, 0)`, which throws a `TypeError` on
-  `javascript`; the `interval-js` code gives `undefined`. The interpreter has
-  no value. `run()`, `broadcast()` and the `interval-js` runner do not test
-  such an input before the run. An input
-  declared with a `missing` arm (`L: list<real> | missing`) is not left out
-  when the caller passes `undefined` for it: it holds the absent value,
-  which `IsMissing` and `Coalesce` discharge. In the interpreter, a `Loop`
-  or `ParallelLoop` over an unassigned collection symbol gives
+- A compiled function requires all its inputs at their declared types.
+  An unassigned collection in an interpreted loop gives
   `unresolved-loop-domain`. An explicit `Missing` runs zero iterations.
 - **A `partial` operand** on `interval-js` (undefined over part of the cell
   only) gives at most `'maybe'`: where it is undefined the comparison is
@@ -656,15 +549,6 @@ What the decision does NOT change:
   `\sqrt{x} \ge 0` over [-1, 1] answered `'true'`; it now answers `'maybe'`
   (`holds`, `interval/comparison.ts`). A `partial` operand that is false
   where it is defined stays `'false'`.
-
-History: from 2026-09-02 (compiled) and 2026-09-03 (interpreter) to
-2026-10-20, a NaN operand of any of these relations, `≠` included, made the
-branch take no arm — see the 2026-09-02 entry in §7. From 2026-10-20 to
-2026-10-23 `≠` kept that rule. Implementation: `evaluateCondition`
-(`library/control-structures.ts`), which gives the value of the condition as
-anywhere else, with `Missing` read as `False`, and `hasEmptyOperand` and `holds`
-(`interval/comparison.ts`). Pinned in
-`test/compute-engine/condition-nan-undecided.test.ts`.
 
 #### Extension: a value with no order — user decision of 2026-10-21
 
@@ -707,28 +591,11 @@ What the extension does NOT change:
 
 - **`≠` (`NotEqual`)**, as in the 2026-10-20 decision: `1/0 ≠ 0` stays
   `True`, and `i ≠ 0` is `True`.
-- **`Missing`** kept its Kleene reading until the user decision of
-  2026-11-02 (two-valued comparisons): `Less(Missing, i)` was `Missing`;
-  it is `False` now.
-  A chain is the conjunction of its adjacent pairs, and it stops at the
-  first pair that is `False`: `0 < i < Missing` is `(0 < i) ∧ (i <
-  Missing)`, which is `False ∧ Missing`, so `False`, and the operands after
-  that pair are not evaluated. A pair with a `Missing` operand is not decided
-  by the rule, so `Missing < 0 < i` is `False` too (the pair `0 < i`), as
-  `Missing < 2 < 1` is. A pair with a `NaN` operand is `False` the same way
-  (user decision 2026-10-23): `0 < NaN < Missing` and `Missing < 0 < NaN` are
-  `False`, on the interpreter and the compiled targets; before, the absent
-  operand won and the chain was `Missing`. `NaN < Missing < 0` was
-  `Missing` until 2026-11-02, because each of its pairs has the absent
-  operand; since the two-valued decision of 2026-11-02 a pair with a
-  `Missing` operand is `False`, so this chain is `False` too. A branch over a chain
-  is decided link by link on the compiled targets too: with `x = 1` and `w`
-  absent, `If(x < 0 < w, 1, 2)` is `2`, where the compiled code answered
-  `NaN`. A link `0 < w` with `w = NaN` is `False` on the compiled targets
-  too, also for an operand declared with a `missing` arm
-  (`w: number | missing`): the compiled code tests such an operand only for
-  the object null, and the plain comparison decides `NaN` (two-valued
-  comparisons, user decision 2026-11-02).
+- **A chain** is the conjunction of adjacent pairs. Evaluation stops at
+  the first false pair. A comparison with `Missing` is false, so
+  `Missing < 0 < i` already fails at the first pair. For compiled
+  comparisons with an absent operand see the
+  [caveats](COMPILATION-MODEL.md#caveats-of-compiled-code).
 
 The comparison stays inert only when no operand has a value with no order
 and every operand that is not a number is a free symbol or an unevaluated
@@ -834,7 +701,7 @@ Implementation: `nonRealKind()`, `undecidedOrderedRelation()` and
 (`CHAIN_PAIR_IS_FALSE`). The conditions built over a real part:
 `guardRealPart()` (`library/integrate.ts`) and the logarithm roots in
 `boxed-expression/solve.ts`. Pinned in
-`test/compute-engine/condition-nan-undecided.test.ts` ("Tycho row 413
+`test/compute-engine/compilation/control-flow/condition-nan-undecided.test.ts` ("Tycho row 413
 (a)").
 
 ## 1. The response channels — Settled taxonomy; the host-throw amendment is Proposed
@@ -917,39 +784,20 @@ that does not exist is `NaN`. On `interval-js`, `x^0` is `[1, 1]` for every
 base box, and the point base `0` with an exponent box `[0, d]` is a
 `singular` jump enclosed by `[0, 1]` (`docs/COMPILATION-MODEL.md`).
 
-**`Missing` — the position-preserving absent datum.** For non-numeric
-domains, "there is no element there" is answered by the `Missing` symbol
-(type `missing`). A comparison with it is `False` (two-valued, user
-decision of 2026-11-02; before it, the comparison was `Missing` by Kleene
-three-valued semantics). In
-numeric domains absence is absorbed into `NaN` instead — deliberately,
-because compile targets are float-only and `NaN` propagates there for
-free, whereas a symbolic marker cannot compile. This is an accepted,
-deliberate **information loss** and should be understood as such:
-`IsMissing(NaN) → True` means the engine cannot distinguish "a numeric
-datum was absent" from "a numeric computation produced `NaN`".
-`IsMissing(0/0)` is `True`, and the fallback operator selects its fallback
-for it.
-(The
-propagation behavior is analogous to Julia's `missing`; note that Julia
-itself keeps `missing` as a distinct singleton type separate from `NaN` —
-the conflation is this engine's trade, made for the compile-target
-reason above.) Out-of-band collection access is type-directed: numeric
-element type → `NaN`, otherwise → `Missing`. When the element type does not
-establish a numeric domain (the `unknown`/`any` paths in the implementation),
-the marker falls back to runtime
-evidence: a bounded prefix of a small, finite collection is probed,
-yielding `NaN` only when the probe saw numbers and nothing else, `Missing`
-otherwise (including for anything lazy, oversized, or empty). Dictionary
-and record access uses the *value* type, not the key/value iteration pair.
-All of this is implemented in `absenceMarker()` in
-`src/compute-engine/library/collections.ts`, whose doc comments are the
-reference for the fine print. This model is settled; do not re-litigate
-`At([1,2], 99)` returning `NaN`. (The original design plan,
-"missing-value typing" revision 6, landed 2026-07-24 and was retired from
-`docs/plans/` in the 2026-08-19 doc cleanup; this section and the
-behavioral rules in §3 are now the durable record.) The marker needs a
-PROOF that the position is outside the collection: a miss from the `at`
+**`Missing` preserves a position.** A read outside a collection uses
+[the marker for the result](#missing-is-a-result-only--user-decision-of-2026-11-02).
+A numeric miss and an undefined calculation can both give `NaN`.
+`IsMissing` recognizes both and cannot distinguish their causes.
+
+In `src/compute-engine/library/collections.ts`, `absenceMarker()` reads
+the element type, or the value type for a dictionary or record. It
+ignores the `missing` arm and uses `domainAbsenceMarker()` for a known
+type. If the type gives no information, a bounded sample of a small
+finite collection can establish a numeric result. Otherwise the read
+type can supply the domain, with `Missing` as the fallback.
+
+A read needs proof that the position lies outside the collection. This
+can be a miss from the `at`
 handler of a collection whose count is finite, a position past a finite
 count, a position counted from the end of a collection of infinite count
 (`Last(Range(1, ∞))` — there is no last element), or any position of a
@@ -1007,7 +855,7 @@ throw-friendly than this model proposes, in two distinct ways:
   `ErrorCode`, so an engine fault is never disguised as a user mistake and
   a bug report can be traced without re-running the crash
   (`handlerThrowToErrorValue`, `boxed-function.ts`; pinned in
-  `test/compute-engine/runtime-conformance.test.ts`).
+  `test/compute-engine/evaluation/runtime-conformance.test.ts`).
 - **A set of language-level contractual throws exists and is
   test-pinned**: the `Assign` redefinition discipline, a predicate returning a
   non-boolean (`Count`/`Filter`), a
@@ -1087,30 +935,14 @@ re-check whenever new evidence settles.
    (`Mod(1, 0)` — a false `definedWhen` condition, in §4's terms), not
    for violated preconditions — an invalid option value, a dimension
    mismatch, an ill-formed index kind are contract violations (`requires`
-   conditions, §4) and belong to rules 1/6. The marker is a function of the
-   declared result type: `NaN` when the result type is numeric
-   (`Mod(1, 0) → NaN` on the exact route and under `.N()`, §1), `Missing` when it is a settled non-numeric type
-   (a comparison with it is `False` since the user decision of 2026-11-02,
-   where Kleene semantics carried it through comparisons before; discharged
-   by `IsMissing`/`Coalesce`), the union of the two when it is
-   indeterminate. This is conceptually the same `marker(T)` rule the
-   collections layer implements (`markerType()`/`withMarker()`,
-   `src/compute-engine/library/collections.ts`), though the current
-   helper is coarser than the concept — it answers `number` where the
-   sharp answer would be `nan` (§5). There is one primitive quiet datum —
-   `Missing` — and `NaN` is `Missing` absorbed into a numeric domain (the
-   2026-07-24 absence ruling: `Sin(Missing) → NaN`); the quiet channel
-   always speaks the codomain's own vocabulary. Quiet, no provenance. In
-   one sentence against rule 1: an `Error` answers an ill-formed
-   question; `marker(S)` answers a well-formed question that has no
-   answer.
+   conditions, §4) and belong to rules 1/6. For example, `Mod(1, 0)` is
+   `NaN`. An operation consuming an existing marker follows §3 instead.
+   `Sin(Missing)` is `Missing`.
 
-5. **Absent element or out-of-band access** — the operation is
-   *well-formed* but there is nothing at the place it points to: an index
-   out of range, a key not present, an empty collection's first element.
-   This is the access instance of rule 4: the marker is computed from the
-   element type of the access — `NaN` for numeric elements, `Missing`
-   otherwise. Never `Nothing`, never an `Error`.
+5. **Absent element or out-of-band access.** Apply the
+   [selection rules](#missing-is-a-result-only--user-decision-of-2026-11-02)
+   to an index out of range, a key with no entry or the first element of
+   an empty collection.
 
 6. **Runtime contract violations** — return an `Error` from evaluation.
    The line against rules 4/5: the marker applies when the operation is
@@ -1166,15 +998,10 @@ value is an `Error`, such as `numberFrom("bad")`.
 An operator that is made to inspect errors (`IsError`, `Type`, `Match`) is the
 one exception: it receives the error as a value.
 
-**A declared type does not mention errors, because any value can be one.** A type
-describes the successful values, and `error` is implicit in it, as `missing` is
-(§4). So a value with a failed part fits a declared type when its good parts fit,
-as `list<string>` already takes `["a", Missing]`. This is the same for a variable,
-a parameter and a field. `[1, err]` fits `list<number>` and does not fit
-`list<string>` or `integer`. `(1, err)` fits `tuple<number, number>` and does not
-fit `tuple<string, number>`. A list with no good element fits every list type.
-The subtype relation stays strict: `error` is not a subtype of `number`, as
-`missing` is not.
+[A declared type checks the successful parts](TYPE-SYSTEM.md#what-a-type-says).
+For example, `(1, err)` fits `tuple<number, number>` and fails the check
+against `tuple<string, number>`. A call that stops on an error preserves
+the original diagnostic.
 
 **An assignment stores the value, also when the value is an error.** (User
 decision of 2026-12-28.) To assign is to store, not to use. After `let x: number = err`,
@@ -1512,55 +1339,19 @@ Aggregates propagate it (`Max(1, NaN, 3) → NaN`) and absence-discharge
 operators treat it as absent (`IsMissing(NaN) → True`) — with the
 information loss stated in §1.
 
-**`Missing` makes a comparison `False`** (`Less(Missing, 1) → False`; user
-decision of 2026-11-02, two-valued comparisons; from 2026-07-24 to
-2026-11-02 it propagated by Kleene, `Less(Missing, 1) → Missing`, and an
-`If` or a `Which` on an absent condition was a catchable error
-expression, the absent-condition error) and preserves positional slots. It
-does not omit a key during record or dictionary construction (§1, user
-decision of 2026-11-07).
-In a *numeric* slot, `Missing` is
-normalized to `NaN` at the boundary (numeric domains absorb absence, per
-§1), so numeric operators never need a `missing` arm; a `| missing` arm
-survives only on data/object-domain results. (Superseded by "`Missing`
-is a result only", 2026-11-02: an operator over `Missing` gives
-`Missing`.)
+**An operation that propagates `Missing` returns `Missing`.** This includes
+numeric arithmetic. `Missing + 1` is `Missing`. The rules for producing
+an absent value in a selection are [separate](#missing-is-a-result-only--user-decision-of-2026-11-02).
+Comparisons with an absent operand follow the
+[two-valued rule](#a-comparison-is-two-valued--user-decision-of-2026-11-02).
+`Equal([1, Missing], [1, Missing])` is `False` and
+`Equal([1, Missing], 1)` gives `[True, False]`. A comparison that depends
+on a symbol with no value can still be undecided.
 
-The comparisons are the exception. The decision of 2026-11-02 ("A
-comparison is two-valued", above) replaced the earlier rule: with
-`w: number | missing` holding `Missing`, `w > 0` is `False` and
-`If(w > 0, 1, 0)` is `0`. From 2026-10-23 (ROADMAP CE-93) to that
-decision, a comparison with an absent operand was `Missing`, in a numeric
-slot too: `w > 0` was `Missing` (typed `boolean | missing`) and
-`If(w > 0, 1, 0)` had no value. A `NaN` is a value, and a comparison with
-it keeps the IEEE answer. In compiled code a comparison with an absent operand is
-unspecified (decision of 2026-11-01, §6): the `javascript`
-target gives the IEEE answer for the absent object the host passes
-(`undefined > 0` is `false`), the GPU targets have only `NaN` and give the
-IEEE answer too. A program that must know whether `w` is absent asks
-`IsMissing(w)`, not `IsMissing(w > 0)`.
+An explicit tuple preserves every coordinate. `(Missing, Missing)` has
+two positions and is present. `Zip` preserves row and coordinate alignment.
 
-The normalization is to the marker of the CODOMAIN, exactly as rule 4 of §2
-states. The codomain is read off the type of the application itself, with
-its `missing` arm stripped, not off the operator's declared result: the
-answer is `NaN` when that type is a subtype of `number`, and `Missing` when
-it is a point, a collection, or any type that is not provably numeric. An
-absent addend or an absent factor beside a tuple makes the whole point
-absent under the mathematical-point arithmetic contract. Explicit data-tuple
-construction has a different rule: it preserves every coordinate, including
-`Nothing`, `Missing` and `Undefined`. `(Missing, Missing)` is a present pair,
-not `Missing`; indexing it returns a missing coordinate, and its count is two.
-A user function that explicitly rebuilds a tuple from the coordinates of an
-absent point therefore returns a present tuple of missing coordinates.
-`Zip` follows the same construction rule, preserving row and coordinate
-alignment even when every coordinate of a row is missing.
-For example, with `P` declared `list<tuple<number, number, number>>`
-and holding two points, the out-of-range access `P[0]` is `Missing`, so
-`2 · P[0]` is `Missing` — an absent point scaled is an absent point — and
-`2 · P[0] + (1, 1, 1)` is `Missing` in turn. It was the scalar `NaN`
-before, which then failed against the point operand with an
-`incompatible-type` error. An all-numeric absence is unaffected:
-`2 · Missing` is still `NaN`. One boxing-time exception,
+One boxing-time exception,
 ruled 2026-09-09: a big-operator bound WRITTEN as the literal `NaN` or the
 symbol `Missing` (`Sum(x, (x, NaN, 3))`) is a program defect and is
 rejected at boxing with a type error, like a string bound; a bound that only
@@ -1581,96 +1372,6 @@ erasing an explicitly constructed data tuple.
 and in a lazy view. An aggregate or a statistic does not skip a `Nothing`
 element: it gives the `incompatible-type` error (`Mean([1, Nothing, 3])`).
 
-**`Undefined` in a numeric slot takes the same route as `Missing`** (ruled
-2026-09-21; superseded by "`Missing` is a result only", 2026-11-02:
-`Undefined` is not an absent value). The `Undefined` symbol names a value that does not exist. When
-it reaches a numeric slot of an operator whose missing behavior is
-`propagate`, the absence gate normalizes it to the codomain's marker exactly
-as it normalizes `Missing`: `Cos(Undefined)` is `NaN` under `evaluate()` and
-under `.N()`, `Undefined + 1` is `NaN`, and an `Undefined` cell of a list
-under a broadcast head is `NaN` at that position. This closes the gap with
-the compiled lanes, which already answered `NaN` for the same input, and with
-the `Add` fold, which already read `Undefined` as `NaN`. A bare `Undefined`
-still evaluates to itself and its declared type is still `unknown`. That is
-a current representation mismatch to address during the inference-marker
-migration: known absence must not be hidden as merely unresolved type
-information. The numeric gate and its async twin share `isAbsentScalarSymbol`
-(`src/compute-engine/boxed-expression/validate.ts`).
-
-**The operators that OWN their absence semantics read `Undefined` as absent
-too** (ruled 2026-09-22, extending the rule above). When an operator declared
-`missingBehavior: 'handle'` reads a `Missing` element or operand as absent, an
-`Undefined` element or operand is absent in the same way, and answers the
-same: `Mean([1, Undefined, 3])` is `NaN`, as `Mean([1, Missing, 3])` is; so
-are `Median`, the variance family, `Max`/`Min`, `Quantile` and `Covariance`.
-`IsMissing(Undefined)` is `True`, `Coalesce(Undefined, 2)` is `2`, a chained
-`At` absorbs an `Undefined` base or index, and `Count`/`Tally` treat an
-`Undefined` cell exactly as a `Missing` one (both count it — neither erases a
-position). Until this ruling those operators read `Undefined` as an ordinary
-value, so `Mean([1, Undefined, 3])` stayed symbolic. Arithmetic consumers use
-`isAbsentValue` (`src/compute-engine/boxed-expression/type-guards.ts`). The
-explicit checks and fallbacks use `isMissingValue`, which includes `NaN`. Both share `isAbsentSymbol` with the numeric gate's
-`isAbsentScalarSymbol`; the symbol test recognizes `Missing` and `Undefined`.
-
-SUPERSEDED 2026-11-02 (two-valued comparisons, above): a comparison and a
-connective read `Missing` and `Undefined` alike as an absent value, which
-makes a comparison `False` and which a connective reads as `False`; the
-paragraph below is the rule before that decision.
-
-Two families are deliberately NOT covered, because their scalar arm reads the
-`Missing` symbol BY NAME on a separate Kleene route rather than through that
-predicate: the relational operators (`Equal`, `Less`, …) and the boolean
-connectives (`And`, `Or`, `Not`). `Equal(Undefined, 1)` is still `False` where
-`Equal(Missing, 1)` is `Missing`, and `And(Undefined, True)` answers
-`Undefined` where `And(Missing, True)` answers `Missing`. The
-whole-collection comparison of the next section is an exception inside that
-family: it tests the cells with `isAbsentScalarSymbol`
-(`absentCollectionComparison`, `library/relational-operator.ts`), so
-`Equal([1, Undefined], [1, Undefined])` already answered `Missing` at the
-2026-09-21 ruling. Its element-wise sibling does not — `Equal([1, Undefined], 1)`
-is `[True, False]` where `Equal([1, Missing], 1)` is `[True, Missing]`.
-
-**The two symbols that name an absent datum — `Missing` and `Undefined` — are
-read alike by the comparison operators, by the logical connectives, and by the
-handlers that own their absence semantics** (user ruling of 2026-09-22).
-`Equal(Undefined, 1)` is `Missing`, `Not(Undefined)` is `Missing`,
-`First(Undefined)` is `Missing`, and `Distance(Undefined, (1, 1))` is `NaN` —
-each the answer the same expression gives for `Missing`. Since the user
-decision of 2026-11-02 (two-valued comparisons, above) the two symbols are
-still read alike, but `Equal(Undefined, 1)` is `False` and `Not(Undefined)`
-is `True`, as for `Missing`.
-
-**A comparison of two COLLECTIONS asks about the collections as a whole, and
-one element pair with no answer leaves that whole question unanswered** (user
-ruling of 2026-09-21). `Equal` and `NotEqual` then answer the marker of this
-section — `Missing` in the interpreter; in compiled code the answer is
-unspecified (§6), `NaN` as of 2026-11-01 — and never a confident truth. An absent cell (`Missing` or `Undefined`) on either side is
-what makes a pair undecided: the cell can stand for any value, so no walk of
-the cells that ARE there can tell whether the two collections hold the same
-values. The rule holds even when another pair is decidedly unequal:
-`Equal([1, Missing, 3], [2, Missing, 3])` answers `Missing`, not `False`, and
-the compiled kernel answers `NaN`, not `false`. `NotEqual` answers the same
-marker, because a question with no answer has no answer under negation
-either. Three shapes stay decided: a length mismatch is `False`, since no
-value an absent cell could hold makes 2 elements equal 3; a cell pair of
-different shape — a nested list against a scalar — is `False` whatever the
-cells hold; and a pair left undecided by FREE VARIABLES is not absence, so
-`Equal([x], [y])` stays inert, exactly as the scalar `x = y` does, which keeps
-a list equation usable as an equation. This is the whole-collection shape
-only: the element-wise shape, a collection against a scalar
-(`Equal([1, Missing], 1)`), still marks exactly the absent POSITIONS and
-answers `[True, Missing]`. Branching on the marker takes no arm, not the else
-arm and not the absent-condition error, because the marker reports an
-undecided COMPARISON, not absent condition data:
-`Which(Equal([1, Missing], [1, Missing]), 1, True, 0)` answers `Missing`, and
-the compiled kernel answers `NaN`, the same answer a condition resting on a
-`NaN` operand already gives. The marker passes through `Not`, `And` and `Or`
-by the ordinary Kleene table, so a settling sibling still decides the branch.
-SUPERSEDED 2026-11-02 (two-valued comparisons, above): such a comparison is
-`False` (`NotEqual`: `True`), the element-wise form answers `[True,
-False]`, and the `Which` takes its default arm, `0`. The compiled kernel
-still answers `NaN` for an absent cell, a value that is not specified.
-
 **A WRITTEN absence symbol lowers to the target's object-domain null** —
 `undefined` on JavaScript, and the target's numeric marker where there is no
 object axis (the shader targets, the interval target). It is
@@ -1680,41 +1381,23 @@ numeric marker, because the whole-collection rule above must keep an absent
 cell distinct from a `NaN` one, and each target's numeric absence test
 therefore reads the object null as absent too (2026-09-22).
 
-**Compiled arithmetic over an absent INPUT or an absent OBJECT is
-unspecified** (decision of 2026-11-01, §6; it replaces the decisions of
-2026-09-27 and 2026-10-25, ROADMAP CE-395). With `p: number | missing`
-passed as `undefined`, JavaScript's `p + 1` is `NaN`. Arithmetic whose operand is an absent point,
-tuple or list (`2·P\{c\}`, `P\{c\} + Q`, `L\{c\} + 1`) gives the target's own
-value (`undefined`, `NaN`, a `TypeError`). A host that needs a value there
-writes `Coalesce(p, 0) + 1`, or declares `p: number` and passes a number.
-The interpreter still answers `NaN` for `Missing + 1` and `Missing` for an
-absent point in a point operation, as its own propagation.
+For compiled operations on absent inputs see the
+[compiled code caveats](COMPILATION-MODEL.md#caveats-of-compiled-code).
+Use `Coalesce(p, 0) + 1` to supply a value before arithmetic.
 
-**Absent values in collection operators: five rules** (user decisions of
-2026-09-26; the design record with the precedent for each rule is
-`docs/plans/2026-09-26-absent-values-in-collection-operators.md`; the tests are
-`test/compute-engine/collections-absent.test.ts`). "Absent cell" means an
-element that is `NaN`, `Missing` or `Undefined`; "absent collection" means the
-whole operand is `Missing` or `Undefined`. The rules rest on the two notions of
-"same" the engine already keeps apart: structural identity (`Same`, `isSame`),
-under which a marker is the same as itself, and value equality (`Equal`), under
-which `NaN` equals nothing and `Missing` compared with anything is `Missing`.
+**Absent values in collection operators** follow the same rules as other
+values. See `test/compute-engine/collections/collections-absent.test.ts`.
 
 - **A. Positional operators keep an absent cell in place.** `Length`, `Count`
   of a collection, `Join`, `Append`, `Insert`, `Reverse`, `Take`, `Drop`,
   `Zip`, `Sort`, `Unique`, `Tally`, `Map`, `At`, `First`, `Last`. An absent
   cell is a position like any other: `Length([1, Missing, 3])` is `3`,
   `Append([1], Missing)` is `[1, Missing]`, `Sort` puts absent cells last,
-  `Unique` and `Set` keep one absent cell (by structural identity, so
-  `Unique([Missing, Undefined])` keeps both), and `Map` applies the function
-  to the cell, which answers by its own absence rule (`Map(x ↦ 2x, [1,
-  Missing, 3])` is `[2, NaN, 6]`, typed `list<number>`). Only an explicit
-  removal shortens a collection: a `Filter` on `IsMissing`.
-- **B. Aggregates propagate.** `Sum`, `Product`, `Mean`, `Median`, `Max`,
-  `Min`, the variance family, `Quantile`, `Reduce`: one absent cell makes the
-  aggregate the marker of its codomain, `NaN`. The empty collection answers
-  the identity (`Sum([])` is `0`), not a marker. Skipping is opt-in, by
-  removing the cells first.
+  `Unique` and `Set` keep one occurrence of each distinct marker.
+  `Map(x ↦ 2x, [1, Missing, 3])` gives `[2, Missing, 6]`.
+- **B. Aggregates propagate.** A failed element takes precedence over
+  `Missing`, which takes precedence over `NaN`. `Sum([])` is still `0`.
+  To skip absent elements, filter them out first.
 - **C. Search is structural: a marker is found where the same marker sits.**
   `Contains`, `IndexOf`, `Element`, `NotElement`, `Count(xs, value)` compare
   by structural identity, the notion `Unique`, `Set` and `Tally` use.
@@ -1723,44 +1406,18 @@ which `NaN` equals nothing and `Missing` compared with anything is `Missing`.
   same marker, so the other cells decide every other answer:
   `Contains([Missing, 5], 5)` is `True`, `Contains([1, Missing], 5)` is
   `False`, and `IndexOf([1, NaN], Missing)` is `0`. A search never answers a
-  marker, except for an absent collection (rule E). The needle is read as a
-  VALUE, so a needle that evaluates to `NaN` (a restricted number whose
-  condition failed) is found where `NaN` sits, and a needle that evaluates to
-  `Missing` (a `Which` with no selected branch) is not. This is the majority
-  precedent for container membership (JavaScript `includes`, R `match`,
-  Julia `isequal`, Mathematica `Position`, Python `in`); it replaces the
-  unpublished rule of the same day under which a marker was never found.
-  Membership and comparison are different questions: `NaN = NaN` stays
-  `False` and `Equal([1, Missing], [1, 5])` stays `False` (it was `Missing`
-  before the user decision of 2026-11-02, two-valued comparisons).
-  A search waits while an expression that is not known yet can change its answer
-  (`ARCHITECTURE.md`, "An early answer holds later").
-- **D. Selection keeps only a decided `True`; the quantifiers are
-  two-valued.** (Amended by the user decision of 2026-11-02, two-valued
-  comparisons: a comparison with an absent cell is `False`, and `Any` and
-  `All` read an absent answer as `False`, so `Any([1, Missing], x ↦ x > 2)`
-  and `All([1, Missing, 3], x ↦ x > 0)` are `False`; over an absent
-  collection both are `False` too, `Any(Missing, p)` and `All(Missing, p)`.
-  The Kleene reading of an absent answer in the text below is the rule of
-  2026-09-26, SUPERSEDED 2026-11-02.)
-  The predicate is applied to each cell, and a comparison answers `Missing`
-  for a `Missing`/`Undefined` cell (Kleene) and `False` for a `NaN` cell
-  (IEEE). `Filter`, `Count(xs, p)`, `CountIf`, `Position`, `IndexWhere` and
-  `Find` read a `Missing` answer as "not selected": `Filter([1, Missing, 3],
-  x ↦ x > 0)` is `[1, 3]` and `Count([1, Missing, 3], x ↦ x > 0)` is `2`,
-  the rule of a database `WHERE` clause; `Partition` puts such a cell in the
-  false group. `Any` and `All` combine the answers by the Kleene table of
-  `Or` and `And`: `Any([1, Missing, 3], x ↦ x > 2)` is `True`, `Any([1,
-  Missing], x ↦ x > 2)` is `Missing`, `All([1, Missing, 3], x ↦ x > 0)` is
-  `Missing`, `All([1, Missing, -1], x ↦ x > 0)` is `False`. A symbolic answer
-  (`x > n` with `n` free) still keeps a quantifier inert, because evidence may
-  still arrive. A predicate that answers `True` on the marker selects it
-  (`Filter(xs, IsMissing)`), which is how the markers are located. The
-  implementation is `selectionVerdict` and `quantifierWalk` in
-  `src/compute-engine/library/collections.ts`. Before this rule `Count` threw
-  and `Filter` returned its error message as a value on an absent cell.
+  marker, except for an absent collection (rule E). The search reads the
+  needle as a value. A computed `Missing` matches `Missing`, a computed
+  `NaN` matches `NaN`. Equality asks a different question. `NaN = NaN`
+  and `Equal([1, Missing], [1, 5])` both give `False`.
+- **D. A predicate selects a cell when it returns true.** An absent
+  predicate result counts as false. `Filter([1, Missing, 3], x ↦ x > 0)`
+  gives `[1, 3]`, and `All([1, Missing, 3], x ↦ x > 0)` is false.
+  A predicate can select the marker itself, as in `Filter(xs, IsMissing)`.
+  An undecided predicate in a pure filter leaves the selection pending.
+  See [An early answer holds later](../ARCHITECTURE.md#an-early-answer-holds-later).
 - **E. An absent collection makes the whole result absent** (ruled
-  2026-09-26, above): `Length(Missing)`, `IndexOf(Missing, 3)` and
+  2026-09-26): `Length(Missing)`, `IndexOf(Missing, 3)` and
   `Reverse(Missing)` are `Missing`. A boolean predicate is the exception
   since the user decision of 2026-11-02 (two-valued comparisons, above):
   `Contains(Missing, 3)`, `Element(3, Missing)` and `IsEmpty(Missing)` are
@@ -1769,62 +1426,25 @@ which `NaN` equals nothing and `Missing` compared with anything is `Missing`.
   the same `incompatible-type` error as `Length(5)`, and `Join([1], NaN)`
   lifts the scalar to `[1, NaN]`.
 
-On the compiled routes, `Contains`, `IndexOf` and `Any` have no lowering and
-decline, so the interpreter applies rules C and D to them
-(`src/compute-engine/compilation/ir/README.md`, "Lists", lists the list
-operators that compile).
+For target support see the [compiler model](COMPILATION-MODEL.md).
+The default propagation policy for numeric and collection parameters is
+`signatureParamsPropagateAbsence()` in `boxed-operator-definition.ts`.
+A search tests its needle as a value. For instance, a needle that is a
+restriction with an undecided condition can still become `NaN`, so a
+search whose result depends on that condition waits.
 
-**A collection whose elements may be absent is admitted where a collection of
-present values is expected** (user decision of 2026-10-07). A dictionary lookup
-or an index with a computed key is typed `T | missing`, so a `Map` over such
-reads is typed `list<T | missing>`, even when every element exists. One value
-typed `T | missing` is admitted at a parameter that expects `T`, and the
-operator checks the value at run time: with `xs = ["a", "b"]`,
-`ToUpperCase(xs[3])` is accepted when the call is boxed, and evaluates to the
-error "expected `character | string`, got `missing`". A collection of such
-values is now admitted in the same way. At a parameter whose type is a
-collection kind (list, set, collection, indexed collection, dictionary,
-record) or a tuple, an operand whose element types, tuple components, dictionary values or
-record fields have a `missing` member is admitted when the operand, with every
-`missing` member removed, fits the parameter. "Fits" is the test for any other
-collection operand: a subtype of the parameter, or not refuted by the deferred
-collection test. So `list<missing | string>` is admitted at
-`collection<character | string>` and at `list<string>`, `list<integer |
-missing>` at `collection<number>`, and a symbol declared
-`collection<string | missing>` at `collection<string | character>`, while
-`list<string>` is still refused at `collection<integer>`. The rule reads the
-type of the operand, not where the type came from.
-The subtype relation keeps the written element constraint:
-`list<missing | string>` is not a subtype of `collection<string>`, and
-the admission is made by argument validation alone
-(`absentElementsMatchParam`, `boxed-expression/validate.ts`). Bare `list`, `set`,
-`dictionary`, `collection`, and `indexed_collection`
-now admit unrestricted contents, just like their explicit `<any>` forms.
-Bare tuple and record likewise cover their entire families. Explicit content
-contracts such as `list<string>` or `list<expression>` retain their restrictions;
-a missing whole list is still different from a list containing missing cells.
-The inference-marker role of `unknown` is implemented (2026-10-21).
-The current `NaN`-to-`Missing` repair in `boxed-expression/validate.ts`
-applies only within nested `List` expressions, not to record/dictionary
-values.
-
-A collection containing only missing data is not universally refused.
-`Map(x ↦ x + 10, [Missing, Missing])` is accepted and yields `[NaN, NaN]`;
-a text consumer such as `StringJoin` refuses an all-missing collection.
-Acceptance depends on the operation's argument policy, not just the fact
-that the element type is `missing`. The transform for deferred checking
-strips `missing` from a scalar operand (`stripMissingFromType`, through
-`stripMissingFromElements` in `src/common/type/utils.ts`), so the scalar case
-and the collection case cannot give different types.
+**Admission of a collection** tests its successful elements.
+`list<missing | string>` as an inferred type can supply a `list<string>`
+parameter even though the former is not a subtype of the latter. See
+`absentElementsMatchParam` in `boxed-expression/validate.ts`.
 
 At run time, the operator that reads an absent element decides, by the rules
 above and by its `missingBehavior`. A text operator answers the error a scalar
 absent operand gets, and the error names the element: `StringJoin(["a",
 Missing, "b"])` and `Trim("xax", ["x", Missing])` are "expected `character |
-string`, got `missing`" at `Missing` (an `Undefined` element is absent too,
-because a list types it as a `missing` cell). An aggregate answers `NaN` (rule
-B), a positional operator keeps the cell (rule A), and a selection skips it
-(rule D). In Epsil, `stringJoin(map(i => xs[i], [1, 2]), "")` is `"ab"` with no
+string`, got `missing`" at `Missing`. An aggregate propagates the marker, a
+positional operator keeps the cell, and a selection tests the predicate.
+In Epsil, `stringJoin(map(i => xs[i], [1, 2]), "")` is `"ab"` with no
 diagnostic, and with the indices `[1, 3]` the static check accepts the program
 and the run answers that error. The `??` operator at the element
 (`xs[i] ?? ""`) is still the way to supply a fallback instead.
@@ -2002,34 +1622,10 @@ is mandatory:
    as a declared predicate, or as a check inside the handler routed to
    the matching channel.
 
-**Replaced: a declared type as a contract on every value, absent values
-included.** (Decision P1 of 2026-10-21,
-`docs/plans/2026-10-21-presence-contracts-and-assertion.md`.) A declared type is
-a contract on the successful values. Since 2026-11-02 a declared name takes
-`Missing`, and since 2026-12-28 the rule includes errors (§3). What follows is the
-history of the decision. Its statements about `NaN` still hold. From 2026-09-09 to 2026-10-21 an assignment removed the
-value's `missing` member before the subtype test, so `ce.declare("s",
-"string")` followed by `ce.assign("s", Missing)` bound, and `s` reported
-`string` while evaluating to `Missing`; the rule had been written for a
-restricted value `3 {a > 0}`, which then typed `integer | missing`. Since the
-decision of 2026-09-25 a numeric restriction masks to `NaN` and types
-`integer | nan`, which `number` admits with no strip, so the strip admitted
-exactly what a contract should refuse: the bare markers `Missing` and
-`Undefined`, and a restricted non-numeric value such as `(1, 2) {a > 0}`
-(typed `missing | tuple<integer, integer>`). Now the value is checked as it
-is: `s: string` refuses `Missing` and `Undefined` as it refuses `5`; a
-declared element contract is checked too (`xs: list<string>` refuses `["a",
-Missing]`, decision P1b); `string | missing`, `any`, and a refining
-declaration (`list`, `list<unknown>`) admit absence; a `number` declaration
-admits `NaN`, while `real`, `integer` and `complex` hold finite values and
-refuse it (`real | nan` admits it). The Epsil static check (`declaredTypeMismatch`,
-`static-diagnostics.ts`), the Epsil run time and the engine's assignment
-route (`matchesDeclaredTypeAxes`, `effects-inference.ts`) agree. The reader
-of a declared symbol can trust the declaration; an inferred type keeps its
-`T | missing` member as before. The assumption check still asks what a value
-is when it is present (`presentedValueType`), because an assumption is a
-constraint on the present value. Pinned by
-`test/compute-engine/declared-contract-presence.test.ts`.
+### Absent arguments
+
+[Declared types and absence](TYPE-SYSTEM.md#declared-types-and-absence)
+covers storage. These rules describe what happens at a call.
 
 **An absent argument at a library parameter that excludes absence is refused
 — decided 2026-10-21 (decision P2).** The resolved absence behavior of an
@@ -2041,7 +1637,7 @@ from `ToCNF`). Now `refusesAbsentOperandAt(i)` gives one default: an absent
 scalar operand at a position whose declared parameter type excludes absence
 and is read as data (not a number, a collection, a function, `expression`,
 `symbol`, `any` or `unknown`) is an `incompatible-type` error naming the
-parameter, the answer a user function gives for the same argument. A
+parameter. A
 declared `handle`, a resolved `propagate`, an operator that holds its
 operands (`lazy`, a hold class other than `evaluate`) and a function literal
 are exempt. An expression transformer (`Expand`, `ExpandAll`,
@@ -2051,60 +1647,25 @@ its operand but gives the same error itself when the operand it reduced
 (`reduceTransformerOperand`) has the static type `missing`
 (`absentTransformerOperandError`, `boxed-expression/utils.ts`; CE-70):
 `Expand(At(["a", "b"], 5))` is refused. The operand is not evaluated, so an
-operand absent only by its value is given back. The Epsil static check
-reports a possibly absent argument at
-such a parameter, as it does at a `function`'s annotated parameter
-(decision P3), and narrows a symbol an `isMissing` guard proves present
-(`presence-narrowing.ts`). The presence assertion `x?!` (`AssertPresent`,
-`library/core.ts`) is the third discharge beside `??` and a guard: the value
-when present, an `expected-present` error when absent (decision P4). Pinned
-by `test/compute-engine/absent-argument-library-default.test.ts`,
-`test/compute-engine/assert-present.test.ts` and
-`test/epsil/presence-narrowing.test.ts`.
+operand absent only by its value is given back.
+A caller can use a guard, `??` or the presence assertion `x?!`.
+See `test/compute-engine/evaluation/absent-argument-library-default.test.ts`.
 
-**An absent argument at an annotated parameter of a function literal —
-RULED 2026-09-30.** A function literal with at least one annotated
-parameter (an Epsil `function`, a lambda `(p: T) ↦ …`) checks each
-argument against the annotation when it is applied. It does not use the
-`missingBehavior` policy of a library operator: before this ruling, such a
-function whose parameters were all numeric or collections resolved to
-`propagate` and answered the absence marker without running its body,
-while the same function declared through `ce.declare` with a signature
-answered an error. The rule, for the value bound to one parameter:
+**User functions.** Bind `Missing` at any parameter, including a typed
+parameter. Check the successful parts of a structured argument. A direct
+error still stops the call. A literal clause requires its literal, so
+with `f(0) = 1` and `f(x: real) = 7`, `f(Missing)` gives 7. The body
+runs with all its effects. To prevent a call on absence, guard the call
+or assert presence at the argument. A supplied value never triggers a
+default. A point of `NaN` coordinates is still a point.
 
-- annotated with a type that has no `missing` member (a point, a list, a
-  string): an absent value is an `incompatible-type` error.
-  `f(p: tuple<number, number>) = p[1] + 1` answers
-  `Error(ErrorCode("incompatible-type", "tuple<number, number>", "missing"), "Missing")`
-  for `f(Missing)`;
-- annotated with a numeric type (`number`, `integer`, `real`): the absent
-  value is read as `NaN`, the marker of a numeric domain (§3), and `NaN` is
-  accepted there (next ruling). `f(x: real) = x + 1` answers `NaN`;
-- annotated `T | missing`: the body receives the absent value;
-- not annotated: the body runs with the absent value, as it does for a
-  function with no annotation at all.
-
-The type of the call is the type of a success, with no `missing` member
-added for an argument that may be absent. At boxing the engine still
-admits an argument typed `missing | T` at a parameter annotated `T`
-(`enforcesParameterAnnotations`, `boxed-operator-definition.ts`): the
-value is usually present, and a LaTeX document has no notation to remove
-the absent case from `P[i]`, `First(xs)` or a restricted point. An
-argument typed `missing` alone (the literal `Missing`) is absent on every
-route and is refused at boxing. The Epsil static pre-pass is stricter and
-also reports the argument that may be absent (`refusesAbsentArgument`,
-`boxed-expression/validate.ts`), because an Epsil author can write
-`first(xs) ?? fallback`. What remains open for a declared scalar parameter
-on the declare-then-assign route is in `ROADMAP.md`.
-
-Compiled code does not follow this rule. A function applied to an absent
-value has no specified value in compiled code (`docs/COMPILATION-MODEL.md`,
-"Caveats of compiled code"), and the code does not test the argument: the
-run does not stop with an error that names the parameter. With `f` assigned
-`(p: tuple<real, real>) ↦ p[1] + 1` and `S` declared
-`tuple<real, real> | missing`, the compiled `f(S)` gives `null` on
-`javascript` for `S` absent, where the interpreter gives the
-`incompatible-type` error above.
+In particular a read past the end of a list of points can supply a point
+of `NaN` coordinates. See
+`test/compute-engine/binding/absent-argument-annotated-parameter.test.ts`.
+A result type describes successful values, and a potentially absent argument
+may be present at the call. A program cannot annotate a parameter with
+`T | missing`. Compiled code has its own
+[caveats for absent arguments](COMPILATION-MODEL.md#caveats-of-compiled-code).
 
 **A user function accepts `NaN` at a numeric parameter — RULED
 2026-09-30.** `NaN` is what a numeric computation answers when it has no
@@ -2135,31 +1696,14 @@ behavior) is unchanged. A
 number that is not `NaN` is checked as before (`1.5` at `integer` is
 refused), and library operators keep their own `NaN` policy.
 
-**A declared scalar parameter is checked against the evaluated argument —
-RULED 2026-09-30.** A function declared with
-`ce.declare(name, { signature })` and then assigned its body was checked at
-boxing only, against the static type of each argument. A NON-SCALAR
-declared type (a point, a list) is written on the stored literal and the
-application checks it; a scalar one is not written, because that would
-change how the body is canonicalized, so nothing checked the value: `f`
-declared `(integer) -> unknown` answered `2.5` for an argument whose value
-`1.5` is known only at evaluation, a declared `string` parameter received
-`Missing`, a declared `boolean` parameter received `5`. The evaluated
-arguments are now checked against the scalar parameter types of the
-declaration before the function is applied (`declaredScalarConformance`,
-`boxed-expression/boxed-function.ts`), and a value that does not fit is the
-`incompatible-type` error an Epsil `function` with the same annotation
-answers. A collection or a point at a scalar parameter is refused (the
-parameter is strict, P2 of `docs/plans/2026-11-28-parameter-binding-model.md`).
-Not checked here: a collection or a point at a parameter declared
-`broadcastable<T>` (the function is applied to each element, and each element
-is checked against `T`); a slot declared `unknown` or `any`; `NaN`, and an absent value, at a numeric
-parameter. An absent value at another scalar parameter is refused unless the
-declared type has a `missing` member.
+**Declared scalar parameters.** A signature supplied to `ce.declare`
+constrains the present value when the function runs, including a value
+unavailable when the call was boxed. A list or point fails a scalar
+check. A `broadcastable<T>` parameter checks each mapped item against
+`T`. Both forms bind `Missing` and use the numeric policy above.
+See `declaredScalarConformance` in `boxed-expression/boxed-function.ts`.
 
-**A symbolic argument whose type does not decide — RULED 2026-11-05.** This
-replaces the sentence "Not checked: a symbolic argument" of the 2026-09-30
-decision above. With `h` declared `(integer) -> integer` and assigned `k ↦ 2k`,
+**A symbolic argument whose type does not decide.** With `h` declared `(integer) -> integer` and assigned `k ↦ 2k`,
 and `m` with no value, `h(m)` gave `2m`. The result held no trace of the
 parameter type, so after `m := 1.5` its value was `3`, where `h(1.5)` is an
 `incompatible-type` error. The call now stays `h(m)` over its evaluated
@@ -2474,7 +2018,7 @@ describes: the `~oo` singleton is spelled `~oo` and is a member of the new
 `infinity` type.)
 
 Settled placement (ruled 2026-08-21, pinned in
-`test/compute-engine/non-finite-typing.test.ts`): `NaN` **and** `~oo`
+`test/compute-engine/types/numerics/non-finite-typing.test.ts`): `NaN` **and** `~oo`
 are admitted only by the top type `number`. Every carrier below `number`
 excludes both. `~oo` is *undirected* — a value counts as `~oo` exactly
 when its imaginary part is infinite; a directed infinite value (`∞ + i`,
@@ -2794,7 +2338,7 @@ answer and the fix landed. An entry with no FIXED date is still open.
   lambda design) now collapses to the error at the call, with the hop named
   after the function the user wrote (`bump` argument 1) — so an element-wise
   failure's cell is the error itself, still carrying its `ErrorBroadcast`
-  context. Pinned by `test/compute-engine/evaluation-time-error-bubbling.test.ts`
+  context. Pinned by `test/compute-engine/evaluation/evaluation-time-error-bubbling.test.ts`
   and the updated `broadcast-error-context.test.ts`.
   Since 2026-10-03 the anonymous application collapses the same way:
   `Apply((u: real) ↦ 7, "abc")` is the error `Error(incompatible-type, …)`,
@@ -2819,7 +2363,7 @@ answer and the fix landed. An entry with no FIXED date is still open.
   not match (a string or a boolean at a `real` parameter) is refused when
   the call is boxed, on all three routes, so the call is invalid and typed
   `error` before it is evaluated. Pinned by
-  `test/compute-engine/typed-function-literals.test.ts`.
+  `test/compute-engine/binding/typed-function-literals.test.ts`.
   On the two named routes, an assignment can later replace the function
   (`h := (u: real) ↦ 7`, or `f` declared `function` and then assigned), so
   that refusal states only what the name held when the call was boxed. The
@@ -2870,7 +2414,7 @@ answer and the fix landed. An entry with no FIXED date is still open.
   evaluated: with `alias = bob_S` (`(x, factor)`), the call
   `alias(x: 3, factor: 5)` evaluates to `bob_S(3, 5)`, and after
   `alias = other` (`(factor, x)`) to `other(5, 3)`. Pinned by
-  `test/compute-engine/call-follows-function-reassignment.test.ts`.
+  `test/compute-engine/binding/call-follows-function-reassignment.test.ts`.
 - **RULED and IMPLEMENTED 2026-09-03: `RuntimeError(code)` constructs an
   error value at run time.** A written `Error(…)` stays what §1 says it is —
   a static diagnostic node that invalidates its tree, so a function whose
@@ -2909,7 +2453,7 @@ answer and the fix landed. An entry with no FIXED date is still open.
   crossing a selecting operator or a collection literal — is the
   application's value; a frozen container or an undecided selection is
   returned as it is, with its diagnostic in place (`bodyResultValue`).
-  Pinned by `test/compute-engine/user-function-error-result.test.ts`. Still
+  Pinned by `test/compute-engine/evaluation/user-function-error-result.test.ts`. Still
   OPEN, and a ruling: a WRITTEN `Error(…)` in a function body makes the
   literal itself invalid (type `error`), so the declaration never takes
   effect — see `ROADMAP.md`, "a written `Error(…)` literal in a function
@@ -2932,7 +2476,7 @@ answer and the fix landed. An entry with no FIXED date is still open.
   (it answered `singular at 0`); the GPU preambles propagate through an
   arithmetic carrier (`0.5 + 0.0 * x` on the fall-through arm — `isnan`
   is unreliable under fast-math, so shader NaN answers stay best-effort
-  by design). Conformed pin in `test/compute-engine/error-model.test.ts`.
+  by design). Conformed pin in `test/compute-engine/evaluation/error-model.test.ts`.
 - **RULED 2026-08-28 (pole encoding): a float-only compile target answers
   the IEEE `Infinity` where the interpreter answers `~oo`** — the float
   projection keeps the magnitude and drops the direction `~oo` never had,
@@ -3060,226 +2604,22 @@ document's history):
   positivity test, so no negative integer is composite either. Recorded in
   `isPrime` (`src/compute-engine/boxed-expression/predicates.ts`) and
   pinned on all three routes in the conformance suite.
-- **RULED 2026-08-27: a selection with no selected branch answers
-  `Missing`** — unconditionally, not the type-directed marker of the
-  arms. `Which()` (and `Which` where every guard is `False` or
-  `Undefined`) and the else-less `If(False, x)` now both answer
-  `Missing`, the position-preserving absent datum; both operators' scalar
-  result types carry a `missing` arm exactly when no default clause
-  exists. Before the ruling the two control operators disagreed (measured
-  2026-08-26): `Which` answered `Undefined` — a fifth "no answer" citizen
-  invented locally before the absence ruling — and `If` answered
-  `Nothing`, the value of an empty block, which §1 forbids as a
-  failed-selection answer. Unchanged, deliberately: the masking
-  `Undefined` of the `When` restriction operator (plot consumers skip
-  masked points), decision 9's fall-through for an `Undefined` guard, and
-  the element-wise no-match cell (`NaN` for numeric cells — `Missing`
-  absorbed into a numeric domain, per the absence ruling). Pinned in the
-  conformance suite (`test/compute-engine/error-model.test.ts`).
-- **RULED 2026-09-09: the `When` restriction masks to `Missing` too, and
-  its type carries the `missing` arm.** This amends the exemption the
-  2026-08-27 ruling above made for `When`. `When(e, False)` — and
-  `When(e, Undefined)`, decision 9's fall-through — now answers `Missing`,
-  the position-preserving absent datum, where it answered the `Undefined`
-  symbol; the element-wise form masks each cell the same way
-  (`[10,20,30]{[1,2,3] > 2}` is `[Missing, Missing, 30]`). The reason the
-  exemption gave — "plot consumers skip masked points" — had no reader:
-  `Undefined` has no standing in §1 (its type is `unknown`), the engine's
-  only reader of it was the `Add` fold that turned it into `NaN`, Tycho's
-  masked-point test reads `Missing`, and plots take the mask from compiled
-  code, where every target already emitted `NaN`. The compiled lanes are
-  unchanged (amended 2026-09-27 for object values: an absent point, tuple
-  or list in compiled JavaScript arithmetic is `undefined`, see §3). The `When` type handler now answers `missing | T` for every
-  condition except the literal `True` symbol (the same shape a default-less
-  `Which` and the else-less `If` carry, Option A of the same day), and
-  `list<T | missing>` for a list-of-booleans condition — so a list holding a
-  masked cell no longer types as a full `vector<integer^3>`. Amended
-  2026-09-25 for a LIST value under a scalar condition (user decision): the
-  restriction stays ONE held `When` over the evaluated list while the
-  condition is undecided, `[1,2,3]{c}`, and its type is the list's own type
-  under the `missing` arm, `missing | vector<integer^3>`. The held form
-  presents its cells through the `When` collection handlers (`count`,
-  `each()`, `At`), but it is threaded WHOLE by every operator, never mapped
-  over cell by cell (it is not an indexed collection for the broadcast
-  machinery): `\sin([1,2,3]{c})` is `[sin 1, sin 2, sin 3]{c}`, `Missing`
-  once `c` fails. Before, the cells were copied into a `List` of `When`s,
-  `[1{c}, 2{c}, 3{c}]`, a value typed `list<integer | missing>` that the type
-  did not admit, and that re-evaluated to `[Missing, Missing, Missing]` once
-  `c` failed while a fresh evaluation — and the compiled code — answered
-  `Missing`. A LITERAL list of restricted cells, `[1{c}, 2{c}]`, is a
-  different value, typed `list<integer | missing>` and masked cell by cell;
-  where its length matters — the `vector` parameter of `Dot` and `Cross` —
-  the argument validation reads it from the value (`strippedMatchesParam`,
-  `boxed-expression/validate.ts`), so `Dot([1,2]{[0<t, t<0]}, [1,1])` is
-  accepted and `Dot([1, Missing], [1,1])` is `NaN`. An operator that reads
-  such a list while `c` is undecided keeps the two outcomes: `Sort([1{c}, 2{c}])`
-  is `Which(c, [1, 2], True, [NaN, NaN])`, so its value follows `c` as a new
-  evaluation does (CE-5147). When both outcomes are lists of one length, the
-  value is a list of conditional cells: `Reverse([1{c}, 2{c}])` is
-  `[2{c}, 1{c}]`. An operand that can be
-  absent as a whole AND cell by cell counts as both in `absorbOperandAbsence`
-  (`broadcast-lift-type.ts`).
-- **RULED 2026-09-25: a collection operator propagates absence.** An
-  operator with no declared `missingBehavior` propagates an absent operand
-  when every parameter of its signature is a number, a collection or a
-  function and at least one is a number or a collection
-  (`signatureParamsPropagateAbsence`, `boxed-operator-definition.ts`); before,
-  only an all-numeric signature did. So `Reverse(Missing)`, `Sort(Missing)`,
-  `Take(Missing, 1)`, `Zip(L, Missing)`, `Map(f, Missing)` and
-  `Filter(Missing, p)` answer `Missing`, the marker of a collection codomain,
-  where they were `incompatible-type` errors or stayed raw; `Length(Missing)`
-  and `Reduce(Missing, f, 0)` answer `NaN`, the marker of a number (`Length`
-  and `Reduce` declare the policy, their signatures having an `any` or
-  `value` parameter). The absence gate stands aside beside a collection
-  operand for a BROADCASTABLE operator only (`Add(Missing, matrix)` lands in
-  each cell); a collection operator computes on the whole operand, so an
-  absent one makes the whole answer absent. The collection-operand check of
-  the canonical handlers (`checkCollectionOperand`, `library/collections.ts`)
-  admits an absent symbol for the same reason. A restricted collection,
-  `[1,2]{c}`, is threaded whole by these operators (`threadsConditionals`):
-  `Reverse([1,2]{c})` is the held `Reverse([1,2]){c}`, a collection of the
-  present elements, `Missing` once `c` fails; read cell by cell it used to
-  materialize as a `Set`. Known consequence, not ruled: a numeric result
-  computed from a restricted list, `Length([1,2]{c})` or `Sum([1,2]{c})`, is
-  `2{c}` or `3{c}`, which masks to `Missing` (the `When` rule) while the same
-  expression evaluated fresh with `c` false gives the marker `NaN`; the same
-  holds for every numeric operator threaded over a scalar restriction
-  (`2·x{c}` is `2x{c}`, `2·Missing` is `NaN`).
-- **RULED 2026-09-25 (later the same day): a restriction masks to the
-  absence marker of its VALUE'S type.** `x{c}` with `c` false is `NaN` when
-  `x` is a number, and `Missing` when it is a point, a list, a string or a
-  value not provably numeric (`maskedValue`, `library/control-structures.ts`);
-  a masked numeric cell of a list mask is `NaN` too (`[10,20,30]{[1,2,3] > 2}`
-  is `[NaN, NaN, 30]`). Amended 2026-11-02 (selection rule, `docs/BROADCAST-MODEL.md`):
-  under a list of conditions, a masked point cell is a point whose
-  coordinates are `NaN` (`If([False, True], [(1, 2), (3, 4)])` is
-  `[(NaN, NaN), (3, 4)]`), a string is a static error, and a scalar
-  condition masks a list whole, to `Missing`. This amends the 2026-09-09 rule above, which masked
-  every value to `Missing`: that was the one place the engine spelled an
-  absent number as `Missing`, so `2·x{c}`, threaded to `2x{c}`, answered
-  `Missing` on the held route and `NaN` when evaluated fresh (`2·Missing`),
-  and `Length([1,2]{c})` answered `2{c}` → `Missing` against a fresh `NaN`.
-  One rule for absence, then: every operator answers the marker of its
-  codomain for an absent operand (§2 rule 4), and a restriction answers the
-  marker of its value. The type of a numeric restriction is its tier with a
-  `nan` arm and no `missing` arm, `integer | nan` for `1{c}` (it was
-  `integer | missing`); a list mask over numbers is `list<number>`. The
-  compiled code, which always emitted `NaN` for a masked number, is
-  unchanged. With it, a SCALAR restriction beside a collection or a point
-  operand of a broadcastable operator lands in each cell of the result
-  (`threadConditional`, `restrictCells`): `[1,2,3] + 2{c}` is
-  `[3{c}, 4{c}, 5{c}]` and `2{c}·(1,2)` is `(2{c}, 4{c})`, `NaN` cells once
-  `c` fails, as the fresh route answers; restricting the whole result made it
-  `Missing` on the held route. A restricted collection or point operand
-  (`[1,2]{c} + 1`, `P{c} + (1,1)`) still restricts the whole result, and
-  when both kinds meet under different conditions (`[1,2]{a>0} + 2{b>0}`)
-  the guards stay apart, `[3{b>0}, 4{b>0}]{a>0}`: the list is still one
-  restriction, `Missing` once `a` fails. The
-  read-back of a gated value at assignment (`restrictionValueType`,
-  `effects-inference.ts`) reads the held literal through the `nan`-armed
-  type and through a list mask. Not changed: a `Which` with no selected
-  clause and the else-less `If` still answer `Missing` for a number (the
-  no-selection ruling of 2026-08-27). Known consequence, not ruled: an
-  element read of an absent ROW, `At([[1,2]{c}, [3,4]], 1, 2)`, is `Missing`
-  when evaluated fresh (§3.C: an access into an absent collection is absent)
-  but `2{c}` on the held route, which masks to `NaN`. Consumers fixed
-  with it: the invisible-operator gates read an operand's type with the
-  absence marker stripped (`typeIgnoringAbsence`,
-  `boxed-expression/invisible-operator.ts`), so `2x{x>0}`, `t P{0 ≤ t ≤ 1}`
-  over a point list and `2 If(c, x)` over an undeclared `x` stay products
-  rather than becoming silent `Tuple`s. Found on the way and fixed with it:
-  the value-form else-less `If(c, t)` was refused by every compile target
-  ("wrong number of arguments") while the interpreter answered `Missing`;
-  it is now lowered as the one-clause `Which(c, t)` on every target, and
-  answers the codomain's absence marker (`NaN` for a number) when the
-  condition is false. A two-operand `If` whose arm is a STATEMENT keeps its
-  guard-statement reading (JavaScript statement-forms it; the other targets
-  decline it, each for a verified reason —
-  `test/compute-engine/compile-elseless-if-statement.test.ts`). Ruled the
-  same day, after the alignment: the compiled absent value of `Which`, `If`
-  and `When` follows ONE rule per target —
-  the object null (`undefined`) only when every arm is
-  provably not a number, `NaN` for a number and for an unknown type, since a
-  bare symbol arm is a number until proven otherwise and an object null there
-  would turn its arithmetic consumers into a host `TypeError`. Pinned in
-  the conformance suite and in `conditional-values.test.ts`.
-- **SUPERSEDED the same day — RULED 2026-09-26: searching for an absent
-  value means not found.** This entry is kept as history. It was reversed
-  later on 2026-09-26, before any release carried it, by rule C of §3,
-  "Absent values in collection operators": a search is structural, and a
-  marker IS found where the same marker sits (`IndexOf([1, NaN], NaN)` is
-  `2`, `Contains([NaN], NaN)` is `True`). The function this entry cites,
-  `isAbsentSearchedValue`, was deleted with the reversal. What survives of
-  this entry is the held undecided restriction (`Contains([1, 2], 2{c})`
-  stays unevaluated while `c` is not known) and the absent-collection rule.
-  The original text: When
-  the value that `Contains`, `IndexOf`, `Count`, `Element` or `NotElement`
-  searches for is absent, the answer is the "not found" answer of the
-  operator: `False` for `Contains` and `Element`, `0` for `IndexOf` and
-  `Count`, and `True` for `NotElement`. The searched value is absent when its
-  VALUE is `Missing`, `Undefined` or `NaN`: in a numeric domain `NaN` is the
-  absence marker (`Missing` absorbed into a number, §2), and an IEEE `NaN`
-  is equal to nothing, itself included. So a search never finds an absent
-  value, whatever the collection holds: `IndexOf([1, Missing], Missing)`,
-  `IndexOf([1, NaN], NaN)` and `Count([NaN, NaN], NaN)` are `0`,
-  `Contains([NaN], NaN)` and `Element(Missing, [1, Missing])` are `False`.
-  An absent or `NaN` element of the collection does not change the answer,
-  except that it cannot match. The test reads only the evaluated value
-  (`isAbsentSearchedValue`, `collection-utils.ts`), never the operand as
-  written, so a restricted number whose condition is false (`2{c}` is
-  `NaN`), a piecewise value with no selected clause, an `If` with an absent
-  branch, an element read of a restricted list (`First([5, 6]{c})`) and an
-  arithmetic result (`5{c} + 1`) all give the same answer, on every route:
-  held, fresh, `.N()` and compiled JavaScript. Amended the
-  same day: the first version of this rule found a `NaN` that was written as
-  `NaN` (`IndexOf([1, NaN], NaN)` was `2`) and decided the absence of a
-  `NaN` from the operand as written, which gave different answers for a
-  nested selection (interpreter against compiled code), for a value derived
-  from a restriction (fresh against held), and evaluated a random condition
-  a second time. A
-  searched value that holds a restriction, a piecewise value or an `If`
-  whose condition is not decided is not moved out of the application: the
-  application stays unevaluated and gives the correct answer once the
-  condition is decided either way. `Contains([1, 2], 2{c})` stays
-  `Contains([1, 2], 2{c})` while `c` is not known, and then gives `True` or
-  `False`. Before, the searched value was threaded, the held result was
-  `True{c}`, and it became `Missing` (or `NaN` for `IndexOf` and `Count`)
-  when `c` failed, while a fresh evaluation gave `False` (or `0`); and
-  `Element(2{c}, [1, 2])` was `False` while `c` was not known, and stayed
-  `False` after `c` became true. The collection operand is not changed: an
-  absent collection makes the answer absent (`Contains(Missing, 2)` is
-  `Missing`, `IndexOf(Missing, 2)` and `Count(Missing, 2)` are `NaN`;
-  `Element(2, Missing)` stays unevaluated), and a restricted collection is
-  threaded. The searched position does not strip `missing`
-  (`missingStrip: [0]`), and the absence gate and the type absorption now
-  read `missingStrip` (`boxed-expression/boxed-function.ts`,
-  `derive-application-type.ts`), so the handler receives the absent value.
-  An absent element of the collection does not make the answer absent
-  either, and does not widen its type: `IndexOf([1, Missing], 2)` is typed
-  `integer` (`ABSENT_CELLS_PASS_THROUGH`, `broadcast-lift-type.ts`). The
-  compiled code tests the run-time value of the searched operand before the
-  element test (`compileSearchedValue`): in JavaScript
-  `v == null || v !== v` gives the "not found" answer.
-- **RULED 2026-09-26: Insert, ReplaceAt and Append on an absent collection
-  answer Missing.** `Insert(Missing, 1, 2)`, `ReplaceAt(Missing, 1, 2)` and
-  `Append(Missing, 1)` answer `Missing` on every route, typed with a
-  `missing` arm (`list<integer> | missing`). Before, a boxed absent
-  collection was an `incompatible-type` error, while a restricted collection
-  whose condition failed gave `Missing`. The operators declare
-  `missingBehavior: 'propagate'` with `missingStrip: [0]`, because their
-  value parameters are not collections and the default policy does not
-  apply. Only the collection position strips `missing`: an absent index and
-  an absent appended value are still refused, and an absent value stored by
-  `Insert` or `ReplaceAt` is kept as one element of the result
-  (`Insert([1], 1, Missing)` is `[Missing, 1]`). By the rule of 2026-09-25
-  (a collection operator propagates absence), `Join(Missing, [1])` is
-  `Missing` too (it was `[Missing, 1]`: the absent operand was wrapped as one
-  element), and `Union`, `Intersection` and `SetMinus` over an absent set,
-  or over a restricted set whose condition is false, answer `Missing` (they
-  were `incompatible-type` errors). A restricted set whose condition is not
-  decided is threaded by these three operators:
-  `Union({1, 2}{c}, {2, 3})` is `{1, 2, 3}{c}`. An absent element inside a
-  set is not changed: `Union({1, Missing}, {2})` keeps it as an element.
+- **Restrictions on collections.** Preserve the position of absence
+  (CE-5147). A scalar condition on a list selects the whole list.
+  When `c` is false, `[1, 2]{c}` is `Missing`, while `[1{c}, 2{c}]` has
+  two `NaN` cells. While `c` is undecided, a pure transformation of
+  the first list must preserve the possibility of an absent list, and
+  a transformation of the second must preserve its length when the
+  operation preserves length. For instance, `Reverse([1{c}, 2{c}])`
+  gives `[2{c}, 1{c}]`. A scalar restriction in a broadcast expression
+  applies to each cell, so `[1, 2] + 2{c}` gives `[3{c}, 4{c}]`.
+- **A missing operand and a missing element.** `Append(Missing, 1)`
+  is `Missing`. `Append([1], Missing)` is `[1, Missing]`. The same
+  distinction governs `Insert` and `ReplaceAt`. Only the collection
+  position propagates absence (`missingStrip: [0]`). A set operation on
+  an absent set gives `Missing`. `Union({1, Missing}, {2})` retains
+  the element.
+
 - **Container vs. cell validity (§3) — DEFERRED by ruling 2026-09-02; the
   iteration part DECIDED 2026-10-19.** Should a collection whose cells
   include errors eventually be a *valid* container of partially-invalid
@@ -3314,24 +2654,6 @@ document's history):
   unchanged. What stays open is the validity of the container itself (a
   `true` `isValid`, an `error` cell type in the lattice); no consumer has
   asked for it, so no change is scheduled.
-- **FIXED 2026-09-02 (ruled the same day): `Length` and `Count` refuse a
-  decided non-collection.** `Length(5)` and `Length(Missing)` — what
-  `Length(First([]))` receives for an empty list — stayed inert on a
-  decided question, which §1 forbids, while `Count(5)` already answered an
-  `incompatible-type` Error and `Count(First([]))` answered that Error
-  nested inside an unevaluated `Count`. Both now answer the bare Error, with
-  one identical diagnostic: a number has no length, so asking for one is a
-  defect in the program, not a partial function. The declared carrier of
-  `Length` stays `(any)` (the IsPrime precedent: a declared parameter type
-  is also what an undeclared argument symbol is inferred from); the
-  evaluate handler mints the error for a value that refutes the collection
-  contract (`nonCollectionSizeOperandError`, `collections.ts`). Strings
-  keep their length; an undeclared or valueless collection-typed symbol
-  stays inert; an operand that is already an error is not re-diagnosed.
-  The ruling had named a third head, `Dimensions`; there is no such
-  operator (the measured inertness was that of any undeclared head), and
-  `Shape(5) = ()` keeps its documented APL semantics — a scalar has the
-  empty shape — which is a design, not a defect.
 - **FIXED 2026-09-02 (ruled the same day): an infinite leg dominates a NaN
   leg in every Euclidean norm, and `~oo` counts as infinite.**
   `Norm((+oo, NaN))` and `Abs` of that point answered NaN while
@@ -3392,7 +2714,7 @@ document's history):
   2026-09-04: `conditionDecidability` admits an impure operand whenever
   the target can bind it, and `If(Random() > 0.5 ∧ x > 0, a, b)` draws
   once per call and answers `NaN` at `x = NaN` — pinned in
-  `test/compute-engine/compile-impure-condition.test.ts`); a repeated
+  `test/compute-engine/compilation/control-flow/compile-impure-condition.test.ts`); a repeated
   vars-object member read inside a guard stays free (a getter with
   effects is outside the compiled contract); a desugared `while` exit
   test keeps the no-arm rule (an undecided loop condition runs to the
@@ -3414,7 +2736,7 @@ document's history):
   statement-form `If` in a block runs neither branch and the block
   continues. An element-wise condition is unchanged: a NaN CELL takes the
   else cell on both lanes (measured). Pinned in
-  `test/compute-engine/condition-nan-undecided.test.ts`. REVERSED
+  `test/compute-engine/compilation/control-flow/condition-nan-undecided.test.ts`. REVERSED
   2026-10-20 by the user (Tycho rows 411 and 413, Desmos and IEEE parity)
   for `Less`, `LessEqual`, `Greater`, `GreaterEqual` and `Equal`: a NaN or
   `Indeterminate` operand decides them `False` in a branch as everywhere
@@ -3449,12 +2771,12 @@ document's history):
   `range` — is refused like a scalar; an empty collection (`list<never>`)
   is not, since it has no cell to contradict and broadcasts to an empty
   result (`conditionOperand`, `control-structures.ts`; pinned in
-  `test/compute-engine/condition-diagnostic.test.ts`). The check exposed
+  `test/compute-engine/internals/condition-diagnostic.test.ts`). The check exposed
   one parser defect, fixed with it: a `\begin{cases}` row with a trailing
   `&` and an empty condition cell parsed to a `Nothing` condition — a dead
   row — and now parses to the `True` default clause.
 - **The executable conformance suite EXISTS** (built 2026-08-26;
-  146 tests as of 2026-08-29): `test/compute-engine/error-model.test.ts`
+  146 tests as of 2026-08-29): `test/compute-engine/evaluation/error-model.test.ts`
   — every row of the table above across the three construction routes
   (`ce.box`, `ce.parse`, `ce.function` with pre-boxed arguments), the §3
   propagation rules, the §5 `~oo` arithmetic, and the compiled-lane rows.
@@ -3464,12 +2786,7 @@ document's history):
   gap goes back into a labeled block naming the eventual behavior, and the
   pin is what measures the change. One negative finding worth keeping: the
   three routes AGREED on every probe in the canonical kit — no route
-  divergence exists there today. Amended 2026-09-25: an ABSENT
-  operand is no longer a refused non-collection — `Length(Missing)`,
-  `Count(Missing)` and `Length(First([]))` answer `NaN`, the marker of
-  their numeric result, as every collection operator answers the marker of
-  its codomain for an absent operand (the ruling of 2026-09-25 below). A
-  number or a boolean is still refused with the identical diagnostic.
+  divergence exists there today. For an absent collection use §3, rule E.
 
 ## Failure during collection evaluation
 
@@ -3499,5 +2816,5 @@ See [Evaluation of collection values](COLLECTIONS-MODEL.md#evaluation-of-collect
 - `src/compute-engine/library/collections.ts` (`absenceMarker()`,
   `markerType()`, `withMarker()`) — the type-directed absence marker,
   including the bounded runtime probe.
-- `test/compute-engine/non-finite-typing.test.ts` — the pins for the
+- `test/compute-engine/types/numerics/non-finite-typing.test.ts` — the pins for the
   `NaN`/`~oo` placement.

@@ -520,7 +520,7 @@ for (f, _) in [
 ] {
   checkNear(
     "definition at s = 5 for {f}",
-    nIntegrate(evaluate(f * exp(-5t)), 0, Infinity),
+    nIntegrate(f * exp(-5t), (t, 0, Infinity)),
     at(laplace(f), s, 5),
     1e-7,
   )

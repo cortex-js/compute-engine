@@ -59,6 +59,22 @@ describe.each([false, true])('bounded effects, async = %s', (asyncRun) => {
     return result.value.toString();
   };
 
+  test.each([
+    'do { let saved = make(); read(saved) }',
+    'read(make())',
+    'read([x + k for x in 1..3])',
+    'read(map(x => x + k, 1..3))',
+    'read(map(offset, 1..3))',
+    'do { let saved = map(offset, 1..3); read(saved) }',
+  ])('a list keeps the values it read in %s', async (call) => {
+    expect(await run(`let k = 1
+function offset(x) { x + k }
+function make() { [x + k for x in 1..3] }
+function read(v) scope { k = 5; v[1] }
+let firstRead = ${call}
+(firstRead, make()[1])`)).toBe('(2, 6)');
+  });
+
   test.each(programs)('finish each value operand once in %s', async (expr, expected) => {
     expect(await run(`let r = ${expr}\n(r,c)`)).toBe(expected);
   });
@@ -236,4 +252,16 @@ test('mapping entries to repeated values keeps each occurrence', () => {
   const value = executeEpsil(ce, 'map(e => do { bump(0); 7 }, {a:1, b:2, d:3})');
   expect(value.value.toString()).toBe('[7,7,7]');
   expect(ce.expr('c').evaluate().re).toBe(3);
+});
+
+test.each([50, 200])('a broadcast keeps its %i source values', (size) => {
+  const ce = new ComputeEngine();
+  const list = (n: number) =>
+    ce.function('List', Array(size).fill(ce.number([n, 3])));
+  ce.assign('L', list(1));
+  const calculation = ce.box(['Add', 'L', 1]);
+  const result = calculation.evaluate();
+  ce.assign('L', list(2));
+  expect(result.at(1)?.toString()).toBe('4/3');
+  expect(calculation.evaluate().at(1)?.toString()).toBe('5/3');
 });

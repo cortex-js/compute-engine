@@ -1732,7 +1732,7 @@ MathJSON `Solve` · `(any, any*) -> list`
 
 Solve(equation, unknown): the list of solutions of an equation for the unknown. The equation may be an `Equal` expression or a bare expression (read as `= 0`), e.g. `solve(x^2 - 1 == 0, x)` or `solve(x^2 - 1, x)`.
 
-The formulas that the equation reads are formulas in the unknown; the other names have their values. Without the unknown, the equation has one name, which is the unknown: `solve(x^2 == 1)`.
+The formulas that the equation reads are formulas in the unknown; the other names have their values. Without an explicit unknown, supply a function, as in `solve(x => x^2 - 1)`.
 
 If a host function returns an error while reducing a coefficient, Solve stays unevaluated. An empty list means there are no solutions.
 

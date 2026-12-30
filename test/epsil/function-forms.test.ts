@@ -185,7 +185,7 @@ describe('THE RESULT OF A FUNCTION FORM', () => {
   });
 
   test('two names and no variable: an error', () => {
-    expect(run('integrate(a*b)')).toContain('callback-arity');
+    expect(run('integrate(a*b)')).toContain('incompatible-type');
     expect(run('integrate((a, b) => a*b)')).toMatch(
       /integrate\(f\(a, b\), a\)/
     );

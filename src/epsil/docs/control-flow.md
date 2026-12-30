@@ -1993,10 +1993,11 @@ The implicit argument only fills a hole. A call that is already complete is
 never rewritten: `xs |> f(y)` applies the *value* of `f(y)` to `xs`, exactly
 as if the pipe were not there.
 
-The variable of `solve`, `D`, `factor`, `series` and the polynomial functions
-can be left out, so `solve(x)` is already complete, and `x^2 == 4 |> solve(x)` is
-a type error. Write the `_` to pipe an expression into one of these functions with a
-variable. Without it, `epsil check` warns
+When you pipe a formula into an operator with a variable, mark the
+formula's position with `_`. For example, `solve(x)` already has an
+argument in the function position. Write `solve(_, x)` to use `x` as
+the unknown in the piped equation. The same applies to `D`, `factor`,
+`series` and the polynomial functions. Without the slot, `epsil check` warns
 ([`pipe-into-variable`](/epsil/errors/#pipe-into-variable)).
 
 ```epsil

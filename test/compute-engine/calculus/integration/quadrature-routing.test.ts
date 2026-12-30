@@ -398,15 +398,16 @@ describe('NIntegrate of a lone symbol', () => {
 
 describe('NIntegrate BOUNDS', () => {
   const ce = new ComputeEngine();
+  const square = ce.box(['Function', ['Power', 'x', 2], 'x']);
 
   test('two number bounds', () => {
     expect(
-      ce.box(['NIntegrate', ['Power', 'x', 2], 0, 2]).evaluate().re
+      ce.box(['NIntegrate', square, 0, 2]).evaluate().re
     ).toBeCloseTo(8 / 3, 12);
   });
 
   test('a Tuple of bounds is a type error', () => {
-    const e = ce.box(['NIntegrate', ['Power', 'x', 2], ['Tuple', 0, 2]]);
+    const e = ce.box(['NIntegrate', square, ['Tuple', 0, 2]]);
     expect(e.isValid).toBe(false);
     const double = ce.box([
       'NIntegrate',
@@ -418,6 +419,6 @@ describe('NIntegrate BOUNDS', () => {
   });
 
   test('a missing bound is an error', () => {
-    expect(ce.box(['NIntegrate', ['Power', 'x', 2], 0]).isValid).toBe(false);
+    expect(ce.box(['NIntegrate', square, 0]).isValid).toBe(false);
   });
 });

@@ -99,7 +99,7 @@ An ordinary call may supply fewer arguments than a function declares: `f(1)` on 
 
 If the elements are pairs (or tuples) and the callback meant to take one apart, write the parameter as a tuple pattern: `Map(((p, q)) => p + q, pairs)` — the extra parentheses make it ONE parameter that is destructured, not two parameters.
 
-An expression in the place of a function is read as a function of the names written in it, whether or not they have a value: `map(k*x, xs)` has two names, `k` and `x`. Write the function, `map(x => k*x, xs)`, or, for an operator that takes one, name the variable: `integrate(k*x, (x, 0, 1))`.
+A callback must give a function. Write `map(x => k*x, xs)` or `map(k*_, xs)`. An operator that takes an explicit variable can also take a formula, as in `integrate(k*x, (x, 0, 1))`.
 
 A few operators read the callback's arity as a choice between two modes and accept either: `Sort` takes a unary sort key or a binary comparator, and `Iterate` takes `f(previous)` or `f(index, previous)`. Those report this error only when the callback matches neither.
 
@@ -328,7 +328,7 @@ Call a function that exists (`epsil doc <keyword>` searches the library), or def
 
 ## `undecided-predicate`
 
-The test of a `filter`, a `count`, a `countIf` or the `if` of a comprehension gave a value that is neither `true` nor `false` for an element. A comparison with a name that has no value stays a comparison: for the element `z^2 + y`, the test `t => t != 0` gives `z^2 + y != 0`, and a call of a function that has no definition stays a call. The `filter`, the `count` or the comprehension then stays unevaluated: when the name gets a value, it gives the correct result. When the test has an effect, such as a change of a variable, it is not run again, and the element is not kept.
+The test of a `filter`, a `count`, a `countIf` or the `if` of a comprehension gave a value that is neither `true` nor `false` for an element. A comparison with a name that has no value stays a comparison: for the element `z^2 + y`, the test `t => t != 0` gives `z^2 + y != 0`, and a call of a function that has no definition stays a call. A `filter` and a comprehension keep an element only when its test is `true`, so this element is not kept, and `count` and `countIf` stay unevaluated.
 
 Write `isTrue(…)` around the test to decide it: `isTrue(p)` is `true` when `p` is `true`, and `false` otherwise. So `filter(pairs, t => !isTrue(t[2] == 0))` keeps each pair whose second element is not known to be `0`, and `filter(pairs, t => isTrue(t[2] != 0))` keeps each pair whose second element is known not to be `0`.
 

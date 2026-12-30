@@ -97,17 +97,15 @@ twice(map(n => f(n), 1..3))`).calls
     expect(calls).toBe(3);
   });
 
-  // The names of the held operand are dependencies: a change of what they
-  // resolve to between two reads gives the new value at the second read.
-  test('a write of a variable that a held operand reads gives the new value', () => {
+  test('only a new map reads a changed variable in a held operand', () => {
     expect(
       run(`let y = 4
 function f(n) { replaceAll(x^n, Rule(x, y)) }
 let r = map(n => f(n), 1..3)
 let a = listFrom(r)
 y = 5
-[a, listFrom(r)]`)
-    ).toBe('[[4,16,64],[5,25,125]]');
+[a, listFrom(r), listFrom(map(f, 1..3))]`)
+    ).toBe('[[4,16,64],[4,16,64],[5,25,125]]');
   });
 
   // An assignment of a program to `g` lists `r` before the write (CE-4555), so

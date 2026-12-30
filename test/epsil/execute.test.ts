@@ -1182,9 +1182,9 @@ describe('EPSIL EXECUTE — pipe-stage sugar', () => {
     );
     // A nullary function literal is the explicit constant function.
     expect(run('[1,2] |> () => 7').value.re).toBe(7);
-    // An operator-written stage with a free symbol still binds the topic to
-    // the unknown (the shorthand-lambda path), not to Add's first argument.
-    expect(run('5 |> y + 1').value.re).toBe(6);
+    expect(run('5 |> y + 1').value.toString()).toBe(error('y + 1', 'number'));
+    expect(run('5 |> y => y + 1').value.re).toBe(6);
+    expect(run('5 |> _ + 1').value.re).toBe(6);
   });
 
   test('a stage lambda ends at the next pipe', () => {

@@ -184,15 +184,15 @@ describe('BINDING UNITS: THE COPY OF A FREE NAME OF A BODY', () => {
     expect(literal.op1!.op1!.isSame(ce.box('f'))).toBe(true);
   });
 
-  test('a copy that became the parameter of a literal is a parameter', () => {
-    // `Limit(sin(x)/x, 0)` boxes the body first and makes its `x` the
-    // parameter of the literal: it is the parameter of the written literal.
+  test('only an explicit parameter binds x in a function argument', () => {
     const ce = engine();
     const sinc: any = ['Divide', ['Sin', 'x'], 'x'];
     const written = ce.box(['Limit', ['Function', sinc, 'x'], 0]);
-    const inferred = ce.box(['Limit', sinc, 0]);
-    expect(written.isSame(inferred)).toBe(true);
-    expect(inferred.isSame(written)).toBe(true);
+    const formula = ce.box(['Limit', sinc, 0]);
+    expect(written.evaluate().json).toBe(1);
+    expect(formula.evaluate().operator).toBe('Error');
+    expect(written.isSame(formula)).toBe(false);
+    expect(formula.isSame(written)).toBe(false);
   });
 
   test('an integral of a call whose result holds the variable', () => {

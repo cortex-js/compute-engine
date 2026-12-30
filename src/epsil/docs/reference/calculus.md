@@ -73,14 +73,16 @@ let n = 2
 // ➔ (9, x^2)
 ```
 
-When you omit the variable, the expression is a function of the name written in
-it, and `D` gives a function. A stored formula is not a function: use
-`evaluate` to put it in the expression.
+When you omit the variable, pass a function. For a stored formula, name
+the variable even if the formula has only one unknown. To update an older
+call such as `D(x^2)`, use `D(x => x^2)` to get a function or `D(x^2, x)`
+to get a formula.
 
 ```epsil
 let p = x^2
-(D(x^2), D(evaluate(p)))
-// ➔ ((x) => 2x, (x) => 2x)
+let square = x => x^2
+(D(p, x), D(square)(3))
+// ➔ (2x, 6)
 ```
 
 The derivative and the antiderivative are formulas in `x`, so they have the
@@ -188,7 +190,7 @@ Differentiate a formula with respect to one or more variables.
 
 D(e, x) is the derivative of the expression e with respect to x. The formulas that e reads are formulas in x; the other names have their values. D(f) is the derivative of a function, and is a function:
 
-D(x^2) reads x^2 as x =&gt; x^2.
+D(x =&gt; x^2)(3) gives 6.
 
 ### dSolve
 
@@ -238,7 +240,9 @@ Integrate a formula with respect to the named variable.
 
 Integrate(e, (x, a, b)) integrates the expression e over x. The formulas that e reads are formulas in x; the other names have their values.
 
-Integrate(f, a, b) integrates a function: Integrate(x^2, 0, 1) reads x^2 as x =&gt; x^2. Integrate(f) is an antiderivative, and is a function.
+Integrate(f, a, b) integrates a function, as in Integrate(x =&gt; x^2, 0, 1).
+
+Integrate(f) returns an antiderivative as a function.
 
 ```epsil
 integrate(x^2, x)
@@ -269,13 +273,13 @@ interpolatingFunction([[0, 1, 1, 2, 0, 0, 0]], 0.5)
 MathJSON `JacobianMatrix` · `(fs: any, variables: any?) -> value`
 
 - `fs` — The list of expressions to differentiate, one row each, or a single expression for its gradient. Sample: `[x * y, x + y]`.
-- `variables` — The list of the variables, one column each; by default, the parameters of a function `fs`, or else the names written in `fs`, in alphabetical order. Sample: `[x, y]`.
+- `variables` — One variable per column. Omit this list to use the parameters of a function `fs`. Sample: `[x, y]`.
 
 JacobianMatrix(fs, variables): the matrix of partial derivatives ∂fᵢ/∂xⱼ, one row per function and one column per variable.
 
 `fs` is a list of expressions, or an expression whose value is a list. Any other expression is the gradient case: the result is the flat vector [∂f/∂x₁, …, ∂f/∂xₙ].
 
-`variables` is a list of symbols and may be omitted, in which case the names written in `fs` are used, in alphabetical order.
+For a formula, give `variables` as a list of symbols. A function supplies its own parameters in declaration order. A list of functions can omit the variables when all share the same parameter names and order.
 
 Use `evaluate(vs)` for a stored list of columns or `[x, evaluate(v)]` for a computed column.
 
@@ -293,13 +297,13 @@ jacobianMatrix(x^2 * y, [x, y])
 
 MathJSON `Limit` · `(function, point: number, direction: number?) -> number`
 
-- argument 1 — The expression, function literal or function name whose limit is taken. Sample: `x => sin(x) / x`.
+- argument 1 — A function, or a formula with an explicit variable. Sample: `x => sin(x) / x`.
 - `point` — The point that the variable approaches, possibly `Infinity` or `-Infinity`; in the form `Limit(f, x, a)`, the variable. Sample: `0`.
 - `direction` — 1 for the limit from above, -1 for the limit from below; by default, the two-sided limit, which stays unevaluated when the one-sided limits differ (its numeric value is `NaN`); in the form `Limit(f, x, a)`, the point, and the direction is a fourth argument. Sample: `1`.
 
 Limit of a function.
 
-Limit(e, x, a) is the limit of the expression e as x approaches a. The formulas that e reads are formulas in x; the other names have their values. Limit(f, a) is the limit of a function: Limit(x^2, 3) reads x^2 as x =&gt; x^2, and an expression with several names is an error.
+Limit(e, x, a) is the limit of the expression e as x approaches a. The formulas that e reads are formulas in x; the other names have their values. Limit(f, a) takes a function, as in Limit(x =&gt; x^2, 3).
 
 The point and direction are values in the enclosing scope.
 
@@ -308,7 +312,7 @@ The variable is bound: it never takes the value assigned to a symbol of the same
 The limit does not use the value 1 of 0^0: in a limit, 0^0 is an indeterminate form. The limit of x^x as x approaches 0 from above is 1, and the limit of 0^x is 0. A limit that does not exist is NaN under N().
 
 ```epsil
-limit(sqrt(x), 3)
+limit(sqrt, 3)
 // ➔ sqrt(3)
 ```
 
@@ -318,7 +322,7 @@ limit(sin(x)/x, x, 0)
 ```
 
 ```epsil
-limit(1/x, 0, -1)
+limit(x => 1/x, 0, -1)
 // ➔ -oo
 ```
 
@@ -332,17 +336,17 @@ Limits of a function
 
 MathJSON `ND` · `(function, at: number) -> list<number> | number | tuple`
 
-- argument 1 — The function to differentiate: an expression in one variable, a function literal or the name of a function. Sample: `x => x^3`.
+- argument 1 — The function to differentiate, given as a function value. Sample: `x => x^3`.
 - `at` — The point where the derivative is evaluated; a symbol with no value leaves the call unevaluated. Sample: `2`.
 
 Numerical derivative evaluated at a point.
 
-The function is an expression (ND(Sin(x), 1)), a function literal or the name of a function (ND(Sin, 1)): each gives cos(1).
+Supply a function, as in ND(x =&gt; Sin(x), 1) or ND(Sin, 1).
 
 ND(e, x, a) names the variable: the formulas that e reads are formulas in x.
 
 ```epsil
-nd(sin(x), 1)
+nd(sin, 1)
 // ➔ 0.5403023058595877
 ```
 
@@ -386,16 +390,18 @@ apply(ndSolveFunction(D(y(x), x) == y(x), y, (x, 0, 1), 1), 0.5)
 
 MathJSON `NIntegrate` · `(function, lower: number, upper: number) -> number`
 
-- argument 1 — The integrand: an expression in one variable, a function literal or the name of a function. Sample: `x => x^2`.
+- argument 1 — The integrand, given as a function value. Sample: `x => x^2`.
 - `lower` — The lower bound, possibly `-Infinity`; a lower bound above the upper bound gives the negated integral. Sample: `0`.
 - `upper` — The upper bound, possibly `Infinity`. Sample: `1`.
 
 Numerical approximation of a definite integral.
 
-NIntegrate(f, a, b) integrates a function: NIntegrate(x^2, 0, 1) reads x^2 as x =&gt; x^2. NIntegrate(e, (x, a, b)) names the variable of the expression e.
+NIntegrate(f, a, b) integrates a function, as in NIntegrate(x =&gt; x^2, 0, 1).
+
+NIntegrate(e, (x, a, b)) names the variable of the expression e.
 
 ```epsil
-nIntegrate(exp(-x^2), 0, 1)
+nIntegrate(x => exp(-x^2), 0, 1)
 // ➔ 0.7468241328124271
 ```
 
@@ -409,15 +415,17 @@ MathJSON `NLimit` · `(function, point: number, direction: number?) -> number`
 
 Numerical approximation of the limit of a function.
 
-NLimit(f, a) is the limit of a function at a: NLimit(x^2, 3) reads x^2 as x =&gt; x^2. NLimit(e, x, a) names the variable of the expression e.
+NLimit(f, a) is the limit of a function at a, as in NLimit(x =&gt; x^2, 3).
+
+NLimit(e, x, a) names the variable of the expression e.
 
 ```epsil
-nLimit((1 + 1/x)^x, Infinity)
+nLimit(x => (1 + 1/x)^x, Infinity)
 // ➔ 2.718281828459045
 ```
 
 ```epsil
-nLimit(abs(x)/x, 0, -1)
+nLimit(x => abs(x)/x, 0, -1)
 // ➔ -1
 ```
 

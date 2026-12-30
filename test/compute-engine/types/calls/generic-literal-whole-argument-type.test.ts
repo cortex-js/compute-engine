@@ -90,7 +90,7 @@ describe('a generic function with a body, called with a collection (CE-2175)', (
   });
 
   test('an absent argument at a numeric parameter beside a list', () => {
-    // The call is `Missing` whatever the body: `n` is declared `number`.
+    // The body returns the list and ignores n.
     const ce = engine('(x: T, n: number) -> T where T', [
       'Function',
       'x',
@@ -102,7 +102,7 @@ describe('a generic function with a body, called with a collection (CE-2175)', (
         ['List', 1, 2],
         ['First', ['List']],
       ])
-    ).toBe('missing');
+    ).toBe('vector<integer^2>');
   });
 
   test('an argument that may be absent at a numeric parameter beside a list', () => {
@@ -115,13 +115,13 @@ describe('a generic function with a body, called with a collection (CE-2175)', (
     ce.declare('k', 'integer');
     const n: MathJsonExpression = ['Which', ['Greater', 'k', 0], 1];
     const call = ce.box(['f', ['List', 1, 2], n]);
-    expect(String(call.type)).toBe('missing | vector<integer^2>');
+    expect(String(call.type)).toBe('vector<integer^2>');
     ce.assign('k', 0);
     expect(call.evaluate().type.matches(call.type)).toBe(true);
-    expect(String(call.evaluate())).toBe('"Missing"');
+    expect(call.evaluate().json).toEqual(['List', 1, 2]);
     ce.assign('k', 1);
     expect(callType(ce, [['List', 1, 2], n])).toBe(
-      'missing | vector<integer^2>'
+      'vector<integer^2>'
     );
   });
 

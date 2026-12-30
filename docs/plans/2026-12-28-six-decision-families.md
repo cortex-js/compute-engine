@@ -1,6 +1,11 @@
 # Six decision families for Epsil and graphs
 
-28 December 2026 · Active architecture plan · 26 reports in the original review
+28 December 2026 · Historical investigation · 26 reports in the original review
+
+The following status, proposals and measurements describe the December 28
+checkout. Use [Language rules](../../ARCHITECTURE.md#language-rules) and the
+linked models for current decisions. In particular, a mathematical variable
+is selected by name and a loop index introduces its own binding.
 
 **Next, complete the function forms for formula operators.** Follow
 [step 3 of the formula plan](2026-12-27-mathematical-expression-semantics.md#plan),

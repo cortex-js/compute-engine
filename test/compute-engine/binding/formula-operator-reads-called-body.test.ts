@@ -510,7 +510,7 @@ describe('an operator that names no variable', () => {
     ['D(x => g(2))(3)', '0'],
     ['integrate(x => hb(1), 0, 1)', '2(x - 1)'],
     // ∫₀¹ hb(1) + t dt
-    ['integrate(hb(1) + t, 0, 1)', '2x - 3/2'],
+    ['integrate(t => hb(1) + t, 0, 1)', '2x - 3/2'],
   ])('%s is %s', (call, expected) => {
     const src = `function g(a) { a*x^2 }
 function hb(a) { let b = a + 1; b*x - 2 }

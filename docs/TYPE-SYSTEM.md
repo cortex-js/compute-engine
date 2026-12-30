@@ -19,8 +19,21 @@ that each element that has a value is a number.
 - The subtype relation is strict: `error` and `missing` are not subtypes of
   `number`. Only the check of a value leaves out its failed and absent parts.
 
-A store still refuses a failed element today (CE-5495). What an operation does with
-an error is in [ERROR-MODEL.md](ERROR-MODEL.md), §3.
+Check the outer structure first. A list with no successful elements still has
+a length and is still a list. It can satisfy a list element constraint without
+satisfying a length constraint or a scalar parameter. Apply the same check
+inside each tuple slot, list element or record field.
+
+**Admission and evaluation are separate.** The type tells you which successful
+values fit. The [propagation rules](ERROR-MODEL.md#3-propagation--rules-agreed-2026-12-28-implementation-pending-where-marked)
+tell you whether a call runs and which errors it reports. In particular, a
+whole argument that evaluates to an error stops an ordinary call. A list
+containing that error can be passed on.
+
+See [declared types and absence](#declared-types-and-absence) for the check at
+stores and calls, and
+[implementation gaps](ERROR-MODEL.md#where-the-engine-does-not-follow-these-rules-yet)
+for failed parts.
 
 ## Type algebra and compatibility
 
@@ -34,8 +47,10 @@ an error is in [ERROR-MODEL.md](ERROR-MODEL.md), §3.
 - Union, intersection, negation, value types, numeric ranges, records,
   collections, arrows, and nominal references are reduced without attaching
   mutable provenance to `Type` objects.
-- Absence in a numeric result normalizes to `NaN`. `Missing` remains a
-  non-numeric absence value, and a comparison with it is `False`.
+- A numeric selection with no result can produce `NaN`. Arithmetic
+  propagates an existing `Missing` as `Missing`. The
+  [absence rules](ERROR-MODEL.md#missing-is-a-result-only--user-decision-of-2026-11-02)
+  distinguish producing an absent value from propagating one.
 
 ### A store into a declared type: match, or overlap and a test at each read
 
@@ -58,15 +73,12 @@ verdicts (`storeAdmission()` in `boxed-expression/effects-inference.ts`):
 - **refuse**: the store throws. This is the verdict for a value whose type has
   no value in common with the declared type, and for a value of literals and
   constants that does not fit (`(1, 2.5)` for `tuple<integer, integer>`). The
-  symbol `Missing` at a type that excludes absence, an error value, a
-  collection with a failed element, a number literal held through a
-  restriction (`2 {a > 0}`), a value at a declared function signature and a
-  value at a polymorphic declared type keep their own rules and are not
-  admitted on overlap.
+  overlap test does not override a failed check on a held number literal,
+  function signature or polymorphic declared type.
 
-A user decision of 2026-12-28 changes one of these rules: a collection or a tuple
-with a failed element is checked by its good elements, and the failed element
-passes (`docs/ERROR-MODEL.md` §3). It is not implemented yet (CE-5495).
+A store accepts `Missing` at the first step. A failed part also passes by
+[the rule](#what-a-type-says), though stores still refuse some such values
+(CE-5495, CE-5497).
 
 Example: with `a: real` and `P: tuple<real, real>`, the value
 `(-sqrt(1 - a^2), a)` is typed `tuple<complex, real>`. The store accepts it; a
@@ -165,7 +177,7 @@ statement and an Epsil annotation that name it are errors, at any depth
 (`list<string | missing>`). The result type of a signature may name it.
 Inference still gives a constructed value a `missing` arm
 (`Map(i ↦ At(names, i), [1, 99])` is typed `list<string | missing>`), and
-an operator over an operand typed `missing` is typed `missing`.
+an operation that propagates a known `Missing` has result type `missing`.
 
 The marker is implicit in a result type, as `error` is (`ERROR-MODEL.md`
 §4, the rule of 2026-09-01): `At` is `(indexed_collection<T>, integer+) ->
@@ -182,25 +194,23 @@ boolean` and `Coalesce` is `(any, T) -> T`.
 
 ### Declared types and absence
 
-A declared type is a contract on every present value the symbol takes
-(user decisions P1 and P1b, 2026-10-21,
-`plans/2026-10-21-presence-contracts-and-assertion.md`): `s: string`
-refuses `5`, and `xs: list<string>` refuses `[5, "a"]`. Since 2026-11-02
-the absence cannot be written into a declared type (`string | missing` is
-an error, see above), so a store into a declared name accepts the marker
-`Missing` where the type accepts a present value: `s: string` takes
-`At(["a"], 5)`, and `xs: list<string>` takes `["a", Missing]`
-(`matchesOrAbsent()`, `effects-inference.ts`). `matches` stays strict:
-`missing` is not a subtype of `string`. `number` admits `NaN`; `real`,
-`integer` and `complex` hold finite values only and refuse it, so
-`real | nan` is the declaration that admits it. The check is
-`matchesOrAbsent()` (`effects-inference.ts`) on the engine's
-assignment route and the Epsil run time, and `declaredTypeMismatch()`
-(`src/epsil/static-diagnostics.ts`) in the Epsil static check, which
-removes the `missing` arms of the value's type in the same way: an
-initializer that is always absent (`let y: string = xs[5]` with `xs` a
-list of two strings, typed `missing`) and one that may be absent
-(`let y: string = xs[i]`, typed `string`) are not reported.
+A store checks the successful parts. A variable declared `string` accepts
+`Missing` and refuses `5`. A variable declared `list<string>` accepts
+`["a", Missing]` and refuses `[5, Missing]`. Both `matchesOrAbsent()`
+in `effects-inference.ts` and `declaredTypeMismatch()` in
+`src/epsil/static-diagnostics.ts` leave out the `missing` arms of the
+value's type. The subtype relation is unchanged.
+
+Apply that same test to a user parameter and when choosing a clause.
+A literal pattern still requires the literal value. Among applicable
+clauses use the usual specificity order, then declaration order for ties.
+With a string clause followed by a real clause, `Missing` fits both and
+the string clause runs. To handle absence separately, test for it before
+the call. Supplying `Missing`
+leaves the parameter bound to `Missing`. Only omission uses a default.
+See [absent arguments](ERROR-MODEL.md#absent-arguments) for effects and
+the separate numeric policy. A store checks `NaN` as a number. It fits
+`number` and `real | nan`. Finite types such as `real` refuse it.
 
 A value whose type is `unknown` states nothing about itself, so
 `matchesDeclaredTypeAxes()` admits it at a declared type without a check,
@@ -749,7 +759,7 @@ components are all primitive names or other flat composites — are interned
 (`common/type/intern.ts`): equal types are one frozen object, so the 5,000
 cells of a point list are one `tuple<real, real>` and the list's element
 fold joins them by identity. The contract and its cost are pinned in
-`test/compute-engine/composite-type-synthesis.test.ts`.
+`test/compute-engine/types/composite-type-synthesis.test.ts`.
 
 ## Polymorphism
 

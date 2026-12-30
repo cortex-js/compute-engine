@@ -159,7 +159,6 @@ describe('the exclusions', () => {
     for (const name of ['Approx', 'Tilde', 'Precedes', 'PlusMinus'])
       expect([name, epsilNameOf(name)]).toEqual([name, undefined]);
     for (const name of [
-      'AsFunction',
       'ErrorCode',
       'RuntimeError',
       'Signature',

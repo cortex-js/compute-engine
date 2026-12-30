@@ -1920,49 +1920,39 @@ describe('A PARTIAL APPLICATION WITH A REFUSED ARGUMENT', () => {
     });
 });
 
-describe('AN ABSENT ARGUMENT AT AN ANNOTATED PARAMETER OF A DECLARED LITERAL', () => {
-  // The call gives `Missing` at a numeric or a point parameter, and is typed
-  // `missing`; at a `string` parameter it is the `incompatible-type` error,
-  // typed `error`, as at boxing (`refusesAbsentArgument`).
-  for (const [param, type, want] of [
-    ['tuple<number, number>', 'missing', '"Missing"'],
-    ['real', 'missing', '"Missing"'],
-    ['string', 'error', 'incompatible-type'],
-  ] as [string, string, string][])
-    test(param, () => {
+describe('an absent argument at a declared literal', () => {
+  test.each(['tuple<number, number>', 'real', 'string'])(
+    'a %s parameter can store Missing in the result',
+    (param) => {
       const ce = engine();
       const literal = fn(['Tuple', 'a', 1], typed('a', param));
       ce.declare('f', { value: ce.box(literal as never) } as never);
-      const x = ce.box(['f', 'Missing']);
-      const v = x.evaluate();
-      expect(x.type.toString()).toBe(type);
-      if (want === 'incompatible-type') expect(errorCode(v)).toBe(want);
-      else expect(v.toString()).toBe(want);
-      expect(v.type.matches(x.type)).toBe(true);
-    });
+      const call = ce.box(['f', 'Missing']);
+      const value = call.evaluate();
+      expect(call.type.toString()).toBe('tuple<missing, integer>');
+      expect(value.json).toEqual(['Tuple', 'Missing', 1]);
+      expect(value.type.matches(call.type)).toBe(true);
+    }
+  );
 });
 
-describe('CE-2840: completing a partial call with an absent first argument', () => {
-  test.each([
-    ['tuple<real, real>', 'missing'],
-    ['real', 'missing'],
-    ['tuple<string, string>', 'error'],
-    ['string', 'error'],
-  ])('%s has the same admission as a full call', (type, expected) => {
-    const ce = engine();
-    define(ce, 'f', fn(7, typed('x', type), typed('y', 'real')));
-    for (const call of [
-      ['f', 'Missing', 2],
-      [['f', 'Missing'], 2],
-      ['Apply', ['f', 'Missing'], 2],
-    ]) {
-      const e = ce.box(call);
-      expect(e.type.toString()).toBe(expected);
-      const result = e.evaluate();
-      if (expected === 'missing') expect(result.json).toBe('Missing');
-      else expect(errorCode(result)).toBe('incompatible-type');
+describe('completing a partial call with an absent first argument', () => {
+  test.each(['tuple<real, real>', 'real', 'tuple<string, string>', 'string'])(
+    '%s admits Missing in a full or partial call',
+    (type) => {
+      const ce = engine();
+      define(ce, 'f', fn(7, typed('x', type), typed('y', 'real')));
+      for (const call of [
+        ['f', 'Missing', 2],
+        [['f', 'Missing'], 2],
+        ['Apply', ['f', 'Missing'], 2],
+      ]) {
+        const e = ce.box(call);
+        expect(e.type.toString()).toBe('integer');
+        expect(e.evaluate().json).toBe(7);
+      }
     }
-  });
+  );
 });
 
 describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
@@ -2122,7 +2112,7 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
         'incompatible-dimensions',
       ]);
   });
-  test('CE-3045: Apply evaluates the condition once, before the other arguments', async () => {
+  test('a mapped literal evaluates the condition once, before the other arguments', async () => {
     // As for the call of a name: when the condition is false, the call is
     // `Missing` and the other argument is not evaluated.
     const m = fn(
@@ -2132,6 +2122,11 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
     );
     for (const sync of [true, false]) {
       const ce = engine();
+      ce.declare(
+        'h',
+        '(broadcastable<real>, broadcastable<real>) -> broadcastable<real>'
+      );
+      define(ce, 'h', m);
       let draws = 0;
       let ticks = 0;
       ce.declare('Draw', {
@@ -2149,12 +2144,13 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
       for (const json of [
         ['Apply', m, L, M],
         [m, L, M],
+        ['h', L, M],
       ]) {
         const x = ce.box(json as never);
         const r = sync ? x.evaluate() : await x.evaluateAsync();
         expect([json, sync, r.json]).toEqual([json, sync, 'Missing']);
       }
-      expect([sync, draws, ticks]).toEqual([sync, 2, 0]);
+      expect([sync, draws, ticks]).toEqual([sync, 3, 0]);
     }
   });
   test('CE-3045: a host definition of Apply receives the arguments', () => {

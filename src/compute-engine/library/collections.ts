@@ -243,12 +243,8 @@ import {
   callbackSymbolDefinition,
   type CallbackSupply,
 } from '../boxed-expression/callback-arity.js';
-import {
-  holdsNames,
-  implicitFunction,
-  namesOf,
-  type FunctionPlace,
-} from '../boxed-expression/implicit-function.js';
+import { freeAnonymousSlots } from '../boxed-expression/function-literal.js';
+import { callbackOperand } from '../boxed-expression/implicit-function.js';
 import {
   extractFiniteDomainWithReason,
   filterValuesWithCondition,
@@ -260,6 +256,7 @@ import { hasOnlyExactNumbers } from './relational-operator.js';
 import {
   applicable,
   canonicalFunctionLiteral,
+  isRawFunctionValuedApplication,
   isApplicableDef,
   lookupApplicable,
   exactArgumentSources,
@@ -2887,12 +2884,9 @@ function searchIndex(
   }
 }
 
-/** An anonymous (wildcard) parameter name: `_`, `_1`, … `_9`. */
-const ANONYMOUS_PARAMETER_RE = /^_\d?$/;
-
 /**
  * A boolean-shaped expression carrying at least one parameter — the
- * bare shorthand for a predicate (`_ > 5`, `x > 5`). Used by `Count`, whose
+ * bare shorthand for a predicate (`_ > 5`). Used by `Count`, whose
  * second operand is overloaded between a VALUE to match and a PREDICATE to
  * apply: the parameter is what tells the two apart, so a plain boolean value
  * (`Count(xs, True)`) and a name alone are still values.
@@ -2905,12 +2899,7 @@ const ANONYMOUS_PARAMETER_RE = /^_\d?$/;
 function isPredicateShorthand(op: Expression): boolean {
   return (
     isBooleanOrBroadcastableBooleanType(op.type.type) &&
-    (op.symbols.some((x) => ANONYMOUS_PARAMETER_RE.test(x)) ||
-      // `bs[1]` is a value to match, as `bs` is.
-      (!isSymbol(op) &&
-        !isFunction(op, 'At') &&
-        !isFunction(op, 'Field') &&
-        namesOf(op).length > 0))
+    freeAnonymousSlots(op).size > 0
   );
 }
 
@@ -3274,29 +3263,6 @@ function reportUndecidedVerdict(
   element.engine._epsilUndecidedPredicateHook?.(operator, element, verdict);
 }
 
-/** How `operator` calls its callback, for `implicitFunction()`. */
-function functionPlace({
-  operator,
-  supply,
-}: {
-  operator: string;
-  supply: CallbackSupply | ReadonlyArray<CallbackSupply>;
-}): FunctionPlace {
-  const supplies = Array.isArray(supply) ? supply : [supply as CallbackSupply];
-  return { operator, counts: supplies.map((x) => x.count) };
-}
-
-/** `implicitFunction()` for the operand `op` of an eager operator. A value that is not a
- * function is reported by the signature, which can take it (`Partition(xs, 2)`). */
-function implicitCallback(
-  op: Expression | undefined,
-  place: FunctionPlace
-): Expression | undefined {
-  if (op === undefined || op.type.matches('function')) return undefined;
-  if (!holdsNames(op)) return undefined;
-  return implicitFunction(op, place);
-}
-
 /**
  * A function operand written in the wrapper-free shorthand form
  * (`["Greater", "_", 5]` instead of `["Function", ["Greater", "_", 5]]`),
@@ -3322,9 +3288,10 @@ function shorthandFunctionOperand(
 ): Expression | undefined {
   if (op === undefined) return undefined;
   if (op.type.matches('function')) return undefined;
+  if (freeAnonymousSlots(op).size === 0) return undefined;
   const fn = canonicalFunctionLiteral(op);
   // `["Function", body, ...params]`: a shorthand must have contributed at
-  // least one parameter (from a wildcard `_`/`_1`, or a free unknown).
+  // least one explicit slot.
   if (fn === undefined || !isFunction(fn, 'Function') || fn.nops < 2)
     return undefined;
   return fn;
@@ -4480,7 +4447,6 @@ export function canonicalCallbackOperand(
   }
 ): Expression | undefined {
   if (op === undefined) return undefined;
-  const implicit = arity && implicitFunction(op, functionPlace(arity));
   // An accepted callback, with the arity check applied when the caller wired
   // one. The check declines (returns `undefined`) whenever the operand's
   // parameter count is not statically readable.
@@ -4497,9 +4463,13 @@ export function canonicalCallbackOperand(
     if (arityErr !== undefined) return arityErr;
     return callbackCompatibilityError(fn, arity) ?? fn;
   };
-  if (isFunction(implicit, 'Function')) return accept(implicit);
-  if (implicit) return implicit;
-  const fn = canonicalFunctionLiteral(op);
+  // Keep known function constructors raw until bindsNamesLate can check
+  // their names without declaring them in the current scope.
+  const fn =
+    isSymbol(op) || isRawFunctionValuedApplication(op)
+      ? canonicalFunctionLiteral(op)
+      : callbackOperand(op);
+  if (isFunction(fn, 'Error')) return fn;
   // The operand a canonical handler REJECTS is replaced by the error, which is
   // how such a handler reports one, so the diagnostic matches the eager
   // operators' `validateArguments` verdict byte for byte — including the SITE
@@ -4703,14 +4673,12 @@ function canonicalFunctionSlot(
   const def = ce.lookupDefinition(operator);
   const opDef = def && 'operator' in def ? def.operator : undefined;
   const sig = opDef ? opDef.signature.type : undefined;
-  const place = supply && functionPlace({ operator, supply });
   const fn =
     xs[index] &&
     (isOrderingType(xs[index].type.type) ||
       isValueOfSlot(sig, index, xs[index]))
       ? undefined
-      : ((place && implicitCallback(xs[index], place)) ??
-        shorthandFunctionOperand(xs[index]));
+      : shorthandFunctionOperand(xs[index]);
   const args = fn === undefined ? xs : xs.map((x, i) => (i === index ? fn : x));
 
   // The strip-before-validate policy (§3.B of the missing-value typing
@@ -6712,8 +6680,8 @@ function structureMentionsParameter(
 }
 
 /**
- * The element type of a `Map` whose mapping literal has BARE (unannotated)
- * parameters, derived from the sources' element types — or `undefined` when
+ * Derive the mapping literal's result from the source element types for
+ * bare parameters or cells that may be absent. Return `undefined` when
  * the derivation does not apply and the caller should keep the literal's own
  * result type.
  *
@@ -6744,7 +6712,7 @@ function structureMentionsParameter(
  * the value is an error. An `error` derived for a nested application still
  * gives `undefined`: the enclosing operator may not select it.
  */
-function bareMappingElementTypeD(
+function mappingLiteralElementTypeD(
   fn: OperandDescriptor,
   sources: ReadonlyArray<OperandDescriptor>,
   engine: PureEngineView,
@@ -6755,18 +6723,27 @@ function bareMappingElementTypeD(
   if (literal?.kind !== 'function-literal') return undefined;
   const params = literal.parameters;
   if (params.length === 0 || params.length !== sources.length) return undefined;
-  const parameters = new Map<string, number>();
-  for (const [k, p] of params.entries()) {
-    // An ANNOTATED parameter is not a bare one: its annotation is the
-    // literal's own contract and the literal's own result type already
-    // reflects it.
-    if (p.annotated !== undefined) return undefined;
-    parameters.set(p.name, k);
-  }
+  // An annotation describes present values. If the source also has
+  // absent cells, derive the body with those cells included, just as for
+  // an unannotated callback. A list constructor can keep an absent cell.
+  if (
+    params.some((p) => p.annotated !== undefined) &&
+    !sources.some((x) => typeContainsMissing(x.type))
+  )
+    return undefined;
+  const parameters = new Map(params.map((p, i) => [p.name, i]));
 
   let bodyStructure: OperandStructure | undefined = literal.body;
   bodyStructure = lookThroughWrapper(bodyStructure, 'Block');
   if (bodyStructure === undefined) return undefined;
+  if (bodyStructure.kind === 'symbol') {
+    const k = parameters.get(bodyStructure.name);
+    if (k === undefined) return undefined;
+    const element = mappingSourceElementTypeD(sources[k]);
+    return element !== undefined && typeContainsMissing(element)
+      ? element
+      : undefined;
+  }
   const unwrapped = bodyStructure;
   bodyStructure = lookThroughWrapper(bodyStructure, 'NumericApproximation');
   if (bodyStructure === undefined) return undefined;
@@ -6879,7 +6856,7 @@ function bareMappingElementTypeD(
  *
  * With `keepError`, an application that derives `error` (the operator
  * refuses the elements) gives `error` instead of `undefined`, as for
- * `bareMappingElementTypeD`.
+ * `mappingLiteralElementTypeD`.
  */
 function bareOperatorElementTypeD(
   fn: OperandDescriptor,
@@ -9597,7 +9574,7 @@ function scanTypeOfUnknownResult(
  * not absorb that arm. That is correct when the callback is a function
  * literal: its type is derived from its body with the parameter typed by
  * the cells, `missing` arm included, so `Map(x ↦ x, L)` keeps an absent
- * cell, and `Map(x ↦ x + 1, L)` gives `NaN` for it. A DECLARED result (a
+ * cell, and `Map(x ↦ x + 1, L)` gives `Missing` for it. A DECLARED result (a
  * library operator, `Sqrt`, or a function symbol declared
  * `(integer) -> integer`) says nothing about the absent cell, where the
  * call answers the absence marker of its result (`NaN` for a number,
@@ -9625,16 +9602,6 @@ function withDeclaredCallbackAbsence(
     const { engine } = context;
     const sources = ops.slice(1);
     const fn = ops[0]?.structureOf?.();
-    // A function literal with an annotated parameter is not typed from its
-    // body with the absent cells (`bareMappingElementTypeD` reads bare
-    // parameters only): its own result type describes a present cell. A
-    // call with `Missing` at an annotated numeric parameter is `Missing`
-    // (`apply()`, `function-utils.ts`), so the element type gains a
-    // `missing` arm: `Map((x: integer) ↦ x + 1, m)` with `m := [1,
-    // Missing]` is `[2, Missing]`, typed `list<integer | missing>`.
-    const annotatedLiteral =
-      fn?.kind === 'function-literal' &&
-      fn.parameters.some((p) => p.annotated !== undefined);
     // A callback with no known result (a symbol declared `function`) has no
     // declared result to absorb into: the handler types its elements
     // `unknown`, or `missing | unknown` for a source whose elements can be
@@ -9645,46 +9612,10 @@ function withDeclaredCallbackAbsence(
     if (
       ops[0] === undefined ||
       !sources.some((d) => typeCouldHoldMissing(d.type)) ||
-      (fn?.kind === 'function-literal' && !annotatedLiteral) ||
+      fn?.kind === 'function-literal' ||
       callbackHasUnknownResult(ops[0], engine)
     )
       return handler(ops, context);
-    if (annotatedLiteral) {
-      const t = handler(
-        ops.map((d, i) =>
-          i === 0 || !typeContainsMissing(d.type)
-            ? d
-            : {
-                type: stripMissingFromType(d.type),
-                facts: d.facts,
-                structureOf: d.structureOf,
-              }
-        ),
-        context
-      );
-      if (t === undefined) return undefined;
-      // The cell of an absent element is `Missing`; every other cell is a
-      // result of the literal, typed by its own result type.
-      const r = resolveTypeAlias(t.type);
-      const present = callbackResultTypeD(ops[0], engine);
-      return BoxedType.forResult(
-        present !== undefined &&
-          typeof r !== 'string' &&
-          (r.kind === 'list' ||
-            r.kind === 'set' ||
-            r.kind === 'collection' ||
-            r.kind === 'indexed_collection')
-          ? {
-              kind: r.kind,
-              elements: reduceType({
-                kind: 'union',
-                types: [present, 'missing'],
-              }),
-            }
-          : withMissingElements(t.type),
-        engine._typeResolver
-      );
-    }
     const declared = callbackResultTypeD(ops[0], engine);
     if (declared !== undefined && typeCouldHoldMissing(declared))
       return handler(ops, context);
@@ -18176,7 +18107,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // operator over elements that may be collections by its own type
         // handler (`broadcastingCallbackElementTypeD`).
         const derived =
-          bareMappingElementTypeD(ops[0], [ops[1]], engine, derive) ??
+          mappingLiteralElementTypeD(ops[0], [ops[1]], engine, derive) ??
           bareOperatorElementTypeD(ops[0], [ops[1]], engine, derive) ??
           userCallbackOverRowsTypeD(ops[0], ops[1], engine) ??
           broadcastingCallbackElementTypeD(ops[0], [ops[1]], engine, derive);
@@ -18310,7 +18241,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // `list<unknown>`. Before, the declared result of the callback typed
       // the cells (`list<number>`, `list<value>`). (CE-452)
       const resultType =
-        bareMappingElementTypeD(ops[0], ops.slice(1), engine, derive, true) ??
+        mappingLiteralElementTypeD(ops[0], ops.slice(1), engine, derive, true) ??
         bareOperatorElementTypeD(ops[0], ops.slice(1), engine, derive, true) ??
         broadcastingCallbackElementTypeD(
           ops[0],
@@ -19715,8 +19646,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // read as `NaN`, and the callback, whose parameter is not stamped for
     // such a cell type, was typed with an `unknown` parameter, read as a
     // number: the result was typed `list<number>`.
-    // - A function literal with bare parameters is typed from its body with
-    //   the parameter typed by the cells (`bareMappingElementTypeD`), as for
+    // - A function literal is typed from its body with
+    //   the parameter typed by the cells (`mappingLiteralElementTypeD`), as for
     //   `Map`. Otherwise its own result type is used.
     // - A symbol whose declared result says nothing, or whose signature has
     //   a parameter typed `unknown` (`f := x ↦ [x, x]`), is typed by its
@@ -19748,7 +19679,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const isLiteral = literal?.kind === 'function-literal';
       const fromBody =
         absentCells && isLiteral && source !== undefined && fn !== undefined
-          ? bareMappingElementTypeD(fn, [source], engine, derive)
+          ? mappingLiteralElementTypeD(fn, [source], engine, derive)
           : undefined;
       // With `f := x ↦ [x, x]`, whose signature is
       // `(unknown) -> list<unknown>`, `FlatMap([1, 2], f)` is typed by the
@@ -19796,32 +19727,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         fn === undefined
       )
         return BoxedType.forResult(result, engine._typeResolver);
-      // A call of a literal with `Missing` at an annotated numeric parameter
-      // is `Missing` (`apply()`, `function-utils.ts`), and is spliced as one
-      // element: `(x: integer) ↦ [x]` over `[1, Missing]` is `[1, Missing]`,
-      // typed `list<integer | missing>`.
-      if (
-        literal?.kind === 'function-literal' &&
-        literal.parameters.some((p) => p.annotated !== undefined)
-      )
-        return BoxedType.forResult(
-          {
-            kind: 'list',
-            elements: reduceType({
-              kind: 'union',
-              types: [result.elements, 'missing'],
-            }),
-          },
-          engine._typeResolver
-        );
       // Any other result (a declared one, the own type of a bare literal, or
       // the call of a symbol on a cell type with no `missing` arm) describes
       // the call on a present cell only. The call on an absent cell is
       // described as for a declared callback of `Map`: the absorption of
       // `absorbOperandAbsence`, and a `missing` arm when that call can be
-      // absent. A literal with a bare parameter that
-      // `bareMappingElementTypeD` could not type gets that arm too: its own
-      // type was computed with the parameter `unknown`, a value, and the
+      // absent. A literal that
+      // `mappingLiteralElementTypeD` could not type gets that arm too: its own
+      // type describes present arguments only, and the
       // absent cell can go through its body as it is. The element type is
       // the join of both calls, so the result of the present call is kept
       // beside the absorbed one.
@@ -19838,11 +19751,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         false,
         false
       );
-      const bareParameter =
-        literal?.kind === 'function-literal' &&
-        literal.parameters.some((p) => p.annotated === undefined);
       const absent =
-        bareParameter || absentCellAnswerMayBeMissing(fn, [source!], derive)
+        isLiteral || absentCellAnswerMayBeMissing(fn, [source!], derive)
           ? withMissingElements(absorbed)
           : absorbed;
       const absentElements = collectionElementType(absent) ?? absent;
@@ -25309,7 +25219,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           )
         );
         const inferred =
-          bareMappingElementTypeD(ops[0], sources, engine, derive) ??
+          mappingLiteralElementTypeD(ops[0], sources, engine, derive) ??
           deriveApplicationOf(
             {
               head: shape?.kind === 'symbol' ? shape.name : 'Apply',

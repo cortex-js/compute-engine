@@ -10,7 +10,11 @@ describe('STEFNOTCH #9', () => {
       .toMatchInlineSnapshot(`
       [
         "Integrate",
-        ["Function", ["Multiply", 3, "x"], "x"],
+        [
+          "Error",
+          ["ErrorCode", "incompatible-type", "'function'", "'number'"],
+          ["InvisibleOperator", 3, "x"]
+        ],
         ["Error", "expected-closing-delimiter", ["LatexString", "{⬚}"]],
         ["Error", "expected-closing-delimiter", ["LatexString", "{⬚}"]]
       ]

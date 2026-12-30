@@ -183,7 +183,7 @@ describe('A slot in the operand of a calculus operator (CE-4421)', () => {
     ['map(limit(_^2, 2), [1, 2])', '[4,4]'],
     ['map(integrate(_^2, (0, 1)), [1, 2])', '[1/3,1/3]'],
     ['map(_ * limit(_^2, 2), [1, 2])', '[4,8]'],
-    ['map(limit(_, 2), [t^2])', '[4]'],
+    ['map(limit(_, 2), [t => t^2])', '[4]'],
     // A slot next to a calculus operator that does not hold it.
     ['x^2 |> replaceAll(_, Rule(x, D(y^2, y)))', '4y^2'],
     ['let e = x^2; e |> replaceAll(_1, Rule(x, D(t^2, t)))', '4t^2'],

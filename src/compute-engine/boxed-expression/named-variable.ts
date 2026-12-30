@@ -210,7 +210,7 @@ export const isSlot = (x: Expression | undefined): boolean =>
   isSymbol(x) && ANONYMOUS_SLOT_NAMES.has(x.symbol);
 
 /** Whether the operands `ops` of `head`, as written, name no variable: the
- * first one is a function, or is read as one (`implicit-function.ts`). A slot
+ * first one must supply a function (`implicit-function.ts`). A slot
  * alone, `limit(_, 2)`, waits for the function that takes its place. */
 export function namesNoVariable(head: string, ops: Operands): boolean {
   return (

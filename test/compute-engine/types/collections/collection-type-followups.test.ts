@@ -76,7 +76,7 @@ describe('1. FLATMAP OVER A SOURCE WITH ABSENT CELLS', () => {
       'list<integer | missing>',
       '[1,1,"Missing","Missing"]',
     ],
-    [['Function', 'x', 'x'], 'list<missing | unknown>', '[1,"Missing"]'],
+    [['Function', 'x', 'x'], 'list<integer | missing>', '[1,"Missing"]'],
     [
       ['Function', ['Add', 'x', 1], 'x'],
       'list<integer | missing>',
@@ -85,19 +85,16 @@ describe('1. FLATMAP OVER A SOURCE WITH ABSENT CELLS', () => {
     ['Sqrt', 'list<complex | infinity | missing>', '[1,"Missing"]'],
     // `IsPrime(Missing)` is `Missing`: before, typed `list<boolean>`.
     ['IsPrime', 'list<boolean | missing>', '[False,"Missing"]'],
-    // A call with `Missing` at an annotated numeric parameter is `Missing`,
-    // spliced as one element, and the result type has a `missing` arm.
+    // Each callback contributes the full list it builds, even for Missing.
     [
       ['Function', ['List', 'x'], ['Typed', 'x', "'integer'"]],
       'list<integer | missing>',
       '[1,"Missing"]',
     ],
-    // A `Missing` the callback returns for a present cell is kept beside the
-    // `Missing` of the absent cell.
     [
       ['Function', ['List', 'x', 'Missing'], ['Typed', 'x', "'integer'"]],
       'list<integer | missing>',
-      '[1,"Missing","Missing"]',
+      '[1,"Missing","Missing","Missing"]',
     ],
   ] as [MathJsonExpression, string, string][])('%j', (fn, type, value) => {
     expect(
@@ -133,7 +130,7 @@ describe('1. FLATMAP OVER A SOURCE WITH ABSENT CELLS', () => {
         ),
         'list<integer | missing>'
       )
-    ).toBe('[1,"Missing","Missing"]');
+    ).toBe('[1,"Missing","Missing","Missing"]');
   });
 
   test('the Epsil route', () => {
@@ -189,10 +186,7 @@ describe('1. FLATMAP OVER A SOURCE WITH ABSENT CELLS', () => {
 });
 
 describe('1b. MAP OF A LITERAL WITH AN ANNOTATED PARAMETER OVER ABSENT CELLS', () => {
-  // A call with `Missing` at an annotated numeric parameter is `Missing`,
-  // whatever the body, as an operator over `Missing` is:
-  // `Map((x: integer) ↦ x + 1, m)` is `[2, Missing]`, typed
-  // `list<integer | missing>`.
+  // Addition, list construction and comparison each use the same input.
   const engine = new ComputeEngine();
   engine.assign('m', engine.box(['List', 1, 'Missing']));
   const annotated = (body: MathJsonExpression): MathJsonExpression => [
@@ -202,16 +196,19 @@ describe('1b. MAP OF A LITERAL WITH AN ANNOTATED PARAMETER OVER ABSENT CELLS', (
   ];
 
   test.each([
-    [['Add', 'x', 1], 'list<integer | missing>', '[2,"Missing"]'],
-    [['List', 'x'], 'list<missing | vector<integer^1>>', '[[1],"Missing"]'],
+    ['x', 'list<integer | missing^2>', '[1,"Missing"]'],
+    [['IsMissing', 'x'], 'list<boolean^2>', '[False,True]'],
+    [['Coalesce', 'x', 2], 'vector<integer^2>', '[1,2]'],
+    [['Add', 'x', 1], 'list<integer | missing^2>', '[2,"Missing"]'],
+    [['List', 'x'], 'matrix<integer | missing^(2x1)>', '[[1],["Missing"]]'],
     // A `Missing` that the body returns for a present cell is kept beside the
     // `Missing` of the absent cell.
     [
       ['If', ['Greater', 'x', 0], 'Missing', 'x'],
-      'list<integer | missing>',
+      'list<integer | missing^2>',
       '["Missing","Missing"]',
     ],
-    [['Greater', 'x', 0], 'list<boolean | missing>', '[True,"Missing"]'],
+    [['Greater', 'x', 0], 'list<boolean^2>', '[True,False]'],
   ] as [MathJsonExpression, string, string][])('%j', (body, type, value) => {
     expect(
       expectTypeHoldsValue(
@@ -261,7 +258,7 @@ describe('1b. MAP OF A LITERAL WITH AN ANNOTATED PARAMETER OVER ABSENT CELLS', (
         engine.parse(
           '\\operatorname{Map}((x: \\mathrm{integer}) \\mapsto x + 1, m)'
         ),
-        'list<integer | missing>'
+        'list<integer | missing^2>'
       )
     ).toBe('[2,"Missing"]');
   });

@@ -64,18 +64,34 @@ describe('A DERIVED CALL CHECKS A DECLARED SIGNATURE', () => {
     expect(derived(ce, 'k', [t])).toBe(expected);
   });
 
-  test('a missing point propagates but a possibly absent integer is still refused', () => {
-    const missing = ce.box(['k', 'Missing']);
-    expect(missing.type.toString()).toBe('missing');
-    expect(missing.evaluate().json).toBe('Missing');
-    expect(derived(ce, 'k', ['missing'])).toBe(missing.type.toString());
-
-    ce.declare('b', 'boolean');
-    const arg = ce.box(['If', 'b', 3, 'Missing']);
-    expect(arg.type.toString()).toBe('integer | missing');
-    const call = ce.box(['k', arg]);
-    expect(call.type.toString()).toBe('error');
-    expect(derived(ce, 'k', [arg.type.toString()])).toBe(call.type.toString());
+  test.each([
+    ['real', 3, "'ab'"],
+    ['string', "'ab'", 3],
+    ['tuple<number, number>', ['Tuple', 1, 2], 3],
+  ] as const)('only present alternatives must fit %s', (param, good, bad) => {
+    const engine = new ComputeEngine();
+    engine.declare('g', `(${param}) -> integer`);
+    engine.assign('g', engine.box(['Function', 7, 'x']));
+    const literal = engine.box([
+      'Function',
+      7,
+      ['Typed', 'x', { str: 'real' }],
+      ['Typed', 'y', { str: param }],
+    ]);
+    engine.assign('h', literal);
+    engine.declare('b', 'boolean');
+    for (const [arg, expected] of [
+      [engine.Missing, 'integer'],
+      [engine.box(['If', 'b', good, 'Missing']), 'integer'],
+      [engine.box(['If', 'b', bad, 'Missing']), 'error'],
+    ] as const) {
+      const call = engine.box(['g', arg]);
+      expect(call.type.toString()).toBe(expected);
+      expect(derived(engine, 'g', [arg.type.toString()])).toBe(expected);
+      const partial = engine.box(['Apply', ['h', 3], arg]);
+      expect(partial.type.toString()).toBe(expected);
+    }
+    expect(engine.box(['g', 'Missing']).evaluate().json).toBe(7);
   });
 
   test('the box and the parse routes agree', () => {

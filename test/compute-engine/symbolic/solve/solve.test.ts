@@ -2402,15 +2402,17 @@ describe('SOLVE OPERATOR (B9)', () => {
     ]);
   });
 
-  // With no unknown, the equation is read as a function of one variable
+  // Without an explicit unknown, Solve requires a function of one variable
   // (`docs/SCOPING-MODEL.md`, "Operators that expect a function").
   describe('no unknown', () => {
     const roots = '[1/3 + sqrt(13)/3,1/3 - sqrt(13)/3]';
     const run = (src: string) =>
       executeEpsil(new ComputeEngine(), src).value?.toString();
 
-    test('the one name of the equation is the variable', () => {
-      const r = ce.expr(['Solve', ['Equal', ['Power', 'y', 2], 1]]);
+    test('the variable must be declared even when there is only one name', () => {
+      const eq = ['Equal', ['Power', 'y', 2], 1];
+      expect(ce.expr(['Solve', eq]).evaluate().operator).toBe('Error');
+      const r = ce.expr(['Solve', ['Function', eq, 'y']]);
       expect(r.op1.operator).toBe('Function');
       expect(r.evaluate().json).toEqual(['List', 1, -1]);
     });
@@ -2444,7 +2446,7 @@ describe('SOLVE OPERATOR (B9)', () => {
           .toString();
       expect(solve(['Out', 2])).toContain('Error(');
       expect(solve(['Out', 2], 'x')).toBe(roots);
-      expect(solve(['Evaluate', ['Out', 2]])).toBe(roots);
+      expect(solve(['Evaluate', ['Out', 2]])).toContain('incompatible-type');
       expect(solve(['Equal', ['Out', 2], 1], 'x')).toBe('[5/3,-1]');
       expect(executeEpsil(ce, 'solve(Out(2), x)').value?.toString()).toBe(
         roots
@@ -2478,10 +2480,10 @@ describe('SOLVE OPERATOR (B9)', () => {
       ).toEqual(['List', 2, -2]);
     });
 
-    test('pipeline: eq |> Solve', () => {
-      expect(ce.parse('x^2 = 4 \\rhd \\mathrm{Solve}').evaluate().json).toEqual(
-        ['List', 2, -2]
-      );
+    test('piping an equation to Solve requires an explicit unknown', () => {
+      expect(
+        ce.parse('x^2 = 4 \\rhd \\mathrm{Solve}').evaluate().toString()
+      ).toContain('incompatible-type');
     });
 
     // A stored formula is a value, and not a function.
@@ -2489,14 +2491,14 @@ describe('SOLVE OPERATOR (B9)', () => {
       const p = 'let p = 3x^2 - 2x - 4\n';
       expect(run(p + 'solve(p)')).toContain('Error(');
       expect(run(p + 'solve(p, x)')).toBe(roots);
-      expect(run(p + 'solve(evaluate(p))')).toBe(roots);
-      expect(run(p + 'solve(evaluate(p) == 1)')).toBe('[5/3,-1]');
+      expect(run(p + 'solve(evaluate(p))')).toContain('incompatible-type');
+      expect(run(p + 'solve(evaluate(p) == 1, x)')).toBe('[5/3,-1]');
       expect(run(p + 'solve(p == 1, x)')).toBe('[5/3,-1]');
       expect(run(p + 'solve(p, p)')).toBe('[0]');
       expect(run(p + 'solve(ReleaseHold(Hold(p)), p)')).toBe('[0]');
       expect(run('let p = x^2 - 4\nnSolve(p, x)')).toBe('[2,-2]');
       // The name `p` is the parameter, also when it has a value.
-      expect(run(p + 'solve(p == 1)')).toBe('[1]');
+      expect(run(p + 'solve(p => p == 1)')).toBe('[1]');
     });
 
     test('a name that holds a formula, with another name', () => {
@@ -2515,7 +2517,7 @@ describe('SOLVE OPERATOR (B9)', () => {
       const read = ce.expr(['Solve', ['Add', 'q', 1]]);
       ce.assign('q', ce.expr(['Subtract', ['Power', 'x', 2], 4]));
       expect(named.evaluate().json).toEqual(['List', 2, -2]);
-      expect(read.evaluate().toString()).toBe('[-1]');
+      expect(read.evaluate().toString()).toContain('incompatible-type');
     });
 
     test('a coefficient with a value', () => {
@@ -2527,7 +2529,7 @@ describe('SOLVE OPERATOR (B9)', () => {
         third
       );
       expect(
-        ce.box(['Solve', equation(['Evaluate', 'a'])]).evaluate().json
+        ce.box(['Solve', equation(['Evaluate', 'a']), 'y']).evaluate().json
       ).toEqual(third);
       expect(ce.box(['Solve', equation('a')]).evaluate().operator).toBe(
         'Error'
@@ -3873,7 +3875,8 @@ describe.each(['Solve', 'NSolve'])(
       const p = ce.box(['Subtract', ['Square', 'x'], 4]);
       ce.assign('p', p);
       const solve = (body: any) => ce.box([head, body, ['List']]).evaluate();
-      expect(solve(p).toString()).toBe('[2,-2]');
+      expect(solve(p).operator).toBe('Error');
+      expect(solve(['Function', p, 'x']).toString()).toBe('[2,-2]');
       // A name alone is the name of a function.
       expect(solve('p').operator).toBe('Error');
     });

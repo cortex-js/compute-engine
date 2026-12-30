@@ -386,7 +386,7 @@ describe('EPSIL HOVER: THE ENGINE', () => {
 
   test('the source is not evaluated and declares nothing in the engine', () => {
     const engine = new ComputeEngine();
-    const source = 'let a = 2\nlimit(sin(h)/h, 0) + a + b';
+    const source = 'let a = 2\nlimit(sin(h)/h, h, 0) + a + b';
     expect(epsilHover(engine, source, source.indexOf('h)'))?.kind).toBe(
       'variable'
     );

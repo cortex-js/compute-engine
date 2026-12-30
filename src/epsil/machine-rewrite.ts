@@ -434,6 +434,13 @@ export function rewriteEmitter(
     if (h === 'Simplify' && args.length === 2)
       return run(h, data(a, 'rule'), data(b));
     if (h === 'Solve') return run(h, data(a, 'rule'), read(b));
+    // The tuple in NIntegrate(e, (t, a, b)) is a binding clause.
+    // Keep the variable as syntax and read the bounds in the caller.
+    if (h === 'NIntegrate' && args.length === 2 && op(b) === 'Tuple') {
+      const [variable, ...bounds] = operands(b);
+      if (bounds.length !== 2) return fail(b);
+      return run(h, read(a), raw('Tuple', [data(variable), ...bounds.map(read)]));
+    }
     if (h === 'Evaluate') return read(a);
     if (h === 'MatchesType' && op(b) === 'TypeFrom')
       return call('type', read(a), quote(stringValue(operands(b)[0])!));

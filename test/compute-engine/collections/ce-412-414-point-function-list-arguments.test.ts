@@ -444,13 +444,9 @@ describe('CE-418: A broadcastable<tuple<…>> PARAMETER BESIDE A BARE tuple<…>
     }
   });
 
-  test('an absent point at a broadcastable slot answers Missing', async () => {
-    // User decision 2026-10-24, ROADMAP CE-420 (option A): both parameters
-    // `broadcastable<tuple<…>>` answer `Missing` for an absent point, as a
-    // bare `tuple<…>` parameter does. Before, the absent point was bound to
-    // the parameter: an `incompatible-type` error in that cell.
+  test('a pair of coordinate sums preserves each absent coordinate', async () => {
     const A = ['List', ['Tuple', 10, 20], 'Missing'];
-    const expected = ['List', ['Tuple', 11, 22], 'Missing'];
+    const expected = ['List', ['Tuple', 11, 22], ['Tuple', 'Missing', 'Missing']];
     const ce = engine(SIGS['both broadcastable']);
     const call = ce.box(['f', L, A] as never);
     expect(call.evaluate().json).toEqual(expected);
@@ -461,28 +457,19 @@ describe('CE-418: A broadcastable<tuple<…>> PARAMETER BESIDE A BARE tuple<…>
     expect(
       ce.parse('f([(1,2),(3,4)], [(10,20), \\mathrm{Missing}])').evaluate().json
     ).toEqual(expected);
-    // The type has the `missing` arm and admits the value. A point is not a
-    // collection, so the type keeps the length of the list of points
-    // (`docs/plans/2026-11-29-tuple-as-value.md`).
-    expect(call.type.toString()).toMatch(/^list<\(missing \| tuple<.*\^2>$/);
+    expect(call.type.matches('list<any^2>')).toBe(true);
     expect(isSubtype(call.evaluate().type.type, call.type.type)).toBe(true);
   });
 
-  test('a list of absent points answers a list of Missing at broadcastable slots', async () => {
-    // `[Missing, Missing]`, typed `list<missing^2>`, is read as a list of
-    // absent points (ROADMAP CE-420).
+  test('all absent points still give one pair per cell', async () => {
     const A = ['List', 'Missing', 'Missing'];
     const ce = engine(SIGS['both broadcastable']);
     const call = ce.box(['f', L, A] as never);
-    expect(call.evaluate().json).toEqual(['List', 'Missing', 'Missing']);
-    expect((await call.evaluateAsync()).json).toEqual([
-      'List',
-      'Missing',
-      'Missing',
-    ]);
-    expect(call.type.toString()).toBe(
-      'list<(missing | tuple<number, number>)^2>'
-    );
+    const pair = ['Tuple', 'Missing', 'Missing'];
+    expect(call.evaluate().json).toEqual(['List', pair, pair]);
+    expect((await call.evaluateAsync()).json).toEqual(['List', pair, pair]);
+    expect(call.type.matches('list<any^2>')).toBe(true);
+    expect(isSubtype(call.evaluate().type.type, call.type.type)).toBe(true);
     // At a bare tuple slot, the list is an error.
     for (const [name, sig] of BARE) {
       const args = name === 'broadcastable second' ? [A, L] : [L, A];
@@ -644,17 +631,10 @@ describe('review round 2 (interpreter)', () => {
     expect(isSubtype(value.type.type, call.type.type)).toBe(true);
   });
 
-  for (const [name, sig] of [
-    // ROADMAP CE-420, user decision 2026-10-24. A list at a bare tuple slot
-    // is an error (CE-418 above).
-    ['both broadcastable', `(${B}, ${B})`],
-  ] as const) {
-    test(`an absent point in a list longer than the eager threshold is Missing (${name})`, async () => {
-      // A list longer than `MAX_SIZE_EAGER_COLLECTION` is mapped lazily.
-      // Before, the lazy map bound the absent point to the parameter, which
-      // is an `incompatible-type` error, while a short list gave `Missing`.
-      const ce = engine(sig);
-      const n = MAX_SIZE_EAGER_COLLECTION + 20;
+  test.each([3, MAX_SIZE_EAGER_COLLECTION + 20])(
+    'a map over %i points preserves absent coordinates',
+    async (n) => {
+      const ce = engine(`(${B}, ${B})`);
       const points = [
         'List',
         ...Array.from({ length: n }, (_, k) => ['Tuple', k, k]),
@@ -665,35 +645,15 @@ describe('review round 2 (interpreter)', () => {
           k === 1 ? 'Missing' : ['Tuple', 10, 20]
         ),
       ];
-      const json = sig.startsWith(`(${POINT}, ${B}`)
-        ? ['f', withAbsent, points]
-        : ['f', points, withAbsent];
-      const call = ce.box(json as never);
+      const call = ce.box(['f', points, withAbsent] as never);
       for (const value of [call.evaluate(), await call.evaluateAsync()]) {
         expect(value.count).toBe(n);
         expect(value.at(1)?.toString()).toBe('(10, 20)');
-        expect(value.at(2)?.symbol).toBe('Missing');
+        expect(value.at(2)?.json).toEqual(['Tuple', 'Missing', 'Missing']);
         expect(value.at(3)?.toString()).toBe('(12, 22)');
       }
-      // Control: a short list gives `Missing` too.
-      const short = sig.startsWith(`(${POINT}, ${B}`)
-        ? [
-            'f',
-            ['List', ['Tuple', 10, 20], 'Missing'],
-            ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
-          ]
-        : [
-            'f',
-            ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
-            ['List', ['Tuple', 10, 20], 'Missing'],
-          ];
-      expect(ce.box(short as never).evaluate().json).toEqual([
-        'List',
-        ['Tuple', 11, 22],
-        'Missing',
-      ]);
-    });
-  }
+    }
+  );
 });
 
 describe('review round 3 (compiler)', () => {

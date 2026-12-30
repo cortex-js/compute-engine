@@ -751,50 +751,50 @@ describe('a local named by the result of a call or a block', () => {
   // function"). A parameter of the function around it is not a parameter of the
   // expression.
   test.each([
-    ['a local of a block', 'do { let y = 3; D(evaluate(y) * t) }', '(t) => 3'],
+    ['a local of a block', 'do { let y = 3; D(t => y * t) }', '(t) => 3'],
     [
       'a parameter',
-      'function f(y) { D(evaluate(y) * t^2) }\nf(3)',
+      'function f(y) { D(t => y * t^2) }\nf(3)',
       '(t) => 6t',
     ],
-    ['in a list', 'do { let y = 3; [D(evaluate(y) * t), 1] }', '[(t) => 3,1]'],
-    ['applied', 'do { let y = 3; D(evaluate(y) * t)(2) + 1 }', '4'],
+    ['in a list', 'do { let y = 3; [D(t => y * t), 1] }', '[(t) => 3,1]'],
+    ['applied', 'do { let y = 3; D(t => y * t)(2) + 1 }', '4'],
     [
       'nested blocks',
-      'do { let z = 2; do { let y = 3; D(evaluate(y) * t * evaluate(z)) } }',
+      'do { let z = 2; do { let y = 3; D(t => y * t * z) } }',
       '(t) => 6',
     ],
     [
       'a series',
-      'do { let y = 3; Series(evaluate(y) * Sin(t)) }',
+      'do { let y = 3; Series(t => y * Sin(t)) }',
       '(t) => 3t - 1/2 * t^3 + 1/40 * t^5 + BigO(t^7)',
     ],
     [
       'a name that is a parameter of the call',
-      'let y = 3; let g = (t) => D(evaluate(y) * t^2); g(2)',
+      'let y = 3; let g = (t) => D(t => y * t^2); g(2)',
       '(t) => 6t',
     ],
     [
       'a closure made by a call',
-      'function f() { let y = 3; (t) => D(evaluate(y) * t^2) }\nf()(2)',
+      'function f() { let y = 3; (t) => D(t => y * t^2) }\nf()(2)',
       '(t) => 6t',
     ],
     [
       'the values of two parameters',
-      'let g = (t, s) => D(y * evaluate(t)^2 * evaluate(s)); g(2, 5)',
+      'let g = (t, s) => D(y => y * t^2 * s); g(2, 5)',
       '(y) => 20',
     ],
     [
       'the value of a local',
-      'let y = 3; let g = (t) => { let u = t^2; D(y * evaluate(u)) }; g(1)',
+      'let y = 3; let g = (t) => { let u = t^2; D(y => y * u) }; g(1)',
       '(y) => 1',
     ],
     [
       'in a returned closure',
-      'let y = 3; let g = (t, s) => (y) => D(y * evaluate(t)^2 * evaluate(s)); g(2, 5)(7)',
+      'let y = 3; let g = (t, s) => (y) => D(y => y * t^2 * s); g(2, 5)(7)',
       '(y) => 20',
     ],
-  ])('a derivative with no variable: %s', (_, src, expected) => {
+  ])('an explicit callback: %s', (_, src, expected) => {
     expect(run(src)).toBe(expected);
   });
 
@@ -837,35 +837,13 @@ describe('a local named by the result of a call or a block', () => {
 
   // A local and a parameter are names of the expression, also with a value.
   test.each([
-    'do { let y = 3; D(evaluate(y) * t * z) }',
-    'let y = 3; let g = (t) => { let u = t^2; D(y * u) }; g(2)',
-    'let y = 3; let g = (t, s) => D(y * t^2 * s); g(2, 5)',
-    'let y = 3; let g = (t) => { let u = t^2; Series(y * Sin(u)) }; g(2)',
-  ])('more than one name and no variable is an error: %s', (src) => {
-    const { value } = executeEpsil(new ComputeEngine(), src);
-    expect(value!.toString()).toContain('callback-arity');
-  });
-
-  // Known limitation: a request for a local, with no variable named, in a branch that
-  // is taken after the block of the local ends, is the error.
-  test('a derivative with no variable reads a local that is gone', () => {
-    const ce = new ComputeEngine();
-    const { value } = executeEpsil(
-      ce,
-      'do { let y = 3; if v > 0 { D(evaluate(y) * t) } else { 0 } }'
-    );
-    ce.assign('v', 1);
-    expect(value!.evaluate().toString()).toContain('callback-arity');
-  });
-
-  test.each([
     [
       'the values of two parameters',
-      'let y = 3; let g = (t, s) => if v > 0 { D(y * evaluate(t)^2 * evaluate(s)) } else { 0 }; g(2, 5)',
+      'let y = 3; let g = (t, s) => if v > 0 { D(y => y * t^2 * s) } else { 0 }; g(2, 5)',
       '(y) => 20',
     ],
   ])(
-    'a derivative with no variable in a branch taken later: %s',
+    'an explicit callback in a branch taken later: %s',
     (_, src, expected) => {
       const ce = new ComputeEngine();
       const { value } = executeEpsil(ce, src);

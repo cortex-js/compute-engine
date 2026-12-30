@@ -698,9 +698,9 @@ describe('CE-4223: A HELD OPERAND READS A CONSTANT THAT IS DECLARED AGAIN', () =
   });
 
   test.each([
-    ['NIntegrate(c * x, 0, 1)', 1],
-    ['ND(c * x, 1)', 2],
-    ['NLimit((1 + c/x)^x, Infinity)', Math.exp(2)],
+    ['NIntegrate(x => c * x, 0, 1)', 1],
+    ['ND(x => c * x, 1)', 2],
+    ['NLimit(x => (1 + c/x)^x, Infinity)', Math.exp(2)],
   ])('a numeric operator: %s', (body, expected) => {
     const ce = new ComputeEngine();
     run(ce, `const c = 2\nfunction g() { ${body} }\ng()`);

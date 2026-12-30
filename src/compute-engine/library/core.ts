@@ -1,7 +1,5 @@
+import { isFunctionForm } from '../boxed-expression/function-form.js';
 import {
-  asFunction,
-  isNameCountError,
-  implicitFunction,
   functionOperatorHandlers,
 } from '../boxed-expression/implicit-function.js';
 import {
@@ -180,6 +178,7 @@ import {
   literalArgumentsWithDefaults,
   noteShieldedResult,
   shadowsQualifiedName,
+  operatorReadsVariable,
   snapshotRunVariables,
   withWrittenScope,
   viewOverSavedValues,
@@ -784,7 +783,7 @@ function isConstantLiteral(f: Expression): boolean {
 }
 
 /** Prefer unknowns. If a previous cell assigned all the names, the
- * formula can still supply a variable, as it does for Limit (CE-4090). */
+ * formula can still supply a variable for EvaluateAt (CE-4090). */
 function evaluateAtLiteral(expr: Expression): Expression | undefined {
   const fn = canonicalFunctionLiteral(expr);
   if (
@@ -1582,16 +1581,12 @@ function pipeStageWithImplicitTopic(
       : undefined;
   const arms = member?.signatures ?? signatureArms(opDef?.signature.type);
   if (arms === undefined) return undefined;
-  if (
-    !implicitTopicArityFits(arms, written.length) &&
-    !holdsOnlyBounds(
-      name,
-      written.map((x) => describe(x))
-    )
-  )
+  const bounds = (name === 'Table' || name === 'Integrate') &&
+    holdsOnlyBounds(name, written.map((x) => describe(x)));
+  if (!bounds && !implicitTopicArityFits(arms, written.length))
     return undefined;
   const at =
-    member?.receiver === true
+    member?.receiver === true || (name === 'Table' && bounds)
       ? 0
       : implicitTopicSlot(
           arms,
@@ -1692,12 +1687,21 @@ function implicitTopicArityFits(
   });
 }
 
-/** Whether the arguments `args` of `Integrate` start with bounds, `(x, 0, 1)` or a
- * number: the function that it expects before them is missing. */
+/** A stage with only bounds or iterators still needs its body. */
 function holdsOnlyBounds(
   head: string,
   args: ReadonlyArray<OperandDescriptor>
 ): boolean {
+  if (head === 'Table')
+    return args.length > 0 && args.every((arg) => {
+      const spec = arg.structureOf?.();
+      return (
+        spec?.kind === 'tuple' &&
+        spec.arity >= 2 &&
+        spec.arity <= 4 &&
+        spec.elements[0].structureOf?.()?.kind === 'symbol'
+      );
+    });
   if (head !== 'Integrate') return false;
   const st = args[0]?.structureOf?.();
   if (st?.kind === 'number') return true;
@@ -2787,6 +2791,10 @@ function pipeCompletedCall(
     )
   )
     return call;
+  // A function form already evaluates its argument. Wrapping its slot
+  // in Evaluate(_) would introduce a new function with its own parameter.
+  if (isFunction(op) && isFunctionForm(op.operator, op.ops))
+    return written.canonical;
   const ops = [...written.ops];
   ops[topicAt] = ce._fn('Evaluate', [ops[topicAt]], { canonical: false });
   return ce._fn(written.operator, ops, { canonical: false }).canonical;
@@ -3218,7 +3226,7 @@ function pipeStep(
     const index = stageForMap.operator === 'Apply' ? 1 : 0;
     const slot = stageForMap.ops[index];
     directSlot = isSymbol(slot, '_') || isSymbol(slot, '_1');
-    if (directSlot)
+    if (directSlot && isFunction(f) && !isFunctionForm(f.operator, f.ops))
       f = pipeCompletedCall(ce, index, { call: f, written: stageForMap });
   }
   // A slot inside the formula of a calculus operator or a solver, as in
@@ -3261,22 +3269,7 @@ function pipeStep(
       value: ce.typeError('function', f.type, f.toString()),
     };
 
-  // A stage that `apply()` would lift to a CONSTANT function — one that
-  // is not a function literal, a symbol, or an expression that denotes
-  // a function, and that has neither a slot (`_`, `_1`…`_9`) nor a
-  // free unknown to become a parameter (`5 |> y + 1` is `y ↦ y + 1`) —
-  // ignores the piped value: `[1,2] |> 10 + [3,4][1]` gave `13`. Such
-  // a stage is evaluated instead, and its VALUE is the function to
-  // apply. A value that is provably not a function is the same
-  // `incompatible-type` error as a literal stage (`[1,2] |> 10 + 3`),
-  // because a stage that ignores the piped value is almost certainly a
-  // mistake (user decision 2026-09-30). The explicit spelling of a
-  // constant function, a nullary literal (`() => 7`), is a function
-  // literal and is not affected. A value whose type can still be a
-  // function (an unknown function such as `Compose(Sqrt, Sqrt)`, typed
-  // `unknown`) leaves the pipe unevaluated, as a stage that is an
-  // undefined symbol does: it can evaluate once the function is
-  // defined.
+  // Evaluate a provider once to obtain the function for this stage.
   const dynamic = (): PipeStep => ({
     kind: 'evaluateStage',
     stage: f,
@@ -3311,31 +3304,9 @@ function pipeStep(
   if (isSymbol(f) && f.valueDefinition && !f.type.matches('function'))
     return dynamic();
   if (!isSymbol(f) && !isFunction(f, 'Function')) {
-    const implicit = implicitFunction(f, { operator: 'Pipe', counts: [1] });
-    if (isFunction(implicit, 'AsFunction')) {
-      f = implicit;
-      return dynamic();
-    }
-    const lifted = implicit ?? canonicalFunctionLiteral(f);
-    // A stage whose names became parameters is applied as lifted here, so
-    // that `apply()` does not lift it a second time.
-    if (isFunction(lifted, 'Function') && lifted.nops > 1)
-      return pipeApplicationStep(ce, x, lifted, numericApproximation);
-    if (isNameCountError(lifted)) return { kind: 'value', value: lifted };
-    // A stage of UNKNOWN type comes back unchanged from
-    // `canonicalFunctionLiteral`, held as a function value (its
-    // `isHeldCallee`): `Compose(Sqrt, Sqrt)` for an undefined
-    // `Compose`. Its VALUE decides, as for a constant lift below: a
-    // value that is still of unknown type leaves the pipe
-    // unevaluated, where `apply()` would answer an inert `Apply`.
-    const held = lifted === f && !isFunction(f, 'Function') && f.type.isUnknown;
-    // A call that gives a function, as `D(x => x^2)`: its value is the function.
-    const givesFunction =
-      lifted === f &&
-      f.type.matches('function') &&
-      freeAnonymousSlots(f).size === 0;
-    // A stage with no name is evaluated: its value can be a function.
-    if (isFunction(lifted, 'Error') || held || givesFunction) return dynamic();
+    if (freeAnonymousSlots(f).size === 0) return dynamic();
+    const lifted = canonicalFunctionLiteral(f);
+    if (lifted) return pipeApplicationStep(ce, x, lifted, numericApproximation);
   }
   // The name of a function takes the piped value as a unary function
   // literal does. A stage that is the VALUE of an expression (the step
@@ -4308,13 +4279,11 @@ function pipeImplicitTopicCallType(
         context.engine.lookupDefinition(call.head)?.operator?.signature.type
     );
   if (arms === undefined) return undefined;
-  if (
-    !implicitTopicArityFits(arms, written.length) &&
-    !holdsOnlyBounds(call.head, written)
-  )
+  const bounds = holdsOnlyBounds(call.head, written);
+  if (!bounds && !implicitTopicArityFits(arms, written.length))
     return undefined;
   const at =
-    member?.receiver === true
+    member?.receiver === true || (call.head === 'Table' && bounds)
       ? 0
       : implicitTopicSlot(
           arms,
@@ -6743,14 +6712,9 @@ function letFunctionLiteral(
  * (`c => f(c)` with `f` a variable). A library operator and a constant do
  * not count.
  *
- * A user function defined with `function` does not count either. A program
- * cannot define it twice (the second definition is a `function-redefinition`
- * error). A later program or an assignment can replace it, at which point
- * `listCollectionsOfReplacedFunction()` saves the elements. Counting it here would
- * list every lazy collection whose callback is a user function, also over a
- * literal source: the callback then runs for every element at the
- * assignment, where the documented contract is that it runs only for the
- * elements a consumer reads (`test/compute-engine/collections/lazy-callback-count.test.ts`).
+ * A named function counts when its body reads a variable, including
+ * through another call. A callback of its parameters alone stays lazy
+ * (`test/compute-engine/collections/lazy-callback-count.test.ts`).
  * A callback with an effect is the exception: `listedAssignedValue` lists
  * its collection by `hasListingEffect()` (CE-3190).
  *
@@ -6782,7 +6746,8 @@ function readsVariable(
     if (isValueDef(def))
       return !def.value.isConstant || uninitialized.has(def.value);
     return (
-      (def as { _declaredByStatement?: boolean })._declaredByStatement === true
+      (def as { _declaredByStatement?: boolean })._declaredByStatement === true ||
+      operatorReadsVariable(ce, def.operator, true)
     );
   };
   if (isSymbol(expr)) return isVariable(expr.symbol);
@@ -13313,33 +13278,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
     },
 
-    // The function that an operator reads in an expression with a request:
-    // `map(evaluate(k)*x, L)` is `Map(AsFunction(Evaluate(k)*x, "Map", [1], False), L)`.
-    // The canonical form of the operator makes this call (`implicitFunction()`).
-    AsFunction: {
-      description:
-        'The function that an operator reads in an expression, once the value of each `Evaluate` in it is in place.',
-      lazy: true,
-      signature: '(any, string, list<integer>, boolean) -> function',
-      examples: ['AsFunction(x * Evaluate(1 + 1), "Map", [1], False)'],
-      canonical: (ops, { engine: ce }) =>
-        ce._fn('AsFunction', checkArity(ce, ops, 4)),
-      evaluate: ([e, ...place], options) => {
-        const prepared = prepareQuotation(e, options);
-        return 'error' in prepared
-          ? prepared.error
-          : asFunction(prepared.value, place);
-      },
-      evaluateAsync: async ([e, ...place], options) => {
-        const prepared = await prepareQuotationAsync(e, options);
-        return 'error' in prepared
-          ? prepared.error
-          : options.engine.withEvaluationContext(options, () =>
-              asFunction(prepared.value, place)
-            );
-      },
-    },
-
     // Evaluate an expression at a specific point, potentially symbolically
     // i.e. it's the `f|_{a}` notation
     EvaluateAt: {
@@ -14118,8 +14056,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'unknown. The equation may be an `Equal` expression or a bare expression',
         '(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.',
         'The formulas that the equation reads are formulas in the unknown; the',
-        'other names have their values. Without the unknown, the equation has one',
-        'name, which is the unknown: `Solve(x^2 == 1)`.',
+        'other names have their values. Without an explicit unknown, supply',
+        'a function, as in `Solve(x => x^2 - 1)`.',
         'If a host function returns an error while reducing a coefficient,',
         'Solve stays unevaluated. An empty list means there are no solutions.',
         'A solution outside the declared range of an unknown',
@@ -14303,7 +14241,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // same function. `canonicalSolve()` builds a `Solve` expression, and only
       // its head is changed here.
       canonical: (ops, { engine: ce, scope }) => {
-        const solve = canonicalSolve(ce, ops, 'NSolve');
+        const solve = canonicalSolve(ce, ops);
         if (!isFunction(solve, 'Solve')) return solve;
         return withWrittenScope(ce._fn('NSolve', solve.ops), scope);
       },

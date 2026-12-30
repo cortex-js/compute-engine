@@ -300,12 +300,7 @@ describe('subtyping itself is unchanged', () => {
   });
 });
 
-describe('a `Typed` parameter is governed by its own missing policy', () => {
-  // A parameter slot is NOT the assignment contract: the per-parameter
-  // `missingBehavior` policy already decides what a gated argument does
-  // (`validate.ts` strips the absence arm before the slot is matched), and
-  // this ruling leaves that path alone. Pinned here so a change to either
-  // mechanism shows up as a difference between the two.
+describe('a typed parameter checks present values', () => {
   test('a gated argument reaches a `number` parameter', () => {
     const ce = new ComputeEngine();
     ce.assign(
@@ -324,9 +319,7 @@ describe('a `Typed` parameter is governed by its own missing policy', () => {
     ).toBe('4');
   });
 
-  test('an absent argument at a numeric parameter gives `Missing`', () => {
-    // The call gives `Missing` without running the body (`docs/ERROR-MODEL.md`,
-    // "`Missing` is a result only").
+  test('addition propagates Missing', () => {
     const ce = new ComputeEngine();
     ce.assign(
       'f',

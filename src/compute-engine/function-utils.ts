@@ -128,7 +128,6 @@ import {
   isDictionary,
   isString,
   isNumber,
-  isAbsentSymbol,
   isExpression,
   sym,
   isFreeName,
@@ -161,6 +160,7 @@ import {
   mapToValues,
   nearestBindCall,
 } from './boxed-expression/pending-values.js';
+import { storedValue } from './boxed-expression/stored-value-hook.js';
 import { hasListingEffect } from './boxed-expression/listed-element.js';
 import {
   isAssignedLocal,
@@ -232,8 +232,6 @@ import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
 import { assignedNamesOf } from './boxed-expression/type-test-narrowing.js';
 import {
   acceptsAbsentOrNaNValueAt,
-  hasComponentArm,
-  pointArity,
 } from './collection-utils.js';
 import {
   GENERIC_DEFAULT_MESSAGE,
@@ -3473,7 +3471,7 @@ export function isQualifiedProtocolMember(e: Expression): boolean {
  * `Map(InverseFunction(Sin), xs)` was read as a shorthand literal with no
  * parameter and refused. (CE-129)
  */
-function isRawFunctionValuedApplication(e: Expression): boolean {
+export function isRawFunctionValuedApplication(e: Expression): boolean {
   return (
     isFunction(e) &&
     (e.operator === 'InverseFunction' ||
@@ -8104,9 +8102,13 @@ function readsName(
 }
 
 /** A symbol `name` with the value `value`, in a scope of its own. */
-function closedSymbol(name: string, value: Expression): Expression {
+export function closedSymbol(
+  name: string,
+  value: Expression,
+  type = value.type
+): Expression {
   const ce = value.engine;
-  const def = new _BoxedValueDefinition(ce, name, { type: value.type, value });
+  const def = new _BoxedValueDefinition(ce, name, { type, value });
   markClosedDefinition(def);
   return ce._moduleSymbol(name, {
     parent: null,
@@ -8491,8 +8493,8 @@ const MAX_SAVED_VIEW_DEPTH = 4;
  *   random numbers is not one of these;
  * - an object or an array, in a source or in a value, is a reference, so a
  *   later write of its content is seen;
- * - a function defined with `function` is not inspected by the assignment.
- *   It makes the result incomplete only when it reads a variable;
+ * - a named function stays a call. When it reads a variable, its result
+ *   depends on the time of the call, so the saved view is incomplete;
  * - a variable that has no value, except one of `uninitialized`;
  * - a substitution that would let a binder capture a name of a value.
  *
@@ -8950,11 +8952,36 @@ function readsDefinition(
   return visit(value);
 }
 
+/** A named callback can read a variable in any of its clauses. Share the
+ * visited literals across calls so recursive definitions terminate. */
+export function operatorReadsVariable(
+  ce: ComputeEngine,
+  operator: BoxedOperatorDefinition,
+  assignedOnly: boolean,
+  visited?: Set<Expression>
+): boolean {
+  // multi-clause.ts imports this module, so read its marker as in appliesLiteral.
+  const clauses = (operator as {
+    _multiClauseFunction?: { clauses: ReadonlyArray<{ literal: Expression }> };
+  })._multiClauseFunction?.clauses;
+  if (clauses) {
+    const seen = visited ?? new Set<Expression>();
+    return clauses.some(({ literal }) =>
+      readsVariableValue(ce, literal, assignedOnly, seen)
+    );
+  }
+  const literal = operator._lambdaLiteral;
+  return (
+    literal !== undefined && readsVariableValue(ce, literal, assignedOnly, visited)
+  );
+}
+
 /** Whether the function literal `literal` reads a variable, with a value or not,
  * or an object or an array, directly or in a function that it calls. */
 function readsVariableValue(
   ce: ComputeEngine,
   literal: Expression,
+  assignedOnly = false,
   visited: Set<Expression> = new Set()
 ): boolean {
   const bound = new Set<object>();
@@ -8979,17 +9006,20 @@ function readsVariableValue(
           ? freeBinding(e)
           : bindingInContext(ce, name, own);
       if (binding !== undefined && 'value' in binding) {
-        // A variable with no value counts: a later statement can give it one.
-        if (!binding.value.isConstant) return true;
+        // A later statement can supply a value. When deciding whether
+        // to list a named callback now, only an existing value can be
+        // saved. The binding can itself be the list being initialized.
+        if (
+          !binding.value.isConstant &&
+          (!assignedOnly || binding.value.storedValue !== undefined)
+        )
+          return true;
       } else if (
         binding !== undefined &&
         !isLibraryDefinition(ce, name, binding) &&
-        binding.operator.lambda !== undefined
-      ) {
-        const callee = binding.operator._lambdaLiteral;
-        if (callee === undefined || readsVariableValue(ce, callee, visited))
-          return true;
-      }
+        operatorReadsVariable(ce, binding.operator, assignedOnly, visited)
+      )
+        return true;
     }
     return call && e.ops.some(visit);
   };
@@ -15201,85 +15231,16 @@ function makeLambda(
   const hasAuthorAnnotation =
     validateApplication && unannotatedParamIndexes.length < params.length;
 
-  // The parameters annotated with a NUMERIC type (`x: number`, `n: integer`,
-  // `t: real`). Two values that are not members of such a type are accepted
-  // there:
-  //
-  // - The absent value `Missing`. A call with `Missing` at such a parameter
-  //   is `Missing`, as an operator over `Missing` gives `Missing`, whatever
-  //   the body: `f(x: number) = x + 1` and `(x: integer) ↦ [x]` answer
-  //   `Missing` for `Missing` (`docs/ERROR-MODEL.md`, "`Missing` is a result
-  //   only — user decision of 2026-11-02", which replaces the reading of
-  //   2026-09-30 that `Missing` is bound as `NaN` there). A partial
-  //   application binds it, and the validation is told to skip it
-  //   (`acceptNaNAtNumericParams`).
-  // - `NaN`, whatever the numeric type: it is what a numeric computation
-  //   answers when it has no value (a restricted number whose condition
-  //   fails, a read past the end of a list of numbers), and `f(n: integer)`
-  //   must not refuse it where `f(n: number)` runs. `nan` is not a member
-  //   of `integer` or `real` in the type lattice, so the validation is told
-  //   to skip it (`acceptNaNAtNumericParams`). A number that is not `NaN` is
-  //   still checked: `f(n: integer)` refuses `1.5`.
-  //
-  // At a parameter annotated as a point (a tuple of numbers, `pointArity()`)
-  // a call with `Missing` is `Missing` too (`absentResultParamIndexes`).
-  // A `NaN` point (a tuple whose coordinates are all `NaN`, the value of a
-  // read past the end of a list of points) is accepted there, as `NaN` is
-  // at a numeric parameter, and the body runs with it: with
-  // `f = (p: tuple<real, real>) ↦ PointX(p)`, `f(At([(1, 2)], 5))` is
-  // `NaN`. The scalar `NaN` is still refused there: it is not a point.
-  // At a parameter annotated
-  // with any other type (a list, a string) the absent value stays as it is,
-  // and the validation refuses it with `incompatible-type` unless the
-  // annotation has a `missing` member.
-  //
-  // The indexes are positions in `params`, which pair one to one with the
-  // leading arguments and with the argument slots of the literal's
-  // signature (`args`, then `optArgs`). A rest parameter takes no annotation, so it is never in the
-  // list, and it is the last parameter, so it does not shift the others.
-  // A parameter declared `broadcastable<T>` binds a value that is not a
-  // collection as a `T`, so `NaN` and `Missing` are read at `T`.
-  // The types are read once here, not at each call: reading one parses the
-  // annotation of the parameter.
+  // A present value must fit its annotation. Missing binds as written,
+  // also when a default exists, and NaN can bind at numeric positions.
   const slotTypes: ReadonlyArray<Type | undefined> = params.map((p) => {
     const t = functionLiteralParameterType(p);
     return typeof t === 'object' && t.kind === 'broadcastable' ? t.elements : t;
   });
-  const numericParamIndexes = slotTypes.reduce<number[]>((acc, t, i) => {
-    if (t !== undefined && isSubtype(t, 'number')) acc.push(i);
-    return acc;
-  }, []);
-  /** Whether a parameter is annotated as a record, a tuple or a dictionary,
-   * or as a union with such an arm (`hasComponentArm()`). A `NaN` point of
-   * the arity of a point arm is accepted there (`acceptsNaNPointAt()`): at
-   * `tuple<real, real> | string`, the point `(NaN, NaN)` is accepted. So is
-   * a record or a tuple with a `NaN` or absent component at a numeric
-   * component of the annotation (`acceptsAbsentOrNaNTypeAt()`): at
-   * `record{a: real}` and at `dictionary<real>`, the record `{a: NaN}` is
-   * accepted. */
-  const hasComponentParam = slotTypes.some(
-    (t) => t !== undefined && hasComponentArm(t)
-  );
-  /** The parameters where `Missing` makes the call `Missing`: the numeric
-   * parameters and the parameters annotated as a point. */
-  const absentResultParamIndexes = slotTypes.reduce<number[]>((acc, t, i) => {
-    if (
-      t !== undefined &&
-      (isSubtype(t, 'number') || pointArity(t) !== undefined)
-    )
-      acc.push(i);
-    return acc;
-  }, []);
-  /** `t` with the slot of each numeric parameter whose argument in `values`
-   * is `NaN` or `Missing`, of each point parameter whose argument is a
-   * `NaN` point, and of each record or tuple parameter whose argument has a
-   * `NaN` or absent component that the annotation accepts, widened to
-   * `any`, so that the validation accepts that value. */
   const acceptNaNAtNumericParams = (
     t: Type,
     values: ReadonlyArray<Expression>
   ): Type => {
-    if (numericParamIndexes.length === 0 && !hasComponentParam) return t;
     if (typeof t === 'string' || t.kind !== 'signature') return t;
     // Slot `i` of `optArgs` (the parameters with a default value) is the
     // parameter at position `args.length + i`.
@@ -15998,7 +15959,12 @@ function makeLambda(
     const argValue = (a: Expression, i: number): Expression => {
       if (holdsArgumentAt(options, i, restIndex))
         return heldArgumentValue(ce, a, capturedScope);
-      return a.evaluate();
+      const value = a.evaluate();
+      // A lazy argument reads the caller's values before the body can
+      // assign to them, just as if the caller had saved the list first.
+      return !isSymbol(value) && value.isLazyCollection
+        ? storedValue(ce, value, a)
+        : value;
     };
     const argumentValues = (): Expression[] =>
       mapToValues(ce, args, argValue, (i) =>
@@ -16360,15 +16326,7 @@ function makeLambda(
         restIndex
       );
 
-    // An absent value at a numeric or a point parameter makes the call
-    // `Missing` (see `absentResultParamIndexes`). An error argument outranks
-    // it (above).
-    if (absentResultParamIndexes.some((k) => isAbsentSymbol(evaluatedArgs[k])))
-      return ce.Missing;
-
-    // The rest collapse announced in step 2b: the evaluated trailing
-    // arguments become ONE `List` argument, so the binding below is an
-    // ordinary `params.length`-ary one.
+    // Keep the original slots for a delayed application.
     const uncollapsedArgs = evaluatedArgs;
     if (restIndex >= 0)
       evaluatedArgs = [
