@@ -32,6 +32,8 @@ import {
   polynomialDegree,
   getPolynomialCoefficients,
   fromCoefficients,
+  polynomialDivide,
+  polynomialGCD,
 } from './polynomials.js';
 import { asExactSmallInteger, asRational, asSmallInteger } from './numerics.js';
 import type { Complex } from 'complex.js';
@@ -6157,13 +6159,37 @@ function univariateRoots(
       const polyStats = stats ?? childStats();
       const partialBefore = polyStats.partial === true;
       const provenance = { closedForm: false };
+      // Its steps are kept apart: the square-free route below replaces them.
+      const polyTrace: RuleSteps | undefined = trace ? [] : undefined;
       result = solvePolynomialByCoefficients(
         polyExpr,
         x,
-        trace,
+        polyTrace,
         polyStats,
         provenance
       );
+      // A factored product with repeated factors that the route gave up: its
+      // square-free part has the same roots, each once.
+      const squareFree =
+        !partialBefore &&
+        polyStats.partial === true &&
+        polyExpr === originalExpr
+          ? solveSquareFreePart(polyExpr, x, depth)
+          : null;
+      if (squareFree) {
+        polyStats.partial = false;
+        adoptChildStats(stats, squareFree.stats);
+        trace?.push(...squareFree.trace);
+        return filterRootsByType(
+          ce,
+          x,
+          squareFree.roots,
+          trace,
+          stats,
+          inexact
+        );
+      }
+      trace?.push(...polyTrace!);
       polynomialDeclined =
         result.length === 0 && !partialBefore && polyStats.partial === true;
       // Roots of the original equation itself, all given by closed-form
@@ -6680,6 +6706,113 @@ function realRootsOfAbsEquation(
       )
     );
   return kept;
+}
+
+function bigGcd(a: bigint, b: bigint): bigint {
+  while (b !== BigInt(0)) [a, b] = [b, a % b];
+  return a;
+}
+
+/**
+ * The product `expr` with each factor `b^n` replaced by `b`, for an integer
+ * `n ≥ 2` and a base with `x`. The roots for `x` are the same. Constant
+ * factors stay, because the value of one can be 0. Returns `expr` itself when
+ * no exponent is removed.
+ */
+function withoutFactorExponents(expr: Expression, x: string): Expression {
+  if (!isFunction(expr) || !expr.has(x)) return expr;
+  if (expr.operator === 'Power') {
+    const n = asSmallInteger(expr.op2);
+    return n !== null && n >= 2 ? withoutFactorExponents(expr.op1, x) : expr;
+  }
+  if (!['Multiply', 'Divide', 'Negate'].includes(expr.operator)) return expr;
+  const ops = expr.ops.map((op) => withoutFactorExponents(op, x));
+  if (ops.every((op, i) => op === expr.ops[i])) return expr;
+  return expr.engine.function(expr.operator, ops);
+}
+
+/** The largest degree for the exact polynomial GCD of `solveSquareFreePart()`:
+ * the coefficients of the remainders grow fast with the degree. */
+const MAX_SQUARE_FREE_DEGREE = 20;
+
+/**
+ * The roots of a polynomial with exact rational coefficients that has a
+ * repeated factor, from its square-free part `q = p / gcd(p, p')`, where `p`
+ * is the polynomial without the exponents of its factors. `q` has each
+ * distinct root once and no other root. `q` is scaled to primitive integer
+ * coefficients and solved alone; no root is substituted back. Returns `null`
+ * when the polynomial has no repeated factor, when the degree of `p` is above
+ * `MAX_SQUARE_FREE_DEGREE`, or when the roots of `q` are not all given.
+ */
+function solveSquareFreePart(
+  polyExpr: Expression,
+  x: string,
+  depth: number
+): {
+  roots: ReadonlyArray<Expression>;
+  stats: Required<RootStats>;
+  trace: RuleSteps;
+} | null {
+  if (depth >= 3) return null; // recursion backstop
+  const ce = polyExpr.engine;
+  // The coefficients with the values assigned to the parameters
+  const reduced = withoutFactorExponents(polyExpr, x);
+  if (polynomialDegree(reduced, x) > MAX_SQUARE_FREE_DEGREE) return null;
+  const raw = getPolynomialCoefficients(reduced, x);
+  if (raw === null) return null;
+  const coeffs = raw.map((c) => c.evaluate());
+  while (coeffs.length > 0 && coeffs[coeffs.length - 1].is(0)) coeffs.pop();
+  if (coeffs.length < 2) return null;
+  if (
+    !coeffs.every(
+      (c) => isNumber(c) && c.isExact && asRational(c) !== undefined
+    )
+  )
+    return null;
+
+  const p = fromCoefficients(coeffs, x);
+  const derivative = fromCoefficients(
+    coeffs.slice(1).map((c, i) => c.mul(ce.number(i + 1))),
+    x
+  );
+  const division = polynomialDivide(p, polynomialGCD(p, derivative, x), x);
+  if (division === null || !division[1].is(0)) return null;
+  const q = division[0];
+  if (reduced === polyExpr && polynomialDegree(q, x) >= coeffs.length - 1)
+    return null;
+
+  // Primitive integer coefficients: multiply by the lcm of the denominators,
+  // then divide by the gcd of the numerators.
+  const qc = getPolynomialCoefficients(q, x);
+  if (qc === null) return null;
+  const nums: bigint[] = [];
+  const dens: bigint[] = [];
+  for (const c of qc) {
+    const r = asRational(c);
+    if (r === undefined) return null;
+    nums.push(BigInt(r[0]));
+    dens.push(BigInt(r[1]));
+  }
+  let lcm = BigInt(1);
+  for (const d of dens) lcm = (lcm / bigGcd(lcm, d)) * d;
+  const ints = nums.map((n, i) => n * (lcm / dens[i]));
+  let g = BigInt(0);
+  for (const n of ints) g = bigGcd(g, n < BigInt(0) ? -n : n);
+  const scaled = ints.map((n) => ce.number(n / g));
+
+  const trace: RuleSteps = [];
+  const stats = childStats();
+  const roots = stepUnivariateRoots(
+    fromCoefficients(scaled, x),
+    x,
+    depth + 1,
+    trace,
+    stats
+  );
+  if (stats.partial || stats.undecided) return null;
+  // No root, and no proof that there is none: the other routes can decide.
+  if (roots.length === 0 && !stats.candidates) return null;
+  return { roots, stats, trace };
 }
 
 /**

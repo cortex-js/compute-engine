@@ -49,6 +49,8 @@
 
 ### Resolved Issues
 
+- **`Solve` gives every root of a polynomial with repeated factors**, each once.
+  `(x-1)^40(x-2)^40 = 0` gave `null` and now gives `[1, 2]` (#733).
 - **Limits at infinity of a product with a factor that tends to 0 are correct.**
   `x(π/2 − arctan x)²` gave `+∞` and is `0`; `x²·tan(1/x)²` gave `+∞` and is `1`.
   `x(π/2 − arctan x)` and `arctan(x)^x` now have their limits, `1` and `+∞`. Some
