@@ -339,8 +339,6 @@ function: `D(x^2)` is `D(x => x^2)`. An expression with `evaluate(e)` is held in
 
 Known limitations (crafted, each with the result by the rule, then the result now):
 
-- `g(x) = sum([x for x in [x, 1] if x > 1]); limit(t => g(t), 5)`: 5; 0. The filter leaves
-  out an element whose condition is not decided.
 - `function h(c) { let L = map(j => sum(D(c^2*s, c, s), (s, 1, 3)), 1..oo); c = 9; L[1] }`,
   `h(s)`: `6s`; 54.
 - `let x = 2; D(evaluate(x)*x)`, a request and the parameter with one spelling: the value
