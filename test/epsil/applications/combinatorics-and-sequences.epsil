@@ -858,12 +858,12 @@ let binetEq = binet[1]
 let binetRhs = [tail(binetEq)][2]
 check(
   "Binet at n = 0..15",
-  [simplify(evaluateAt(binetRhs, k)) for k in 0..15],
+  [simplify(replaceAll(evaluate(binetRhs), Rule(n, k))) for k in 0..15],
   [fibonacci(k) for k in 0..15],
 )
 check(
   "Binet at n = 50, numerically",
-  round(N(evaluateAt(binetRhs, 50))),
+  round(N(replaceAll(evaluate(binetRhs), Rule(n, 50)))),
   fibonacci(50),
 )
 

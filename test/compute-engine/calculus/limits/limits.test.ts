@@ -154,9 +154,9 @@ describe('Limits at zero and infinity', () => {
     ['CE-4142', 'D(x^2,symbol("x"))', '2x'],
     ['CE-4142', 'solve(x^2=4,symbol("x"))', '[2,-2]'],
     ['CE-4142', 'integrate(x^2,(symbol("x"),0,1))', '1/3'],
-    ['CE-4088', 'let e=n^2+1\nlimit(evaluateAt(e,t),t,2)', '5'],
-    ['CE-4088', 'let e=n^2+1\nD(evaluateAt(e,t),t)', '2t'],
-    ['CE-4088', 'let e=n^2+1\nseries(evaluateAt(e,t),t,0,3)', 't^2 + 1'],
+    ['CE-4088', 'let e=n=>n^2+1\nlimit(evaluateAt(e,t),t,2)', '5'],
+    ['CE-4088', 'let e=n=>n^2+1\nD(evaluateAt(e,t),t)', '2t'],
+    ['CE-4088', 'let e=n=>n^2+1\nseries(evaluateAt(e,t),t,0,3)', 't^2 + 1'],
   ])('%s: %s', (_, source, expected) => {
     expect(value(source)).toBe(expected);
   });

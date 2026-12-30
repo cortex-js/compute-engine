@@ -1,5 +1,5 @@
-import { engine } from '../../../utils';
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { engine } from '../../../utils.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
 
 // Regression: the numeric branch of `Integrate.evaluate` used to read only the
 // FIRST limit, so `.N()` on a multi-limit integral silently integrated one
@@ -167,8 +167,9 @@ describe('INTEGRATE: N() of a divergent integral over several limits', () => {
   ];
   const y02 = ['Limits', 'y', 0, 2];
   const unit = (variable: string) => ['Limits', variable, 0, 1];
+  // Vary the order of integration while keeping the same formula.
   const integral = (ce: ComputeEngine, body: unknown, ...limits: unknown[]) =>
-    ce.expr(['Integrate', ['Function', body, 'x', 'y'], ...limits] as any);
+    ce.expr(['Integrate', body, ...limits] as any);
 
   // The witness of CE-5308, as written there.
   test('CE-5308: the integral of y over an unbounded strip', () => {

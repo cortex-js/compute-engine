@@ -2,6 +2,17 @@
 
 ### Behavior Changes
 
+- A calculus operator applies a function to its named variables. For a
+  function `f`, `D(f, x)` means `D(f(x), x)`. A literal works the same way,
+  even when its parameter has another name.
+- A formula can name a constant as its variable in `limit`, `nLimit`,
+  `nIntegrate` and `nd`. For example, `limit(D(i^3, i), i, 2)` now gives
+  12. To approach a constant from one side, pass a function, as in
+  `limit(cos, pi, 1)`.
+- `evaluateAt` takes a function. Replace `evaluateAt(n^2 + 1, 3)` with
+  `evaluateAt(n => n^2 + 1, 3)`. On a LaTeX evaluation bar, name the
+  variable of a formula, as in `\left.x^2\right|_{x=3}`.
+
 - **Supply a function wherever an operator needs a callback.** Write
   `map(x => x^2, xs)` and `D(x => x^2)`. A call that returns a function also
   works. For a formula, name its variable explicitly, as in `D(x^2, x)`.
@@ -21,6 +32,15 @@
   element whose condition is not known to be true, write `isTrue(x <= n)` (CE-5331).
 
 ### Resolved Issues
+
+- `evaluateAt(make(), 1, 3)` now calls `make` once and uses its function
+  at both bounds. The one-point form also evaluates the function first.
+- A deferred branch keeps the bindings of the call that created it.
+  A rule matches names before reading the remaining variables.
+- A pattern capture keeps the caller's meaning of an unresolved function
+  name, even inside a function that defines the same name (CE-4160).
+- Negating a product with coefficient `-1.0` leaves the remaining factor
+  on its own. `-(1.5x - 2.5x) === x` now gives `True` (CE-4126).
 
 - **The derivative of a quotient with a constant denominator is shorter.** The
   derivative of `(sin(x) + x^2) / (pi + pi^3)` is `(2x + cos(x)) / (pi + pi^3)`. The

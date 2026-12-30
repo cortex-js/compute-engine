@@ -399,6 +399,13 @@ function plan(
       : call.evaluate();
   if (value === undefined) return undefined;
   const formula = withValues(value);
+  // This call has already supplied the argument. A function returned by
+  // the call would otherwise receive the variable a second time.
+  if (
+    isFunction(formula, 'Function') ||
+    (isSymbol(formula) && formula.type.matches('function'))
+  )
+    return functionWithVariable(ce, names);
   // A handler that computes only numbers gives no formula in a variable.
   if (formula.isNaN || formula.has('NaN')) return undefined;
   if (head === 'Solve' || head === 'NSolve')

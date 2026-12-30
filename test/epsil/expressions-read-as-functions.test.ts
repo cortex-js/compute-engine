@@ -1,7 +1,7 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { compile } from '../../src/compute-engine/compilation/compile-expression';
-import { isFunction } from '../../src/compute-engine/boxed-expression/type-guards';
-import { executeEpsil } from '../../src/epsil';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { compile } from '../../src/compute-engine/compilation/compile-expression.js';
+import { isFunction } from '../../src/compute-engine/boxed-expression/type-guards.js';
+import { executeEpsil } from '../../src/epsil.js';
 
 // SCOPING-MODEL.md, "Operators that expect a function". The caller
 // supplies a function value or names the variable of a formula.
@@ -404,11 +404,9 @@ describe('A named variable of a numerical operator', () => {
     ['function f(t) { t }\nnLimit(f, 0, 1)', '0'],
     ['let G = x^2\nround(findRoot(G - 4, (x, 1)).parameters["x"])', '2'],
     ['let x = 9\nround(findRoot(x^2 - 4, (x, 1)).parameters["x"])', '2'],
+    ['round(100*findRoot(x => x^2 - 2, x).parameters["x"])', '141'],
+    ['round(100*findRoot(t => t^2 - 2, x).parameters["x"])', '141'],
   ]);
-
-  it('is an error with a function', () => {
-    expect(errorOf('findRoot(x => x^2 - 2, x)')).toMatch(/unexpected-argument/);
-  });
 });
 
 describe('LaTeX', () => {

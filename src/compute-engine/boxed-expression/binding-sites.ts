@@ -7,6 +7,7 @@ import type {
 } from '../global-types.js';
 
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
+import { hasWrittenLimitVariable } from './named-variable.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import {
   isImplicitVariableCandidate,
@@ -1005,34 +1006,19 @@ const matchCaseCaptures = new WeakMap<Expression, readonly string[]>();
  * function of `x`: the free-variable walk leaves `x` out and `subs()` keeps
  * it.
  *
- * The conditions are those of the canonical handler of `Limit`
- * (`library/calculus.ts`), read from the syntax. The formula is not a
- * `Function` literal: the parameter of a literal is the variable, and the
- * symbol after it is the point. The symbol is not a constant:
- * `Limit(1/x, Pi, 1)` is the limit at π from above. A user definition of
- * the name `Limit` binds nothing.
+ * Use the same distinction as canonicalization. A constant can be
+ * the variable of a formula or the point of a function.
  */
 function heldLimitVariable(expr: Expression): string | undefined {
   if (!isFunction(expr, 'Limit') || expr.isCanonical) return undefined;
-  const [f, second] = expr.ops;
-  if (f === undefined || isFunction(f, 'Function')) return undefined;
-  const count = expr.ops.length;
-  let variable: Expression & { symbol: string };
-  if (
-    count === 2 &&
-    isFunction(second, 'To') &&
-    second.ops.length === 2 &&
-    isSymbol(second.op1)
-  )
-    variable = second.op1;
-  else if ((count === 3 || count === 4) && isSymbol(second)) variable = second;
-  else return undefined;
-  const name = variable.symbol;
-  // The symbol of a structural node keeps the definition it was boxed with,
-  // which the canonical handler reads; a raw symbol has none, and its name
-  // is read in the current scope.
-  if (isConstantSymbol(variable)) return undefined;
-  return isLibraryOperator(expr, 'Limit') ? name : undefined;
+  const [, second] = expr.ops;
+  if (!isLibraryOperator(expr, 'Limit') || !hasWrittenLimitVariable(expr.ops))
+    return undefined;
+  if (expr.nops === 2 && isFunction(second, 'To') && second.nops === 2)
+    return isSymbol(second.op1) ? second.op1.symbol : undefined;
+  return (expr.nops === 3 || expr.nops === 4) && isSymbol(second)
+    ? second.symbol
+    : undefined;
 }
 
 /**
@@ -1156,18 +1142,6 @@ export function setBuilderParts(
  */
 export function bindsStatementTargets(expr: Expression): boolean {
   return isFunction(expr) && expr.operator === 'Block';
-}
-
-/**
- * Is the symbol `x` a constant (`Pi`)? The symbol of a structural node keeps
- * the definition it was boxed with; a raw symbol has none, and its name is
- * read in the current scope.
- */
-function isConstantSymbol(x: Expression & { symbol: string }): boolean {
-  const bound = x.valueDefinition;
-  if (bound !== undefined) return bound.isConstant === true;
-  const def = x.engine.lookupDefinition(x.symbol);
-  return isValueDef(def) && def.value.isConstant === true;
 }
 
 /**
@@ -1393,7 +1367,7 @@ function implicitIntegralNames(
     // A single name supplies the formula. The variable is chosen only
     // after that read, so subs() can replace the name up to that point.
     if (!expr.isCanonical) return undefined;
-    // The same rule as `implicitVariableCandidates()`: an operator name, a
+    // An operator name, a
     // constant (`Pi`), a library symbol and a symbol that cannot hold a
     // number are not variables.
     if (!isImplicitVariableCandidate(f.engine, f.symbol, false))

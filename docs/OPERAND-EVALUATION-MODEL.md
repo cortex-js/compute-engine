@@ -110,7 +110,7 @@ the call returns.
   the match. The pattern keeps its spelling.
 - With outer `x = 9` and parameter `x = 5`, `ReplaceAll(x^2+y, Rule(y, 3))`
   must give 28. The unmatched `x` still needs its binding after the
-  replacement. The delayed case currently gives 84 (CE-5251).
+  replacement.
 
 Prepare the target, pattern and replacement at their own times as
 [specified below](#scope-of-the-decisions). Preserving a read must not

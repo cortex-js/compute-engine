@@ -39,7 +39,11 @@ A plan or an old test records evidence and cannot override a contract.
 4. **Formulas.** An expression with unresolved names is a value. A
    parameter or loop index introduces a fresh name. A calculation like
    `D(e, x)` selects the name `x` in the formula, including formulas it
-   reads. A callback requires a function value with its own parameters.
+   reads. If the operand gives a function, apply it to the named
+   variables once. For a function `f`, `D(f, x)` means `D(f(x), x)`.
+   A callback requires a function value with its own parameters.
+   A point or a pair of bounds supplies values. Neither supplies parameter
+   names. Write `evaluateAt(x => x^2, 3)` or name `x` on the evaluation bar.
    [Function and formula forms](docs/SCOPING-MODEL.md#operators-that-expect-a-function)
 5. **Types.** A [declared type](docs/TYPE-SYSTEM.md#what-a-type-says)
    constrains successful values. Inference describes what the engine

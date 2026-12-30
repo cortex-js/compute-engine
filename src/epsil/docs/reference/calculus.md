@@ -30,6 +30,10 @@ D(x => x^3 + 2*x)(2)
 // ➔ 14
 ```
 
+When you name a variable and give a function, the engine calls the
+function at that variable. For example, `D(z => 5*z^2, t)` gives `10t`.
+For a named function `f`, `D(f, x)` means `D(f(x), x)`.
+
 For an antiderivative, give `integrate` the variable alone. For a definite
 integral, supply the variable and both bounds as a tuple. In the second
 example the answer is the change in the first result, `3^2 - 1^2`.
@@ -64,6 +68,10 @@ let a = 3
 
 The point a limit approaches, the center of a series and its order are
 values.
+
+Even a familiar constant can be the variable in a formula.
+`limit(i^2, i, 2)` gives 4. With a function, the point can be a constant.
+`limit(cos, pi, 1)` approaches π from above and gives −1.
 
 ```epsil
 let p = x^2
@@ -188,7 +196,9 @@ contourIntegrate(1/(x^2 + 1), x, realLineContour())
 
 Differentiate a formula with respect to one or more variables.
 
-D(e, x) is the derivative of the expression e with respect to x. The formulas that e reads are formulas in x; the other names have their values. D(f) is the derivative of a function, and is a function:
+D(e, x) is the derivative of the expression e with respect to x. The formulas that e reads are formulas in x; the other names have their values. For a function f, D(f, x) means D(f(x), x).
+
+D(f) returns the derivative as a function.
 
 D(x =&gt; x^2)(3) gives 6.
 

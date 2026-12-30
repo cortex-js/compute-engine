@@ -131,20 +131,65 @@ describe('A computed name', () => {
 });
 
 describe('The name of a constant, a type and an assumption', () => {
+  it.each([
+    ['nLimit(i^2, i, 2)', 4],
+    ['nLimit(t => cos(t), pi, 1)', -1],
+    ['nIntegrate(2i, (i, 0, 1))', 1],
+    ['nd(i^2, i, 2)', 4],
+  ])('%s', (source, expected) => {
+    const { value } = executeEpsil(new ComputeEngine(), source);
+    expect(value.re).toBeCloseTo(expected, 8);
+  });
+
   check([
     ['solve(i^2 == 4, i)', '[2,-2]'],
     ['solve(pi == 4, pi)', '[4]'],
     ['D(i^3, i)', '-3'],
+    ['limit(i^2, i, 2)', '4'],
+    ['limit(D(i^3, i), i, 2)', '12'],
+    ['limit(D(x^3, x), x, 2)', '12'],
+    ['limit(cos, pi, 1)', '-1'],
     ['let u: integer<0..5>\nsolve(u^2 == 4, u)', '[2]'],
     ['assume(column > 0)\nsolve(column^2 == 4, column)', '[2]'],
   ]);
 });
 
 describe('A function and a named variable', () => {
-  it('is an error for a literal', () => {
-    expect(valueOf('D(z => 5*z^2, t)')).toMatch(
-      /^Error\("unexpected-argument"/
-    );
+  check([
+    ['D(z => 5*z^2, t)', '10t'],
+    ['D(t => 5*t^2, t)', '10t'],
+    ['D(z => 5*z^2, [t, 2])', '10'],
+    ['integrate(z => z^2, (t, 0, 1))', '1/3'],
+    ['integrate(t => t^2, (t, 0, 1))', '1/3'],
+    ['limit(z => z^2, t, 2, 1)', '4'],
+    ['limit(t => t^2, t, 2, 1)', '4'],
+    ['limit(z => z^2, t, 1)', 't^2'],
+    ['series(z => z^2, t, 0)', 't^2'],
+    ['series(t => t^2, t, 0)', 't^2'],
+    ['solve(z => z^2 - 4, t)', '[2,-2]'],
+    ['solve(t => t^2 - 4, t)', '[2,-2]'],
+    ['nSolve(z => z^2 - 4, t)', '[2,-2]'],
+    ['let v = t; D(z => z^2, evaluate(v))', '2t'],
+    ['D(z => z^2, [t, 0])', 't^2'],
+    ['D(D(t => t^3), t)', '6t'],
+    ['solve(t => t*j - 4, j)', '[2,-2]'],
+    ['jacobianMatrix((t, u) => [t*u, u], [x, y])', '[[y,x],[0,1]]'],
+    ['jacobianMatrix((t, u) => [t*u, u], [u, t])', '[[t,u],[0,1]]'],
+    ['f(t) = t*x\n[D(f, x), D(f(x), x)]', '[2x,2x]'],
+    ['let x = 5\nf(t) = t*x\n[D(f, x), D(f(x), x)]', '[5,5]'],
+    ['let x = 5\n[D(t => t*x, x), D((t => t*x)(x), x)]', '[10,10]'],
+  ]);
+
+  it.each([
+    ['nIntegrate(z => z^2, (t, 0, 1))', 1 / 3],
+    ['nIntegrate(t => t^2, (t, 0, 1))', 1 / 3],
+    ['nd(z => z^2, t, 2)', 4],
+    ['nd(t => t^2, t, 2)', 4],
+    ['nLimit(z => z^2, t, 2, 1)', 4],
+    ['nLimit(t => t^2, t, 2, 1)', 4],
+  ])('%s', (source, expected) => {
+    const { value } = executeEpsil(new ComputeEngine(), source);
+    expect(value.re).toBeCloseTo(expected, 8);
   });
 
   // It does not matter what gives the function.
@@ -170,6 +215,16 @@ describe('A function and a named variable', () => {
   ])('is the formula p(x) in %s', (body, expected) => {
     expect(valueOf(`f(t) = t^3\ng(p) = ${body}\ng(f)`)).toBe(expected);
     expect(valueOf(`f(t) = t^3\n${body.replace('(p', '(f')}`)).toBe(expected);
+  });
+
+  it.each(['t', 'x'])('applies a function of %s only once', (parameter) => {
+    const error = /^Error\("unexpected-argument"/;
+    expect(valueOf(`D(${parameter} => D(x => x^3), x)`)).toMatch(error);
+    expect(valueOf(`make(k) = j => j^k\nD(${parameter} => make(2), x)`))
+      .toMatch(error);
+    expect(valueOf(`D(${parameter} => sin, x)`)).toMatch(error);
+    expect(valueOf(`D(${parameter} => y => y^2, x)`)).toMatch(error);
+    expect(valueOf(`integrate(${parameter} => sin, (x, 0, 1))`)).toMatch(error);
   });
 
   it('is an error for a function of more parameters', () => {
@@ -205,6 +260,22 @@ describe('A function and a named variable', () => {
       expect(valueOf(`let f = t => t^2 - 4\n${call}`)).toContain(text);
     }
   );
+
+  const square = ['Function', ['Power', 't', 2], 't'];
+  it.each([
+    ['Integrate', square, ['Limits', 'x', 0, 1]],
+    ['Limit', square, 'x', 2, 1],
+    ['Series', square, 'x', 0],
+    ['NIntegrate', square, ['Limits', 'x', 0, 1]],
+    ['NLimit', square, 'x', 2, 1],
+    ['ND', square, 'x', 2],
+    ['Solve', square, 'x'],
+  ])('%s preserves the parameter on a round trip', (...form) => {
+    const ce = new ComputeEngine();
+    const call = ce.box(form as any);
+    expect(ce.parse(call.latex).isSame(call)).toBe(true);
+    expect(ce.box(call.toMathJson()).isSame(call)).toBe(true);
+  });
 
   it('is the formula f(x) for the name of a function', () => {
     const ce = new ComputeEngine();
@@ -265,6 +336,8 @@ describe('A limit keeps its form', () => {
 
   it.each([
     ['a named variable', ['Limit', 'p', 'x', 3], '9'],
+    ['a constant as the variable', ['Limit', ['Power', 'Pi', 2], 'Pi', 2], '4'],
+    ['a constant as the point', ['NLimit', 'Cos', 'Pi', 1], '-1'],
     ['a function', ['Limit', ['Function', 'p', 'x'], 3], 'x^2'],
   ])('%s', (_name, json, value) => {
     const ce = engine();

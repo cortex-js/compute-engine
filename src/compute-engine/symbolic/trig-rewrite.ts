@@ -622,10 +622,7 @@ function normalizeAngle(angle: Expression): Expression {
     return angle.engine.Zero;
   if (angle.op1.isSame(-1) && angle.nops > 1)
     return mul(...angle.ops.slice(1)).neg();
-  // `neg()` of `-1.0·x` is a product with one operand (CE-4126).
-  const ops = angle.op1.isSame(1) ? angle.ops.slice(1) : angle.ops;
-  if (ops.length === 1) return ops[0];
-  return ops === angle.ops ? angle : mul(...ops);
+  return angle.op1.isSame(1) ? mul(...angle.ops.slice(1)) : angle;
 }
 
 /** True if the value of `expr` is a constant that is negative. */

@@ -48,6 +48,7 @@ import {
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   applicable,
+  bindDeferredReads,
   capturedActivationOf,
   evaluateStatements,
   evaluateStatementsAsync,
@@ -4016,26 +4017,25 @@ function evaluateIf(
     if (evaluatedArms.length > 0)
       return engine._fn('If', [
         evaluated,
-        ...ops.slice(1).map((x, k) => evaluatedArms[k] ?? x),
+        ...ops.slice(1).map((x, k) => evaluatedArms[k] ?? bindDeferredReads(x)),
       ]);
   }
-  // Keep the arms of an undecided If unevaluated. Rebuild only when the
-  // condition changed so a loop index retains the value read during this
-  // iteration. With a scalar guard and two equal-length list arms, each
-  // position can hold its own conditional.
+  // Bind the arms before distribution. Each cell can leave this scope
+  // in its own conditional while it waits for the guard.
+  const arms = ops.slice(1).map(bindDeferredReads);
   if (
     ifTrue !== undefined &&
     ifFalse !== undefined &&
     isScalarGuard(evaluated)
   ) {
-    const list = distributeOverListArms(engine, [ifTrue, ifFalse], (arms) =>
-      engine._fn('If', [evaluated, ...arms])
+    const list = distributeOverListArms(engine, arms, (cells) =>
+      engine._fn('If', [evaluated, ...cells])
     );
     if (list !== undefined) return list;
   }
-  return evaluated.isSame(cond)
+  return evaluated.isSame(cond) && arms.every((arm, i) => arm === ops[i + 1])
     ? undefined
-    : engine._fn('If', [evaluated, ...ops.slice(1)]);
+    : engine._fn('If', [evaluated, ...arms]);
 }
 
 /**
@@ -4115,7 +4115,8 @@ function evaluateRestriction(
   deferArm?: (hold: HoldArm) => void
 ): Expression {
   if (isBroadcastableCollection(c)) c = listedRereadOperand(c, false);
-  const held = (value: Expression) => ce._fn('If', [c, value]);
+  const held = (value: Expression) =>
+    ce._fn('If', [c, bindDeferredReads(value)]);
   if (c.isCollection && isWalkableFiniteCollection(c)) {
     const conds = Array.from(c.each()) as Expression[];
     // A cell is a boolean condition when it types `boolean`, or
@@ -4400,7 +4401,10 @@ function evaluateWhich(
             evaluated,
             ...args
               .slice(i + 1)
-              .map((x, k) => (k % 2 === 0 ? (evaluatedArms[k / 2] ?? x) : x)),
+              .map((x, k) =>
+                (k % 2 === 0 ? evaluatedArms[k / 2] : undefined) ??
+                bindDeferredReads(x)
+              ),
           ]);
       }
       // Later guards are deferred too. A literal default ends the search.
@@ -4416,9 +4420,10 @@ function evaluateWhich(
         }
         if (sym(args[k]) === 'True') break;
       }
-      // Keep the evaluated guard and leave the arms untouched. A later
-      // clause cannot win until this guard is known to be false.
-      //
+      // Each cell of a distributed Which needs the bindings of both
+      // its arms and the guards that have yet to run.
+      const rest = args.slice(i + 1).map(bindDeferredReads);
+
       // With scalar guards, equal-length list arms and a default, each
       // position can hold its own Which. Without a default, no match gives
       // one Missing for the entire expression. Distributing would instead
@@ -4443,7 +4448,7 @@ function evaluateWhich(
           const clauses = [
             ...args.slice(0, i),
             evaluated,
-            ...args.slice(i + 1, dflt + 2),
+            ...rest.slice(0, dflt + 1 - i),
           ];
           const armAt = clauses.filter((_, k) => k % 2 === 1);
           const list = distributeOverListArms(options.engine, armAt, (arms) =>
@@ -4455,12 +4460,13 @@ function evaluateWhich(
           if (list !== undefined) return list;
         }
       }
-      return evaluated.isSame(args[i])
+      return evaluated.isSame(args[i]) &&
+        rest.every((x, k) => x === args[i + 1 + k])
         ? undefined
         : options.engine._fn('Which', [
             ...args.slice(0, i),
             evaluated,
-            ...args.slice(i + 1),
+            ...rest,
           ]);
     }
     // `False` — or `Missing`, treated as not-True — falls

@@ -1,5 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { implicitVariableCandidates } from '../../../src/compute-engine/boxed-expression/implicit-variable-rule';
+import { isImplicitVariableCandidate } from '../../../src/compute-engine/boxed-expression/implicit-variable-rule';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
@@ -843,7 +843,7 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
     }
   });
 
-  test('the choice of the variable does not call a value function', () => {
+  test('checking a variable name does not call a value function', () => {
     const ce = new ComputeEngine();
     let calls = 0;
     const value = (engine: ComputeEngine) => {
@@ -851,11 +851,11 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
       return engine.number(2);
     };
     ce.declare('c', { isConstant: true, type: 'number', value });
-    const body = ce.box(['Multiply', 'c', 'x'], { form: 'raw' });
     // The change of precision drops the stored value.
     ce.precision = 50;
     calls = 0;
-    expect(implicitVariableCandidates(body)).toEqual(['x']);
+    expect(isImplicitVariableCandidate(ce, 'c', false)).toBe(false);
+    expect(isImplicitVariableCandidate(ce, 'x', true)).toBe(true);
     expect(calls).toBe(0);
   });
 

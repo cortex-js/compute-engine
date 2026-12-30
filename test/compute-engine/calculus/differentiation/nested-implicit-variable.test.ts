@@ -60,11 +60,8 @@ describe('The variable of a nested derivative', () => {
   });
 
   test.each([
-    // The inner derivative is a function, and the outer one names a variable.
-    [
-      'let g = (t, s) => D(D(t => s*t^3), t); g(2, 3)',
-      'Error("unexpected-argument", "the operand is a function: write its value, as in `f(t)`, and name `t`")',
-    ],
+    // The inner derivative supplies a function of the named variable.
+    ['let g = (t, s) => D(D(t => s*t^3), t); g(2, 3)', '36'],
     ['let g = (t, s) => D(D(u => s*u^3))(t); g(2, 3)', '36'],
     ['let y = 3; D(D(y*t^3, y), t)', '3t^2'],
   ])('%s', (source, expected) => {

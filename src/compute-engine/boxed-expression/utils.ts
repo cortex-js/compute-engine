@@ -21,7 +21,6 @@ import {
   hasMeaning,
   isFormulaHead,
 } from './quotation.js';
-import { implicitVariableCandidates } from './implicit-variable-rule.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import type {
   Expression,
@@ -348,10 +347,6 @@ export function defaultUnknown(
   if (names.size > 1 && names.has('x')) return 'x';
   return undefined;
 }
-
-// The rule lives in a leaf module so that `binding-sites.ts`, which cannot
-// import this file, reads the same candidates.
-export { implicitVariableCandidates };
 
 /**
  * Operator heads whose evaluation is a pure expression-transformation step:

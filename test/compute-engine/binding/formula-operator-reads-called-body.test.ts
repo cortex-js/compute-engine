@@ -1732,15 +1732,12 @@ describe('the name of a function as the formula (CE-5185)', () => {
     expect(value(`let q = 1\n${source}`)).toBe('5');
   });
 
-  // A literal has its own variable: naming another one is an error.
-  test.each(['D(z => 5*z, x)', 'integrate(z => 5*z, (x, 0, 1))'])(
-    'a function and a variable: %s',
-    (source) => {
-      expect(value(source)).toBe(
-        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(x)`, and name `x`")'
-      );
-    }
-  );
+  test.each([
+    ['D(z => 5*z, x)', '5'],
+    ['integrate(z => 5*z, (x, 0, 1))', '5/2'],
+  ])('a literal is applied to the named variable in %s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
 
   test.each([
     ['D(f, x)', '5'],

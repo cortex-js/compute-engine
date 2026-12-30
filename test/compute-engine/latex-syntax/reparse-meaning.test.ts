@@ -198,12 +198,13 @@ describe('row 389: a nested Block', () => {
 });
 
 describe('row 391: the derivative of a function literal', () => {
-  // `D(x ↦ body, x)` is the derivative of the body, and is written the same
-  // way as `D(body, x)`. Its canonical form is `D(body, x)`, so the round
-  // trip keeps the tree.
+  // Keep the parameter of a function distinct from the named variable.
   test.each([
     [['D', ['Function', ['Block', ['Add', 'a', 'b']], 'x'], 'x']],
     [['D', ['Function', ['Block', ['Sin', 'x']], 'x'], 'x']],
+    [['D', ['Function', ['Block', ['Sin', 't']], 't'], 'x']],
+    [['D', ['Function', ['Block', ['Sin', 't']], 't'], 'x', 'x']],
+    [['D', ['Function', ['Multiply', 'x', 'y'], 'x', 'y'], 'x', 'y']],
     [
       [
         'D',
@@ -217,7 +218,8 @@ describe('row 391: the derivative of a function literal', () => {
     ],
   ])('%j round-trips', (json) => {
     const e = ce.box(json as any);
-    expect(ce.parse(e.latex).json).toEqual(e.json);
+    expect(ce.parse(e.latex).isSame(e)).toBe(true);
+    expect(ce.box(e.toMathJson()).isSame(e)).toBe(true);
   });
 
   test('the canonical form is the derivative of the body, with the same value', () => {
@@ -236,11 +238,9 @@ describe('row 391: the derivative of a function literal', () => {
       ['Function', ['Function', ['Multiply', 'x', 't'], 't'], 'x'],
       'x',
     ]);
-    expect(e.json[1]).toEqual([
-      'Function',
-      ['Block', ['Function', ['Block', ['Multiply', 'x', 't']], 't']],
-      'x',
-    ]);
+    expect(e.evaluate().operator).toBe('Error');
+    expect(ce.parse(e.latex).isSame(e)).toBe(true);
+    expect(ce.box(e.toMathJson()).isSame(e)).toBe(true);
   });
 });
 

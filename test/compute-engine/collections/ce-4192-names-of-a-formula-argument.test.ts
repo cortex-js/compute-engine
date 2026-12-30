@@ -132,20 +132,15 @@ describe('the parameter of a function is not a name of the argument', () => {
     ['limit(j => p*j, 2)', '[j, 2]', '[2j,4]'],
   ])('%s with %s', check);
 
-  test('a function together with a named variable is an error', () => {
-    for (const body of [
-      'D(t => p*t, j)',
-      'integrate(t => p*t, (j, 0, 1))',
-      'solve(t => p*t == 4, j)',
-    ])
-      expect(
-        executeEpsil(
-          new ComputeEngine(),
-          `function g(p) { ${body} }\ng(j)`
-        ).value!.toString()
-      ).toBe(
-        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(j)`, and name `j`")'
-      );
+  test.each([
+    ['D(t => p*t, j)', '2j'],
+    ['integrate(t => p*t, (j, 0, 1))', '1/3'],
+    ['solve(t => p*t == 4, j)', '[2,-2]'],
+  ])('the named variable also occurs in the value of p in %s', (body, expected) => {
+    expect(
+      executeEpsil(new ComputeEngine(), `function g(p) { ${body} }\ng(j)`)
+        .value!.toString()
+    ).toBe(expected);
   });
 });
 

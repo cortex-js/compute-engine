@@ -8,6 +8,7 @@ import {
 import {
   MAX_DERIVATIVE_ORDER,
   formulaOrder,
+  formulaVariableNames,
   hasQuotationRequests,
   callOfFormulaName,
 } from '../boxed-expression/quotation.js';
@@ -235,6 +236,7 @@ import {
   withLibraryBindings,
 } from '../library-shadowing.js';
 import {
+  bodyOf,
   isNamedLimit,
   namedLimit,
   writtenVariable,
@@ -1888,6 +1890,30 @@ function functionOperand(f: Expression | undefined): Expression | undefined {
   return fn;
 }
 
+/**
+ * The formula of a function written next to its variables. When its parameters
+ * already name those variables in order, the literal is the canonical wrapper
+ * of that formula. Otherwise write the call explicitly so that a round trip
+ * keeps both the local parameters and the variables.
+ */
+function atNamedVariables(
+  f: Expression,
+  variables: readonly Expression[]
+): Expression {
+  const literal = withoutParentheses(f);
+  if (!isFunction(literal, 'Function') || variables.length === 0) return f;
+  const body = bodyOf(literal);
+  if (
+    literal.nops === variables.length + 1 &&
+    variables.every(
+      (v, i) => sym(v) === functionLiteralParameterName(literal.ops[i + 1])
+    ) &&
+    !denotesFunction(f.engine, body)
+  )
+    return f;
+  return f.engine.function('Apply', [literal, ...variables], { form: 'raw' });
+}
+
 /** The operand roles of `operator`: a named variable is a binder, as in `Integrate`. The
  * operands are `undefined` when the operator is declared. */
 const numericalRoles =
@@ -1908,10 +1934,10 @@ function withVariableNamed(
   ops: ReadonlyArray<Expression>,
   scope: Scope | undefined
 ): Expression | undefined {
-  const [e] = ops;
   const clause = numericalClause(operator, ops);
   if (clause === undefined) return undefined;
   const [x, ...points] = clause;
+  const e = isSymbol(x) ? atNamedVariables(ops[0], [x]) : ops[0];
   const f =
     isSymbol(x) && !isFunction(e, 'Function')
       ? canonicalFunctionLiteralArguments(ce, [e, x], { liftedBody: true })
@@ -3064,7 +3090,8 @@ volumes
         'Differentiate a formula with respect to one or more variables.',
         'D(e, x) is the derivative of the expression e with respect to x. The',
         'formulas that e reads are formulas in x; the other names have their',
-        'values. D(f) is the derivative of a function, and is a function:',
+        'values. For a function f, D(f, x) means D(f(x), x).',
+        'D(f) returns the derivative as a function.',
         'D(x => x^2)(3) gives 6.',
       ],
       keywords: [
@@ -3246,35 +3273,27 @@ volumes
         if (ops.slice(1).some((v) => isFunction(v, 'Subscript')))
           ops = [ops[0], ...ops.slice(1).map(subscriptVariableAsSymbol)];
 
-        // A function literal of the differentiation variable, `D(x ↦ body, x)`,
-        // is the derivative of its body: `evaluate` differentiates the body
-        // and ignores the parameter, so `D(Function(Block(a+b), x), x)` and
-        // `D(a+b, x)` have the same value. Both are written
-        // `\frac{\mathrm{d}(a+b)}{\mathrm{d}x}`, which parses back as the
-        // second, so the first is rewritten to it here, and the round trip
-        // keeps the tree (Tycho ledger row 391). A body of one statement is
-        // that statement; a block with locals stays a `Block`.
-        if (
-          ops.length >= 2 &&
-          isFunction(ops[0], 'Function') &&
-          ops[0].nops === 2 &&
-          isSymbol(ops[0].op2) &&
-          isSymbol(ops[1]) &&
-          ops[0].op2.symbol === ops[1].symbol
-        ) {
-          let body = ops[0].op1;
-          if (
-            isFunction(body, 'Block') &&
-            body.nops === 1 &&
-            body.op1.operator !== 'Declare' &&
-            body.op1.operator !== 'Assign'
-          )
-            body = body.op1;
-          // A body that is itself a function literal (a curried function)
-          // is a function value: unwrapping the outer literal would let the
-          // inner parameter out of its binder when `evaluate` unwraps the
-          // inner one.
-          if (!isFunction(body, 'Function')) ops = [body, ...ops.slice(1)];
+        // Each distinct variable supplies one argument, also for higher
+        // derivatives. With the same parameter, D holds just the formula
+        // that the Leibniz spelling writes in its numerator.
+        const literal = withoutParentheses(ops[0]);
+        if (ops.length > 1 && isFunction(literal, 'Function')) {
+          const vars = [...formulaVariableNames('D', ops)].map((name) =>
+            ce.symbol(name, { canonical: false })
+          );
+          let formula = atNamedVariables(literal, vars);
+          if (formula === literal && vars.length > 0) {
+            const body = literal.op1;
+            if (
+              isFunction(body, 'Block') &&
+              body.nops === 1 &&
+              body.op1.operator !== 'Declare' &&
+              body.op1.operator !== 'Assign'
+            )
+              formula = body.op1;
+            else formula = body;
+          }
+          ops = [formula, ...ops.slice(1)];
         }
 
         // Without a named variable the operand must give a function.
@@ -4267,7 +4286,7 @@ volumes
         // the body of the function literal: `canonicalFunctionLiteral` reads
         // a `Delimiter` of several expressions as a `Block` of statements,
         // whose value is the last expression only.
-        let integrand = ops[0];
+        let integrand = atNamedVariables(ops[0], vars);
         if (
           isFunction(integrand, 'Delimiter') &&
           isFunction(integrand.op1, 'Sequence') &&
@@ -4874,25 +4893,19 @@ volumes
         const [f, name, dir] = ops;
         // `symbol("x")` writes the name of the variable as a string.
         const x = ops.length >= 3 ? writtenVariable(name) : name;
-        // Wolfram-style form `Limit(expr, var, point[, direction])`: when the
-        // middle operand is a symbol, bind it explicitly as the expansion
-        // variable and treat the third operand as the point. This
-        // canonicalizes to the same internal representation as the 2-arg form
-        // `Limit(expr, point)` (which infers the variable). A first operand
-        // that is already a `Function` literal is NOT this form: its variable
-        // is bound in the literal, so a symbol in second position is a
-        // (symbolic) limit point — e.g. `Limit(Function(1/(x-a), x), a, 1)`
-        // from `\lim_{x \to a^+}` — not the expansion variable.
+        // A formula names its variable, even when the name is also a
+        // constant. For a function, the constant is the point instead,
+        // as in `Limit(Cos, Pi, 1)`. A literal supplies its own parameter.
         if (
           (ops.length === 3 || ops.length === 4) &&
           f &&
           isSymbol(x) &&
-          // A constant (`Pi`, `ExponentialE`) is never a variable:
-          // `Limit(1/x, Pi, 1)` is the limit at the point π from above.
-          !x.canonical.isConstant &&
-          !isFunction(f, 'Function')
+          !isFunctionForm('Limit', ops)
         ) {
-          const fn = canonicalFunctionLiteralArguments(engine, [f, x], {
+          const formula = isFunction(f, 'Function')
+            ? engine.function('Apply', [f, x], { form: 'raw' })
+            : f;
+          const fn = canonicalFunctionLiteralArguments(engine, [formula, x], {
             liftedBody: true,
           });
           if (!fn) return null;
@@ -5194,8 +5207,8 @@ volumes
           isSymbol(ops[0]) && ops[0].canonical.type.matches('function')
             ? callOfFormulaName('Series', ops)
             : undefined;
-        const f = (formula ?? ops[0]).canonical;
         if (!isSymbol(x)) return null;
+        const f = (formula ?? atNamedVariables(ops[0], [x])).canonical;
         // Only the formula is in the scope of the expansion variable.
         const [x0, n] = ce._inScope(scope?.parent ?? undefined, () => [
           ops[2]?.canonical ?? ce.Zero,

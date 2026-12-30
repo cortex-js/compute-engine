@@ -64,6 +64,7 @@ import {
 import { cmp, sameSyntactic } from './boxed-expression/compare.js';
 import {
   bindingInContext,
+  isBlockLocalBinding,
   callableBindingInContext,
   unresolvedFreeHome,
   evaluateInOwnBindings,
@@ -5458,23 +5459,6 @@ export function snapshotRunVariables(
     codeNodes ??= functionNodesOf(code);
     return codeNodes.has(e);
   };
-  // The binding that a name of `code` with no definition reads. A value that has a
-  // raw name of the caller cannot take the place of a parameter: a later
-  // assignment, and the end of the call (`bindingKeyedSubs()`), read a raw name
-  // by name, and would put a variable of this call in the argument. A `Rule` needs
-  // its values now, in every case.
-  const innermostBinding = (name: string): BoxedDefinition | undefined => {
-    const binding = ce.lookupDefinition(name);
-    if (
-      value !== code &&
-      binding !== undefined &&
-      'value' in binding &&
-      binding.value.storedValue !== undefined &&
-      hasRawName(binding.value.storedValue)
-    )
-      return bindingInContext(ce, name, undefined);
-    return binding;
-  };
   // The function literals that are the formula of a calculus operator.
   const formulaLiterals = new Set<Expression>();
   const current = (
@@ -5500,7 +5484,7 @@ export function snapshotRunVariables(
     const binding = isFreeName(s)
       ? freeBinding(s)
       : inCode && definition === undefined
-        ? innermostBinding(s.symbol)
+        ? ce.lookupDefinition(s.symbol)
         : bindingInContext(ce, s.symbol, definition);
     // An occurrence bound to a constant reads the value of its own
     // definition, whatever binding of the same name the scope chain holds
@@ -6152,7 +6136,13 @@ export function snapshotRunVariables(
         ? 'structural'
         : 'raw';
     const selected = selectionOverValues(e, next, shadowed);
-    const result =
+    // A user function in a replacement keeps the rule creator's binding.
+    // Its arguments still wait for the match.
+    const callable =
+      isRule && !e.isCanonical && !shadowed?.has(e.operator)
+        ? ce.lookupDefinition(e.operator)
+        : undefined;
+    let result =
       selected ??
       (isCalculus ? atPointValues(e, next, shadowed) : undefined) ??
       (head !== undefined && head.type.matches('function')
@@ -6168,6 +6158,8 @@ export function snapshotRunVariables(
             ],
             { form }
           )
+        : callable && 'operator' in callable && !isLibraryOperator(e)
+          ? ce._fn(e.operator, next)
         : next.every((op, i) => op === ops[i])
           ? e
           : // Where a variable was the domain of an `Element` clause, its
@@ -6180,6 +6172,19 @@ export function snapshotRunVariables(
             withCallableBinding(e, () =>
               ce.function(e.operator, next, { form, scope: e.localScope })
             )));
+    // The point where a derivative or antiderivative is read belongs
+    // to the rule creator too. A wildcard supplies its point at the match.
+    if (isRule && isCalculus && !e.isCanonical) {
+      const names = resultVariableNames(e);
+      if (names && ![...names].some((name) => shadowed?.has(name))) {
+        const saved = new Map<string, Expression>();
+        for (const name of names) {
+          const symbol = ce.symbol(name);
+          saved.set(name, isSymbol(symbol) ? current(symbol, over) : symbol);
+        }
+        result = overSavedVariables(result.canonical, saved);
+      }
+    }
     if (result !== e && selected === undefined) preserveConstruction(e, result);
     // A collection of the call keeps its activation while it still reads it.
     if (
@@ -6244,17 +6249,68 @@ function functionNodesOf(code: Expression): ReadonlySet<Expression> {
   return nodes;
 }
 
-/** True when `value` has a raw symbol. */
-function hasRawName(value: Expression): boolean {
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): boolean => {
-    if (isSymbol(e)) return !e.isCanonical;
-    if (seen.has(e)) return false;
-    seen.add(e);
-    if (isDictionary(e)) return e.values.some(visit);
-    return isFunction(e) && e._numericStore === undefined && e.ops.some(visit);
-  };
-  return visit(value);
+/** Bind the reads of held syntax while its author is still in scope.
+ * A later parameter substitution can combine leaves of two calls in
+ * one expression. The enclosing expression then has no single scope. */
+export function bindDeferredReads(value: Expression): Expression {
+  if (!isFunction(value)) return value;
+  return rewriteWithBinders(
+    value,
+    (s, shadowed) =>
+      s.isCanonical || shadowed?.has(s.symbol) ? s : s.canonical,
+    undefined,
+    false,
+    undefined,
+    (node, ops, shadowed) => {
+      if (!isLibraryOperator(node, 'ReplaceAll') || !isFunction(ops[0]))
+        return undefined;
+      // Match the written name first. An unmatched name still needs the
+      // value of a local after the call has returned.
+      const target = rewriteWithBinders(
+        ops[0],
+        (s, hidden) => {
+          if (s.isCanonical || hidden?.has(s.symbol)) return s;
+          const binding = s.engine.lookupDefinition(s.symbol);
+          if (
+            binding &&
+            'value' in binding &&
+            (isBlockLocalBinding(binding) ||
+              isFunctionLiteralParameter(binding.value) ||
+              isBinderVariable(binding.value))
+          ) {
+            const held = binding.value.storedValue;
+            if (held !== undefined) return closedSymbol(s.symbol, held);
+          }
+          return s;
+        },
+        shadowed,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        parameterSubBinds([]),
+        { capture: true }
+      );
+      if (target === ops[0]) return undefined;
+      return node.engine.function(node.operator, [target, ...ops.slice(1)], {
+        form: node.isCanonical ? 'canonical' : 'raw',
+      });
+    },
+    undefined,
+    parameterSubBinds([]),
+    {
+      capture: true,
+      keep: (node) =>
+        isFunction(node) &&
+        (node._numericStore !== undefined ||
+          node._isValueData() ||
+          node.operator === 'Function' ||
+          node.isLazyCollection ||
+          isConstructedQuotation(node) ||
+          isConstructedRule(node) ||
+          (!readsUnboundNames(node) && !isQuotationPosition(node, 0))),
+    }
+  );
 }
 
 /** True for a lazy collection that was not evaluated: it keeps no activation, or
@@ -6279,6 +6335,8 @@ const TRANSFORMING_OPERATORS: ReadonlySet<string> = new Set([
   'ExpandAll',
   'Factor',
   'PartialFraction',
+  'ReplaceAll',
+  'Rule',
   'Table',
   'Tabulate',
   'Together',
@@ -6287,13 +6345,20 @@ const TRANSFORMING_OPERATORS: ReadonlySet<string> = new Set([
   'TrigToExp',
 ]);
 
-/** The operators whose second operand is a variable that is not evaluated:
- * `Factor(x^2 - 1, x)`. */
-const POLYNOMIAL_OPERATORS: ReadonlySet<string> = new Set([
-  'Apart',
-  'Cancel',
-  'Factor',
-  'PartialFraction',
+/** Position of the variable kept as written in a polynomial operation. */
+const POLYNOMIAL_OPERATORS = new Map<string, number>([
+  ['Apart', 1],
+  ['Cancel', 1],
+  ['Factor', 1],
+  ['PartialFraction', 1],
+  ['CoefficientList', 1],
+  ['Discriminant', 1],
+  ['PolynomialDegree', 1],
+  ['PolynomialRoots', 1],
+  ['PolynomialGCD', 2],
+  ['PolynomialQuotient', 2],
+  ['PolynomialRemainder', 2],
+  ['Resultant', 2],
 ]);
 
 /** The heads of an iterator of `Table`, as `iteratorSpecOperands()` and
@@ -6316,7 +6381,8 @@ function writtenVariables(
   const add = (variable: Expression | undefined): void => {
     if (isSymbol(variable) && !variable.isCanonical) names.add(variable.symbol);
   };
-  if (POLYNOMIAL_OPERATORS.has(e.operator)) add(e.ops[1]);
+  const position = POLYNOMIAL_OPERATORS.get(e.operator);
+  if (position !== undefined && isLibraryOperator(e)) add(e.ops[position]);
   else if (e.operator === 'Table')
     for (const op of e.ops.slice(1)) {
       // The iterators `(i, n)` and `i in xs`. Another operand is a size.
@@ -6333,7 +6399,9 @@ function readsUnboundNames(e: Expression & FunctionInterface): boolean {
   if (
     EVALUATING_OPERATORS.has(e.operator) ||
     NUMERICAL_CALCULUS.has(e.operator) ||
-    TRANSFORMING_OPERATORS.has(e.operator)
+    TRANSFORMING_OPERATORS.has(e.operator) ||
+    POLYNOMIAL_OPERATORS.has(e.operator) ||
+    isFormulaHead(e.operator)
   )
     return true;
   let def = e.operatorDefinition;
@@ -9394,6 +9462,8 @@ function parameterSubBinds(
       return added.length === 0 ? names : [...names, ...added];
     }
     if (isFunction(node, 'Function')) return names;
+    if (isFunction(node) && POLYNOMIAL_OPERATORS.has(node.operator))
+      return [...names, ...writtenVariables(node)];
     const held = !node.isCanonical && node.localScope === undefined;
     const locals = held ? heldBoundNames(node) : blockLocalNames(node);
     const kept = names.filter(
@@ -14575,7 +14645,7 @@ function heldArgumentValue(
     HELD_STORE_ERRORS.add(error);
     return error;
   }
-  return inlineFrameLocals(ce, canonical, captured);
+  return bindDeferredReads(inlineFrameLocals(ce, canonical, captured));
 }
 
 /** The errors that `heldArgumentValue()` gives for a held argument, each the

@@ -889,6 +889,12 @@ update its own temporaries. For example, `if t > 0 { let k = a; k = k + 1; k } e
 can wait for `t`. Moving `let k = a` outside the branch makes the assignment
 an effect on the enclosing scope.
 
+A waiting branch remembers which variables it uses. Passing it to another
+function with a parameter of the same name cannot redirect a read. If `k` changes
+from 2 to 4 before a branch computes `k*x`, the result is `4x`.
+Assigning the waiting expression to a variable saves the values already
+available. Storing it while `k` is 2 gives `2x` when that branch runs.
+
 To delay a computation with effects, put it in a function and call the
 function once the condition has a value. To keep a symbolic result, keep
 the branches pure.
@@ -1017,9 +1023,13 @@ match p {
 }
 ```
 
-Matching `(2, 7)` against this case binds `x` to `2` and `e` to `7` — the
-body's `e` is the captured value, not `exponentialE`. Because a bare binding
-matches unconditionally, a *non-final* case consisting of just a binding (or
+Matching `(2, 7)` against this case binds `x` to `2` and `e` to `7`.
+Captured expressions keep the caller's bindings. For example, if the
+pattern `sin(a)` captures `g(y)` as `a`, a local function named `g`
+where the match runs cannot change the meaning of that call.
+
+Because a bare binding matches unconditionally, a *non-final* case
+consisting of just a binding (or
 `_`) makes every case after it unreachable; this is flagged as a
 `match-irrefutable-case` diagnostic (a final catch-all is expected and not
 flagged):

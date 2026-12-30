@@ -1,5 +1,5 @@
-import { engine } from '../../../utils';
-import { ComputeEngine, compile } from '../../../../src/compute-engine';
+import { engine } from '../../../utils.js';
+import { ComputeEngine, compile } from '../../../../src/compute-engine.js';
 import type { Expression as MathJson } from '../../../../src/math-json/types.ts';
 
 function evaluate(expr: string): string {
@@ -608,16 +608,18 @@ describe('INTEGRATE: the variable belongs to the limit or the function', () => {
         ['Limits', 'y', 0, 2],
       ])
     ).toEqual(['2', expect.closeTo(2, 12)]);
-    // The first limit takes `b`, the parameter that `Limits(a, 0, 2)` does
-    // not use: ∫_0^2 ∫_0^1 b db da = 1.
-    expect(
-      both(ce, [
-        'Integrate',
-        ['Function', 'b', 'a', 'b'],
-        ['Limits', 'Nothing', 0, 1],
-        ['Limits', 'a', 0, 2],
-      ])
-    ).toEqual(['1', expect.closeTo(1, 12)]);
+    // The function returns its second argument. The second limit
+    // runs from 0 to 2, whatever the parameters are called.
+    for (const [u, v] of [['a', 'b'], ['b', 'a'], ['s', 't']]) {
+      expect(
+        both(ce, [
+          'Integrate',
+          ['Function', v, u, v],
+          ['Limits', 'Nothing', 0, 1],
+          ['Limits', 'a', 0, 2],
+        ])
+      ).toEqual(['2', expect.closeTo(2, 12)]);
+    }
   });
 
   test('a bound with the value NaN leaves the integral unevaluated', () => {

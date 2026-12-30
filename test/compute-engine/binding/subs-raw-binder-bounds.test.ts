@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 
 // The bounds of a `Limits` clause (the collection of an `Element` clause) of
 // a `Sum`, `Product` or `Integrate` are read in the scope that encloses the
@@ -452,40 +452,24 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
     }
   });
 
-  test('a constant after the formula is the point', () => {
-    // The canonical form reads `Limit(c·x, c, 1)` as the limit at the point
-    // `c` from above, so `c` is replaced in the formula and in the point.
-    for (const form of ['raw', 'structural'] as const) {
-      const engine = new ComputeEngine();
-      engine.declare('c', { type: 'real', isConstant: true, value: 2 });
-      const e = engine.expr(['Limit', ['Multiply', 'c', 'x'], 'c', 1], {
-        form,
-      });
-      expect(e.subs({ c: 5 }).json).toEqual([
-        'Limit',
-        ['Multiply', 5, 'x'],
-        5,
-        1,
-      ]);
+  test.each(['raw', 'structural'] as const)(
+    'a constant can name the variable of a %s formula or the point of a function',
+    (form) => {
+      const ce = new ComputeEngine();
+      const formula = ce.expr(['Limit', ['Power', 'Pi', 2], 'Pi', 2], { form });
+      const fn = ce.expr(['Limit', 'Cos', 'Pi', 1], { form });
+      expect(formula.subs({ Pi: 5 }).json).toEqual(formula.json);
+      expect(fn.subs({ Pi: 5 }).json).toEqual(['Limit', 'Cos', 5, 1]);
     }
-  });
+  );
 
-  test('a structural limit keeps the constant it was boxed with', () => {
-    // The symbol `c` of the structural node is the constant, also when a
-    // later scope declares a variable of the same name.
+  test('a structural limit keeps its constant point through shadowing', () => {
     const engine = new ComputeEngine();
     engine.declare('c', { type: 'real', isConstant: true, value: 2 });
-    const e = engine.expr(['Limit', ['Multiply', 'c', 'x'], 'c', 1], {
-      form: 'structural',
-    });
+    const e = engine.expr(['Limit', 'Cos', 'c', 1], { form: 'structural' });
     engine.pushScope();
     engine.declare('c', 'real');
-    expect(e.subs({ c: 5 }).json).toEqual([
-      'Limit',
-      ['Multiply', 5, 'x'],
-      5,
-      1,
-    ]);
+    expect(e.subs({ c: 5 }).json).toEqual(['Limit', 'Cos', 5, 1]);
     engine.popScope();
   });
 

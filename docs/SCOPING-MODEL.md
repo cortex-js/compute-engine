@@ -237,7 +237,7 @@ with a saved argument and with the condition decided after return.
 ### Operators that expect a function
 
 These operators have a parameter that is a function: `map`, `filter`, `fold`,
-`table` and the other operators with a callback, a stage of a pipe, `D`,
+`table` and the other operators with a callback, a stage of a pipe, `evaluateAt`, `D`,
 `integrate`, `limit`, `series`, `solve`, `nSolve`, `findRoot`, `findFit`,
 `jacobianMatrix`, `nIntegrate`, `nLimit` and `nd`. The same rule applies to all of them.
 
@@ -247,7 +247,9 @@ These operators have a parameter that is a function: `map`, `filter`, `fold`,
 >
 > **An expression with a named variable is about that name.** In `D(e, x)`, every `x` in
 > `e`, and in the formulas that `e` reads, is the variable. A function that `e` calls runs
-> as usual.
+> as usual. If the operand supplies a function, apply it once to the
+> distinct variables in the order given. For a function `f`, `D(f, x)`
+> means `D(f(x), x)`. Repeating `x` takes another derivative.
 >
 > **Without a named variable, supply a function.** Write the parameters
 > explicitly. A slot such as `_` also introduces a parameter. The engine
@@ -309,17 +311,18 @@ The value form of `count` tests equality. Supply a function such as
 limit at 0 from above. With a point that has a name, write `limit(f, x, a, 1)`, or a
 literal, which has its own variable: `limit(t => f(t), a, 1)`.
 
+A formula can name a variable that normally denotes a constant.
+In `limit(D(i^3, i), i, 2)` both operations use the variable `i`, giving 12.
+In `limit(cos, pi, 1)` the point is the constant `pi`, giving −1.
+
 The shared check is `callbackOperand()` in
 `boxed-expression/implicit-function.ts`. Canonicalization can reject a
 known nonfunction without running a factory.
 
 **Where the engine does not follow this yet**
 
-- A function and a named variable together are an error, `D(t => t^2, x)`, but not when
-  the parameter has the name of the variable: `D(x => x^2, x)` is `2x`.
 - The unknown of `solve([i + y == 3], [y, i])`, a free unknown with the name of a constant
-  (`i`, `e`, `Pi`): the system stays unevaluated. `limit(D(i^3, i), i, 2)` reads the inner
-  `i` as the constant and is `-3`.
+  (`i`, `e`, `Pi`): the system stays unevaluated.
 
 Known limitations (crafted, each with the result by the rule, then the result now):
 
@@ -340,8 +343,6 @@ Known limitations (crafted, each with the result by the rule, then the result no
 - (MathJSON) A raw replacement given to `replace()`: an `i` in it is the imaginary unit and
   not the index of a sum around it, and `Add(a, 0)` in `Head(n)` is evaluated first, so
   the bound is `"Add"`.
-- (MathJSON) The value of a parameter in a `D` that a lazy operator of the host holds: the
-  MathJSON of the result has the name of the parameter.
 
 #### Values that leave a call
 
@@ -444,9 +445,11 @@ condition was known at the call or decided afterwards. The
 gave `2x` after delay in that trial. A check for membership in the original
 body can lose this distinction when a rewrite constructs a new node.
 
-Preserving a binding does not force a read. A local leaving a call, a
-live program variable and the destination of an assignment can require
-different treatment. Keep the [role of each occurrence](OPERAND-EVALUATION-MODEL.md#delayed-operands)
+Preserving a binding does not force a read. Forwarding an undecided
+branch leaves a program variable live. If `k` changes from 2 to 4
+before the branch computes `k*x`, the result is `4x`. An assignment
+saves the available values without choosing the branch. Storing the
+expression while `k` is 2 gives `2x` even if the branch runs later. Keep the [role of each occurrence](OPERAND-EVALUATION-MODEL.md#delayed-operands)
 through a rewrite. Compare a mathematical variable with an ordinary
 callback parameter using the examples [above](#the-arguments-of-a-call).
 
@@ -733,7 +736,10 @@ symbols by name and call heads by binding (`sameNamesAndCallHeads()`,
 call different functions, and the parameter `x` of the `Function` of an
 `Integrate` and the `x` of its `Limits`, which have different definitions,
 still match one `_x`. The structural form of a call keeps the binding of the call, also
-when it is read after the scope of the binding ends. (CE-1109.4,
+when it is read after the scope of the binding ends. A call with no definition
+keeps the scope in which it will look for one. Extracting `g(y)` from
+`sin(g(y))` inside a function with its own `g` still gives the caller's
+`g(y)`. (CE-1109.4,
 `docs/plans/2026-11-07-ce1109-4-match-and-same-spec.md`; this replaces the
 limit that the user accepted on 2026-10-30, by which calls of the same name
 were `isSame`.)
@@ -913,8 +919,8 @@ Iteration keeps the lexical reading, so `Σ_{x=1}^{3} G` gives
 For `Solve` and `NSolve`, `x` is the unknown wherever it is: with `x := 5`, each of
 `Solve(x, x)`, `Solve(x + 0, x)` and `Solve(Evaluate(x), x)` gives `[0]`.
 
-When the unknown is omitted, the equation is a function of the one name written in
-it: `Solve(x^2 - 1)`. With `p := x^2 - 4`, `Solve(p)` is a type error and
+When the unknown is omitted, supply a function. `Solve(x ↦ x^2 - 1)` gives
+`[1, −1]` and `Solve(x^2 - 1)` gives a type error. With `p := x^2 - 4`, `Solve(p)` is a type error and
 `Solve(p, x)` is `[2, −2]`. A bundled system can also supply its unknowns through
 `Element` constraints.
 
@@ -930,8 +936,11 @@ function are run in the same way: with `p(n) = if n <= 0 { 1 } else { x * p(n - 
 A formula whose value is a function is taken at the variable, with one argument for each
 variable: `D(f, x)`, `Integrate(f, (x, 0, 1))` and `Limit(f, x, 2)` are about `f(x)`. It
 does not matter what gives the function, the name of a function, a parameter or a call:
-with `g(p) = D(p, x)`, `g(sin)` is `cos(x)`. Only a function literal that is written there
-is an error, `D(z ↦ 5z, x)`: it names its own variable.
+with `g(p) = D(p, x)`, `g(sin)` is `cos(x)`. A literal works the same way.
+`D(z ↦ 5z, x)` and `D(x ↦ 5x, x)` both give 5. If the formula already uses
+the variable in a call, as in `D(f(x), x)`, the engine does not supply
+it again. When that call still returns a function, supply the remaining
+arguments explicitly.
 
 A constant that a program or a host declared is read in the same way as a
 variable (`isFormulaConstant()`, `boxed-expression/utils.ts`). A constant of the
@@ -1125,26 +1134,24 @@ is a name with its type and its assumptions and no value, and the other names ha
 value. Without a named variable, supply a function. In LaTeX,
 write the differential when integrating a formula.
 
-**EvaluateAt (CE-4090).** An explicit function keeps its parameters.
-For a compound expression, first use the unknowns. Only if that would
-give a function with no parameters does `evaluateAtLiteral()` in
-[core.ts](../src/compute-engine/library/core.ts) try the numeric names of
-the expression (`implicitVariableCandidates()`). The usual choice among several parameters for a point
-or two bounds still applies. A lone name that supplies a stored formula
-is a separate case.
+**EvaluateAt.** An explicit function keeps its parameters. A call that
+produces the function runs once, before reading the point or the bounds.
+With two bounds, apply the same function at the lower bound and then
+at the upper bound. Subtract the first result from the second.
 
-With `let n = 7`, `evaluateAt(n^2 + 1, 3)` gives 10 in that cell and
-in a later cell on the same engine. With `let c = 5`,
-`evaluateAt(c + x, 3)` gives 8 because `x` is unknown,
-`evaluateAt(c + 1, 3)` gives 4 and `evaluateAt(t => c + 1, 3)` gives 6.
-These [checks](../test/compute-engine/binding/apply-binder-variable-argument.test.ts)
-concern numeric assignments. Whether to expand a stored formula inside
-a larger expression such as `e + 1` is a separate question (CE-4092).
+Use the [callback rule](#operators-that-expect-a-function). The point
+supplies arguments, never parameter names. Write `evaluateAt(t => t^2 + 1, 3)`
+for 10. Neither an assignment to `t` nor a cell boundary changes that result.
+For a literal formula under a LaTeX evaluation bar, specify the variable
+(`x=3`), which constructs the function. A bar without a name requires
+a function value. This supersedes parameter inference in CE-4090 and CE-4092.
 
 An integral can take its variables from the parameters of an explicit
 function. `nameIntegralLimits()` pairs unnamed limits with those parameters
 in order, skipping parameters already used by named limits. Explicit limits
-also bind their variables in later bounds.
+also bind their variables in later bounds. After naming the limits, apply
+a function in limit order. For `(a, b) ↦ b`, the second limit supplies
+the result of the call, whatever the variables are called.
 
 The bounds of an integral are evaluated once, in the scope where they are
 written, before a method of integration is chosen. A name that the integral binds is the variable of an
@@ -1642,16 +1649,12 @@ and their [paired tests](../test/compute-engine/symbolic/rules/replace-all.test.
 distinct. Avoiding capture of the match alone does not preserve the
 destination of a write in a callback created by the rule (CE-5259).
 
-The operands of a lazy operator (`Expand`, `Simplify`, `Rule`) are raw, so a
-name in them has no definition. When an assignment stores an undecided `If`, a
-raw name in a branch that is a part of the right-hand side as written reads the
-innermost binding of its name, which can be a parameter of the running call. A
-raw name in any other part of the value can come from the caller: it skips the
-parameters (`snapshotRunVariables()`, `function-utils.ts`). A constructor of
-an object or of an array stores its fields and cells in the same way.
-One exception: when the value of the parameter has a raw name of the caller, the
-name of the parameter is read as before, because a later assignment or the end of
-the call would read that raw name in the wrong scope (CE-5249).
+A deferred branch keeps the bindings of the code that created it.
+`bindDeferredReads()` records those bindings before a call can introduce
+another name with the same spelling. It leaves the branch unevaluated.
+A program variable is read when the branch runs. In a rule target,
+matching still sees the written name. An unmatched name then reads its
+original binding.
 
 ### Held arguments
 

@@ -14,7 +14,7 @@ import {
 } from './binding-sites.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import { isFunctionForm } from './function-form.js';
-import { isWaitingCall } from './named-variable.js';
+import { hasWrittenLimitVariable, isWaitingCall } from './named-variable.js';
 import { isFunctionSymbolName } from './implicit-variable-rule.js';
 import {
   functionLiteralParameterName,
@@ -684,6 +684,8 @@ export function rewriteQuotedOperand(
       readsFormulaName(head, qualified ? expr.ops.slice(1) : expr.ops)
     )
       return rewriteValue(operand);
+    if (!qualified && !expr.isCanonical && index === 0 && isFunction(expr))
+      return rewriteValue(operand, [...formulaVariableNames(head, expr.ops)]);
     if (index > (qualified ? 1 : 0)) {
       if (head === 'JacobianMatrix' || isSolverHead(head)) {
         const mapName = (item: Expression) => {
@@ -843,17 +845,14 @@ export function* formulaSpecs(head: string, ops: readonly Expression[]) {
     return;
   }
   if (head === 'Limit') {
-    const [body, spec] = ops;
-    if (isFunction(spec, 'To')) yield 1;
-    else if (
-      ops.length >= 3 &&
-      !isFunction(body, 'Function') &&
-      (isSymbol(spec) || isForcedOperand(spec))
-    ) {
-      const point = isSymbol(spec) && spec.engine.lookupDefinition(spec.symbol);
-      if (point && 'value' in point && point.value.isConstant) return;
+    const spec = ops[1];
+    if (
+      isFunction(spec, 'To') ||
+      (ops.length >= 3 &&
+        (isSymbol(spec) || isForcedOperand(spec)) &&
+        hasWrittenLimitVariable(ops))
+    )
       yield 1;
-    }
     return;
   }
   for (let i = 1; i < ops.length; i++) {
@@ -985,8 +984,8 @@ export function callsFormulaName(head: string): boolean {
 /**
  * The formula `f(x)` that the name `f` of a function gives in `D(f, x)`,
  * `Integrate(f, (x, 0, 1))` and `Series(f, x)`, as a raw call. The caller tests
- * that the name holds a function. A function literal in place of the name is not
- * the same formula: `D(z => 5*z, x)` is 0.
+ * that the name holds a function. A literal uses the same variables via
+ * `atNamedVariables()` in the calculus library.
  *
  * A variable with an order of 0 is an argument only when there is no
  * other: `D(f, [x, 0])` is `f(x)`, and `D` drops the `y` of `D(f, x, [y, 0])`.

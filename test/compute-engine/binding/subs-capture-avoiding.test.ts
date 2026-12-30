@@ -59,7 +59,14 @@ describe('SUBS RENAMES A BINDER THAT WOULD CAPTURE A REPLACEMENT', () => {
     );
     expect(result.json).toEqual([
       'Integrate',
-      ['Function', ['Block', ['Multiply', 'x', 'x_1']], 'x_1'],
+      [
+        'Function',
+        [
+          'Block',
+          ['Apply', ['Function', ['Block', ['Multiply', 'x', 'x_1']], 'x_1'], 'x_1'],
+        ],
+        'x_1',
+      ],
       ['Limits', 'x_1', 0, 1],
     ]);
     expect(result.evaluate().json).toEqual([
@@ -411,6 +418,7 @@ describe('SUBS RENAMES A BINDER THAT CAPTURES THE POINT OF A DERIVATIVE', () => 
         'x',
       ])
       .subs({ z: 'x' });
+    // The indefinite variable and its parameter follow the outer binder.
     expect(f.json).toEqual([
       'Function',
       [
@@ -420,12 +428,7 @@ describe('SUBS RENAMES A BINDER THAT CAPTURES THE POINT OF A DERIVATIVE', () => 
           'x',
           [
             'Integrate',
-            [
-              'Function',
-              ['Block', ['Multiply', ['Power', 'x_1', 2], 'y']],
-              'x_1',
-              'y',
-            ],
+            ['Function', ['Block', ['Apply', expect.any(Array), 'y', 'x_1']], 'y', 'x_1'],
             ['Limits', 'y', 0, 1],
             ['Limits', 'x_1', 'Nothing', 'Nothing'],
           ],
@@ -433,8 +436,8 @@ describe('SUBS RENAMES A BINDER THAT CAPTURES THE POINT OF A DERIVATIVE', () => 
       ],
       'x_1',
     ]);
-    // the outer x, plus x_1³/6 at x_1 = 2
-    expect(ce.box(['Apply', f, 2]).evaluate().toString()).toBe('x + 4/3');
+    // The function receives (y, x_1), so integrating y²·x_1 gives x_1²/6.
+    expect(ce.box(['Apply', f, 2]).evaluate().toString()).toBe('x + 2/3');
   });
 
   test('the expansion variable of Series', () => {

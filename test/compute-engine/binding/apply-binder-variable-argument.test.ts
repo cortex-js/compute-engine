@@ -1,5 +1,4 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 // A function literal whose body is `D(f, x)`, `Series(f, x, …)` or an
 // indefinite `Integrate(f, x)` has a value that is an expression in its
@@ -670,8 +669,8 @@ describe('EVALUATEAT OF A BINDER OF A PARAMETER', () => {
 
   // A constant is its own value at any point, and its difference is `0`.
   test('a literal with no parameter', () => {
-    expect(ce.box(['EvaluateAt', 5, 3]).evaluate().json).toEqual(5);
-    expect(ce.box(['EvaluateAt', 5, 1, 3]).evaluate().json).toEqual(0);
+    expect(ce.box(['EvaluateAt', ['Function', 5], 3]).evaluate().json).toEqual(5);
+    expect(ce.box(['EvaluateAt', ['Function', 5], 1, 3]).evaluate().json).toEqual(0);
   });
 
   // An inner literal with the same parameter name binds its own `x`.
@@ -931,55 +930,13 @@ describe('A BINDER NODE IN THE POINT', () => {
   });
 });
 
-// ROADMAP CE-554: the point of an expression (not a function literal) whose
-// value is a tuple gives one coordinate per free variable, as a written
-// tuple does. The parameters were chosen from the point as written: the
-// symbol `p` counted as one coordinate, the "bounds are for `x`" rule made
-// the function a function of `x` alone, and the whole tuple was applied to
-// `x`.
-describe('A POINT WHOSE VALUE IS A TUPLE, OF AN EXPRESSION', () => {
-  test('x·y at p := (2, 3)', () => {
-    const engine = new ComputeEngine();
-    engine.assign('p', engine.box(['Tuple', 2, 3]));
-    const boxed = engine.box(['EvaluateAt', ['Multiply', 'x', 'y'], 'p']);
-    expect(boxed.evaluate().json).toEqual(6);
-    expect(
-      engine
-        .box(['EvaluateAt', ['Multiply', 'x', 'y'], ['Tuple', 2, 3]])
-        .evaluate().json
-    ).toEqual(6);
-    // The expression is kept until the value of the point is known, and its
-    // LaTeX parses back to the same expression.
-    expect(boxed.json).toEqual(['EvaluateAt', ['Multiply', 'x', 'y'], 'p']);
-    const parsed = engine.parse(boxed.latex);
-    expect(parsed.isSame(boxed)).toBe(true);
-    expect(parsed.evaluate().json).toEqual(6);
-  });
-
-  test('a point whose value is not a tuple is for x', () => {
-    const engine = new ComputeEngine();
-    expect(
-      engine
-        .box(['EvaluateAt', ['Multiply', 'k', 'x'], 'a'])
-        .evaluate()
-        .toString()
-    ).toBe('a * k');
-    engine.assign('q', 3);
-    expect(
-      engine
-        .box(['EvaluateAt', ['Multiply', 'k', 'x'], 'q'])
-        .evaluate()
-        .toString()
-    ).toBe('3k');
-    // A point whose type is a number is read as written.
-    expect(
-      engine.box(['EvaluateAt', ['Multiply', 'k', 'x'], ['Add', 'a', 1]]).json
-    ).toEqual([
-      'EvaluateAt',
-      ['Function', ['Block', ['Multiply', 'k', 'x']], 'x'],
-      ['Add', 'a', 1],
-    ]);
-  });
+test('a tuple point supplies coordinates to explicit parameters', () => {
+  const engine = new ComputeEngine();
+  engine.assign('p', engine.box(['Tuple', 2, 3]));
+  const f: Json = ['Function', ['Multiply', 'x', 'y'], 'x', 'y'];
+  const boxed = engine.box(['EvaluateAt', f, 'p']);
+  expect(boxed.evaluate().json).toEqual(6);
+  expect(engine.parse(boxed.latex).evaluate().json).toEqual(6);
 });
 
 // ROADMAP CE-553: the signature that a definition derives from an
@@ -1279,96 +1236,14 @@ describe('THE BOUNDS ARE EVALUATED ONCE', () => {
   });
 });
 
-test('CE-4090: EvaluateAt across cells prefers unknowns to assigned names', () => {
-  const ce = new ComputeEngine();
-  const cell = (s: string) => executeEpsil(ce, s).value.toString();
-  expect(cell('let n = 7\nevaluateAt(n^2 + 1, 3)')).toBe('10');
-  expect(cell('evaluateAt(n^2 + 1, 3)')).toBe('10');
-  expect(cell('evaluateAt(n^2 + 1, 1, 3)')).toBe('8');
-  cell('let c = 5');
-  expect(cell('evaluateAt(c + 1, 3)')).toBe('4');
-  expect(cell('evaluateAt(c + x, 3)')).toBe('8');
-  expect(cell('evaluateAt(n*c, (2,3))')).toBe('6');
-  expect(cell('evaluateAt(t => c + 1, 3)')).toBe('6');
-});
-
-// CE-3788: a variable that holds an expression is read as the expression
-// written in place, not as the name of a function.
-describe('EVALUATEAT OF A VARIABLE THAT HOLDS AN EXPRESSION', () => {
-  const run = (source: string) =>
-    executeEpsil(new ComputeEngine(), source).value.toString();
-
-  test('the program of the issue prints 10 two times', () => {
-    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
-    let printed: string[];
-    try {
-      run(
-        'print(evaluateAt(n^2 + 1, 3))\nlet e = n^2 + 1\nprint(evaluateAt(e, 3))'
-      );
-      printed = log.mock.calls.map((x) => x.join(' '));
-    } finally {
-      log.mockRestore();
-    }
-    expect(printed).toEqual(['10', '10']);
-  });
-
-  test.each([
-    ['two bounds', 'let e = n^2 + 1\nevaluateAt(e, 1, 3)', '8'],
-    ['a tuple point', 'let e = x*y\nevaluateAt(e, (2, 3))', '6'],
-    ['the point is for x', 'let e = k*x\nevaluateAt(e, 2, 5)', '3k'],
-    ['a list', 'let e = [n, n^2]\nevaluateAt(e, 3)', '[3,9]'],
-    ['an element of a list', 'let e = [n, n^2]\nevaluateAt(e, 3)[2]', '9'],
-    [
-      'a constant',
-      'let c = 5\n(evaluateAt(c, 3), evaluateAt(c, 1, 3))',
-      '(5, 0)',
-    ],
-    ['an exact constant', 'evaluateAt(pi, 3)', 'pi'],
-    ['a function', 'let f = t => t^2\nevaluateAt(f, 3)', '9'],
-    ['a parameter', 'function g(v) { evaluateAt(v, 3) }\ng(n^2 + 1)', '10'],
-    ['an index', '[evaluateAt(v, 3) for v in [n^2, 2n]]', '[9,6]'],
-    [
-      'a variable that holds a variable',
-      'let e = t\n(evaluateAt(e, 3), evaluateAt(e, 1, 3))',
-      '(3, 2)',
-    ],
-  ])('%s', (_label, source, expected) => expect(run(source)).toBe(expected));
-
-  // The names of the expression are those of the caller, also when the
-  // function has a parameter with the same name.
-  test('a parameter does not capture a name of the expression', () => {
-    expect(run('function g(v, k) { evaluateAt(v, 3) + k }\ng(k*x, 10)')).toBe(
-      '3k + 10'
-    );
-    expect(run('function g(v, x) { evaluateAt(v, 3) + x }\ng(x^2, 10)')).toBe(
-      '19'
-    );
-  });
-
-  test('a node boxed before the assignment reads the current value', () => {
+describe('EvaluateAt takes a function value', () => {
+  test('a node boxed before an assignment reads the current function', () => {
     const engine = new ComputeEngine();
     const expr = engine.box(['EvaluateAt', 'G', 3]);
-    engine.assign('G', engine.box(['Power', 't', 2]));
+    engine.assign('G', ['Function', ['Power', 't', 2], 't']);
     expect(expr.evaluate().json).toEqual(9);
-    engine.assign('G', engine.box(['Multiply', 5, 't']));
+    engine.assign('G', ['Function', ['Multiply', 5, 't'], 't']);
     expect(expr.evaluate().json).toEqual(15);
-  });
-
-  test('a variable that holds a variable, and a cycle', () => {
-    const engine = new ComputeEngine();
-    engine.assign('G', engine.box('H'));
-    engine.assign('H', engine.box(['Power', 't', 2]));
-    expect(engine.box(['EvaluateAt', 'G', 3]).evaluate().json).toEqual(9);
-    engine.assign('H', engine.box('G'));
-    expect(engine.box(['EvaluateAt', 'G', 3]).evaluate().isValid).toBe(false);
-  });
-
-  // The form that stays has the expression, not the name of the parameter,
-  // which has no meaning outside the call.
-  test('an expression with no value at two bounds', () => {
-    expect(run('function g(v, n) { evaluateAt(v, 1, n) }\ng(n^2 + a, 3)')).toBe(
-      '((a, n) => n^2 + a)|_(1)^(3)'
-    );
   });
 
   // `f` is applied at the lower bound before the upper bound is evaluated,
@@ -1376,7 +1251,7 @@ describe('EVALUATEAT OF A VARIABLE THAT HOLDS AN EXPRESSION', () => {
   test('an upper bound with an effect', () => {
     const engine = new ComputeEngine();
     const body: Json = ['Add', 'n', 'a'];
-    engine.assign('G', engine.box(body));
+    engine.assign('G', engine.box(['Function', body, 'n']));
     engine.declare('up', {
       signature: '() -> integer',
       pure: false,
@@ -1393,33 +1268,10 @@ describe('EVALUATEAT OF A VARIABLE THAT HOLDS AN EXPRESSION', () => {
     }
   });
 
-  test('a qualified library name reads the library constant', () => {
-    const engine = new ComputeEngine();
-    engine.pushScope();
-    engine.declare('Pi', 'number');
-    engine.assign('Pi', engine.box(['Power', 't', 2]));
-    expect(engine.box(['EvaluateAt', 'Pi', 3]).evaluate().json).toEqual(9);
-    expect(
-      engine
-        .box(['EvaluateAt', ['Module', 'Pi'], 3])
-        .evaluate()
-        .toString()
-    ).toBe('pi');
-    engine.popScope();
-  });
-
-  // Exact strings: the result type is the one that the definition gives. A
-  // name that holds a list must not be typed `number`.
-  test('the type is read from the definition of the name', () => {
+  test('a named function supplies its declared result type', () => {
     const engine = new ComputeEngine();
     engine.declare('f', '(real) -> list<real>');
-    engine.assign('G', engine.box(['Power', 't', 2]));
-    engine.assign('L', engine.box(['List', 't', 2]));
-    const typeAt = (name: string) =>
-      engine.box(['EvaluateAt', name, 3]).type.toString();
-    expect(typeAt('f')).toBe('list<real>');
-    expect(typeAt('G')).toBe('number');
-    expect(typeAt('L')).toBe('unknown');
+    expect(engine.box(['EvaluateAt', 'f', 3]).type.toString()).toBe('list<real>');
   });
 });
 

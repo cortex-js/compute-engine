@@ -269,11 +269,13 @@ it once into a `let` when that matters. See
 
 ### Asking for a value explicitly
 
-For `evaluateAt`, a formula uses unknown names first. If all its names
-already have values, the point can still replace a variable. For example,
-after running `let c = 5` in another cell, `evaluateAt(c + 1, 3)` gives 4.
-To keep `c` fixed, name the parameter explicitly. Then
-`evaluateAt(t => c + 1, 3)` gives 6.
+`evaluateAt(make(), 3)` calls `make` once and applies the function it
+returns at 3. With two bounds, `evaluateAt(make(), 1, 3)` uses the same
+function at 1 and at 3, then subtracts the first result from the second.
+
+Write `evaluateAt(t => t^2 + 1, 3)` to get 10. A point never selects a
+parameter. Passing `t^2 + 1` directly or storing it in a variable and
+passing that variable gives a type error.
 
 Some library functions take an expression or a name in a particular
 position. Use `evaluate` to supply a value in that position.

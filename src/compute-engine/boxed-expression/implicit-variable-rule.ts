@@ -1,15 +1,4 @@
-/**
- * Which symbols can supply an implicit integration variable in
- * `Integrate(√x, Limits(Nothing, 0, 1))`.
- *
- * A leaf module on purpose: the canonical form of the calculus operators
- * (through `implicitVariableCandidates()`, which `utils.ts` re-exports) and
- * `implicitFormulaVariables()` (`binding-sites.ts`, which cannot import
- * `utils.ts`) both read the rule here, so that the variable that the
- * canonical form chooses and the variable that the free-variable walk and
- * `subs()` treat as bound are the same, for a canonical and for a
- * non-canonical `Integrate`.
- */
+// Shared tests of names used by canonicalization and binding-site analysis.
 import type {
   BoxedValueDefinition,
   IComputeEngine as ComputeEngine,
@@ -18,7 +7,6 @@ import type {
 import { shadowsLibraryName } from '../library-shadowing.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
-import { ANONYMOUS_SLOT_NAMES } from './function-literal.js';
 
 /**
  * True when `def`, the definition that the name `name` resolves to, was
@@ -121,73 +109,6 @@ export function isOpaqueConstant(
 }
 
 /**
- * The symbols of `exprs` that can be the implicit variable of a calculus
- * operator whose variable is not written (`Limit(√x, a)`, `D(x^3)`,
- * `Series(sin x)`, `Integrate(√x, Limits(Nothing, 0, 1))`), in sorted order
- * (code-unit order, so an uppercase letter comes before a lowercase one).
- *
- * The variable is a bound variable: it never takes the value assigned to a
- * symbol of the same name. The candidates are the symbols written in the
- * expression, with or without a value: the unknowns, and the user symbols
- * that are read and have a value (the `references`). So the choice does not
- * change when a symbol gets a value before or after boxing. When nothing has
- * a value, the candidates are the unknowns.
- *
- * A constant (`Pi`, `ExponentialE`, `c` after `const c = 3`), a symbol of a
- * library, a symbol that names a function, an anonymous slot (`_`, `_1`) and a
- * symbol bound inside the expression (the index of a `Sum`) are not candidates.
- * A symbol whose
- * declared type, or the type of whose value, has no value in common with
- * `number` (a list, a string, a boolean, a function value) is not a
- * candidate either: with `L := [1, 2, 3]`, the variable of `Total(L)·t` is
- * `t`.
- *
- * A symbol that holds a formula is a candidate itself: with `G := sin(x)`, the
- * candidate of `2G` is `G`.
- *
- * Limitation: the type of a symbol with no declaration is known only when
- * it gets a value. So the two orders can still give different variables for
- * a symbol that is not declared and gets a value that is not a number after
- * boxing: boxed before `L := [1, 2, 3]`, `L` is a candidate of `Total(L)·t`
- * and is the variable (the first in sorted order); boxed after, `t` is.
- *
- * Works on lazily-held (non-canonical) operands, as `defaultUnknown` does.
- */
-export function implicitVariableCandidates(
-  ...exprs: ReadonlyArray<Expression>
-): string[] {
-  const names = new Set(
-    exprs.flatMap((e) => implicitVariableCandidatesFrom(e.engine, e))
-  );
-  return [...names].sort();
-}
-
-/**
- * The candidates of `implicitVariableCandidates()` for one expression, from the
- * results of its walks. A caller that walks the expression already (the
- * free-variable walk, `abstract-boxed-expression.ts`) gives its own results, so
- * that the walk of a nested integral does not start new walks of its integrand
- * at each level. The result is not sorted.
- */
-export function implicitVariableCandidatesFrom(
-  engine: ComputeEngine,
-  walks: {
-    unknowns: Iterable<string>;
-    references: Iterable<string>;
-    referencedFunctions: Iterable<string>;
-  }
-): string[] {
-  const functions = new Set(walks.referencedFunctions);
-  const unknowns = new Set(walks.unknowns);
-  return [...new Set([...unknowns, ...walks.references])].filter(
-    (s) =>
-      !ANONYMOUS_SLOT_NAMES.has(s) &&
-      !functions.has(s) &&
-      isImplicitVariableCandidate(engine, s, unknowns.has(s))
-  );
-}
-
-/**
  * The free names of `formulas`, which come from the caller, that have a value
  * in the running call: the parameter or the local of the function that has
  * the same name is another variable. A free name of an argument has no value
@@ -212,11 +133,6 @@ export function capturedNames(
  * type is a function (`ce.declare('f', 'function')`, with or without a
  * value), which has a value definition. An inferred type is not enough: it
  * is provisional.
- *
- * `D(f, x)` of a function symbol is the derivative of `f(x)`, and `D(f)`
- * has no implicit variable. The LaTeX serializer reads the same test
- * (`readsAsFunctionSymbol`): `\frac{\mathrm{d}f}{\mathrm{d}x}` reads back as
- * the derivative of `f(x)` exactly when `f` is a function symbol.
  */
 export function isFunctionSymbolName(
   engine: ComputeEngine,

@@ -523,16 +523,6 @@ function* namedVariableSteps(
   const names = variableNamesOf(head, ops);
   if (names === undefined) return undefined;
 
-  // A function that is written has the variable as its parameter: that is the
-  // canonical form of a formula. Another function names its variable already.
-  if (
-    isFunction(ops[0], 'Function') &&
-    ops[0].ops
-      .slice(1)
-      .some((x) => !names.includes(functionLiteralParameterName(x)))
-  )
-    return functionWithVariable(ce, names);
-
   // A name with no value is a formula, also when it is declared.
   const definitionsOf = (names: string[]) =>
     outside(() =>
@@ -555,7 +545,10 @@ function* namedVariableSteps(
   const symbolsOf = (names: string[]) =>
     new Map(names.map((n) => [n, variables.get(n)!]));
 
-  const source = bodyOf(ops[0]);
+  // Solvers and JacobianMatrix keep the supplied function as written.
+  // Other operators have already bound their formulas.
+  const source =
+    isSolverHead(head) || head === 'JacobianMatrix' ? ops[0] : bodyOf(ops[0]);
   const written =
     head === 'Limit' ? outside(() => withFractions(source, names)) : source;
   const isExact = written === source;
@@ -1363,9 +1356,10 @@ function withOperatorsAt(
 }
 
 /** The value of the formula `written`, whose value `f` is a function, at the variables:
- * with `g(p) = D(p, x)`, `g(sin)` is the derivative of `sin(x)`. A literal names its
- * own variables, and a formula that has a variable is taken at it already
- * (`D(f(x), x)`, with a function `f` of two parameters): these are errors. */
+ * with `g(p) = D(p, x)`, `g(sin)` is the derivative of `sin(x)`. A formula
+ * that already uses a free variable, as in `D(f(x), x)`, has been
+ * applied. A literal or a function form such as `D(f)` supplies its
+ * own function even when it reads a coefficient with that name. */
 function atVariables(
   ce: ComputeEngine,
   written: Expression,
@@ -1374,7 +1368,13 @@ function atVariables(
   evaluate: (formula: Expression) => Expression
 ): Expression {
   const names = [...variables.keys()];
-  if (!isFunction(written, 'Function') && !names.some((n) => written.has(n))) {
+  const suppliesFunction =
+    isFunction(written, 'Function') ||
+    (isFunction(written) && isFunctionForm(written.operator, written.ops));
+  if (
+    suppliesFunction ||
+    !names.some((n) => written.freeVariables.includes(n))
+  ) {
     const value = evaluate(ce._fn('Apply', [f, ...variables.values()]));
     if (!isFunctionValue(value, names)) return value;
   }

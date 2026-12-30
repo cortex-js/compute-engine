@@ -75,6 +75,12 @@ export function isNamedLimit(ops: Operands): boolean {
   return ops.length === 4 && isString(ops[3]) && ops[3].string === NAMED_LIMIT;
 }
 
+/** A written formula names its variable before the point. A rebuilt
+ * named limit already has the variable in its function. */
+export function hasWrittenLimitVariable(ops: Operands): boolean {
+  return !isNamedLimit(ops) && !isFunctionForm('Limit', ops);
+}
+
 /** The operands `[e, x, a]` or `[e, x, a, direction]` of the canonical limit
  * with the operands `ops`, when it names its variable. */
 export function namedLimitAsWritten(ops: Operands): Operands | undefined {
@@ -141,10 +147,9 @@ export function numericalClause(
   else clause = ops.slice(1);
   if (clause.length < (operator === 'NIntegrate' ? 3 : 2)) return undefined;
   const x = writtenVariable(clause[0]);
-  if (!isRequest(x) && (!isSymbol(x) || x.canonical.isConstant))
-    return undefined;
-  // `NLimit(t => e, a, 1)` is the limit of the function at `a`, from above.
-  if (operator === 'NLimit' && ops.length === 3 && isFunction(e, 'Function'))
+  if (!isRequest(x) && !isSymbol(x)) return undefined;
+  // As in Limit, a function can be followed by a point and a direction.
+  if (operator === 'NLimit' && ops.length === 3 && isFunctionForm('Limit', ops))
     return undefined;
   return [x, ...clause.slice(1)];
 }

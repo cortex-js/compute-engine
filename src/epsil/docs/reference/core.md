@@ -918,7 +918,7 @@ evaluate(x + x)
 
 MathJSON `EvaluateAt` · `(f: function, lower: expression, upper: expression?) -> unknown`
 
-- `f` — The function or formula. A formula uses its unknowns first. When all names have values, eligible names can still be variables. Sample: `x => x^2`.
+- `f` — A function value. A call returning a function runs once, even with two bounds. Sample: `x => x^2`.
 - `lower` — The lower bound; without `upper`, the point at which `f` is evaluated. Sample: `1`.
 - `upper` — The upper bound: the result is `f(upper) - f(lower)`. Sample: `3`.
 

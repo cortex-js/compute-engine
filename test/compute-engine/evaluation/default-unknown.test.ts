@@ -41,11 +41,8 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
         'Error(ErrorCode("unexpected-argument", "the function has 2 variables: name one, as in D(f(j, k), j)"))',
       ],
       ['(j => a*j) |> D', '(j) => a'],
-      // The derivative of a function is a function: it has no variable `a`.
-      [
-        'D(D(j => a*j), a)',
-        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(a)`, and name `a`")',
-      ],
+      // The derivative supplies the constant function j => a.
+      ['D(D(j => a*j), a)', '1'],
       ['series(j => a*j)', '(j) => a * j'],
       ['D((t => a*t, t => a*t^2), t)', '(a, 2a * t)'],
       ['D(D(j => a*j))', '(j) => 0'],
@@ -111,10 +108,7 @@ print(D(j => 2*j^2, j)(3))`
         'D((x, y) => a*x*y)(3, 4)',
         'Error(ErrorCode("unexpected-argument", "the function has 2 variables: name one, as in D(f(x, y), x)"))',
       ],
-      [
-        'integrate(D(j => a*j), a)(3)',
-        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(a)`, and name `a`")',
-      ],
+      ['integrate(D(j => a*j), a)(3)', '9/2'],
       // A list or a dictionary of functions is not a function.
       ['[D(j => a*j)](3)', '[(j) => a]'],
       ['3 |> D(j => a*j)', 'a'],

@@ -185,10 +185,11 @@ describe('the integral that is written back is a function of its own variable', 
   test.each([
     ['two parameters', ['Function', yy, 'x', 'y'], 'x', 0.380396],
     [
+      // The first parameter receives x, so the inner integral is x·x^x.
       'parameters in the other order',
       ['Function', yy, 'y', 'x'],
       'x',
-      0.380396,
+      0.403034,
     ],
     ['typed parameters', ['Function', yy, real('x'), real('y')], 'x', 0.380396],
     ['a formula', yy, 'x', 0.380396],

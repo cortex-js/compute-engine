@@ -3508,22 +3508,14 @@ export class BoxedFunction
           if (call instanceof BoxedFunction) call._keepFunctionValueOf(this);
           return call;
         }
-        // The structural form of a call whose head is a free name of a file
-        // module keeps the home of its head (`_memoizedStructural()`): its
-        // canonical form is that call of the module again, as the boxing of
-        // `["Apply", ["Module", name, id], …]` makes it.
+        // A structural call keeps its free head's home. Each operand
+        // keeps its own bindings, even if it came from another scope.
         const home = this._freeHeadScope;
-        if (
-          home !== undefined &&
-          moduleOfName(this._operator, undefined, home) !== undefined
-        ) {
-          const call = this.engine._moduleCall(
-            this._operator,
-            ops,
-            home,
-            options
+        if (home !== undefined) {
+          const args = ops.map((op) => op.canonical);
+          return this.engine._inScope(home, () =>
+            this.engine.function(this._operator, args, options)
           );
-          if (call !== undefined) return call;
         }
         const def = this._def;
         if (
@@ -3654,25 +3646,18 @@ export class BoxedFunction
           KEPT_BINDINGS.set(structural, def);
         if (structural instanceof BoxedFunction)
           structural._keepFunctionValueOf(this, true);
-        // The structural form of a call whose head is a free name of a file
-        // module (`u(x)` in a module that does not define `u`) keeps the
-        // module scope as the home of its head. It is boxed by its name in
-        // the current scope, which gives it no home, or binds it to a
-        // function of the reader of the same name. Without the home, the
-        // MathJSON of a node that holds the call (`[q, 1]`), which writes the
-        // structural forms of its operands, wrote a bare head, and that head
-        // read the reader's binding when the MathJSON was boxed again.
-        const home = this._freeHeadScope;
+        // Matching and rebuilding must resolve an unknown call where it
+        // was written, even when the reader has a definition of that name.
         if (
           structural !== this &&
           def === undefined &&
-          home !== undefined &&
+          this._freeHeadScope !== undefined &&
           structural instanceof BoxedFunction &&
-          structural._operator === this._operator &&
-          moduleOfName(this._operator, undefined, home) !== undefined
+          structural._operator === this._operator
         ) {
           structural._def = undefined;
-          structural._freeHeadScope = home;
+          structural._freeHeadScope = this._freeHeadScope;
+          structural._freeHeadEnv = this._freeHeadEnv;
         }
         return structural;
       },

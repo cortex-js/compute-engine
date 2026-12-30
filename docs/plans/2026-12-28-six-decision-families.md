@@ -1,34 +1,49 @@
 # Six decision families for Epsil and graphs
 
-28 December 2026 · Historical investigation · 26 reports in the original review
+## Completion checklist
 
-The following status, proposals and measurements describe the December 28
-checkout. Use [Language rules](../../ARCHITECTURE.md#language-rules) and the
-linked models for current decisions. In particular, a mathematical variable
-is selected by name and a loop index introduces its own binding.
+Started 28 December 2026. The [language rules](../../ARCHITECTURE.md#language-rules)
+and the linked models define current behavior. Use the
+[completion criteria](#completion-criteria) before checking off a family.
+A passing example alone does not close an issue. Follow the
+[issue workflow](../ISSUE_TRACKING.md#architecture-reviews-and-the-batch-runner).
 
-**Next, complete the function forms for formula operators.** Follow
-[step 3 of the formula plan](2026-12-27-mathematical-expression-semantics.md#plan),
-including numeric operators. `D(f)`, `integrate(f, a, b)` and `solve(f)`
-are built in a worktree with the numeric operators, tested and reviewed, and are
-not yet on `main`. The error for `D(f, x)`
-has to wait for the LaTeX change, because `\frac{df}{dx}` and the canonical
-form of a derivative are the same tree today. Check the interpreter and
-compiler before changing how existing formula arguments are read. The prototype restored
-the missing series term and the indexed derivative. It still lost a local
-variable when a branch also used a caller's formula.
+- [ ] **1. Binding and delay.** [Keep the origin of each read](../SCOPING-MODEL.md#a-delayed-result-can-contain-names-from-two-calls).
+  The [paired tests](../../test/epsil/semantics-names.test.ts) cover early and
+  late decisions, forwarding and return, held arguments and replacement bodies (CE-5221, CE-5223, CE-5249, CE-5251, CE-5253,
+  CE-5255). The later assignment in CE-4949 remains open.
+- [ ] **2. Formulas.** [Function and formula forms](../SCOPING-MODEL.md#operators-that-expect-a-function)
+  landed. Function arguments became explicit in `f7b4ccbb6`. CE-4237,
+  CE-4693, CE-4089 and CE-5445 are recorded in [CLOSED](../../issues/CLOSED.md).
+  [Points](../../test/compute-engine/binding/evaluation-at-points.test.ts)
+  require a function (CE-4092). A formula under a LaTeX bar names its
+  variable. Constant-name limits and [symbolic negation](../../test/compute-engine/boxing/negated-product.test.ts)
+  (CE-4126) have controls. On 29 December the user chose to apply a
+  function to the named variables. Rejecting the pair also rejected ordinary
+  integrals when their canonical function and bounds were read back.
+  Distinguishing wrappers on every rebuild would preserve a diagnostic at
+  the cost of another representation. The [function tests](../../test/epsil/operators-that-expect-a-function.test.ts)
+  compare names, literals and calls that produce functions.
+- [ ] **3. Shapes and absence.** Pending filters landed in `3a57d2457`,
+  admission of absent arguments in `f7b4ccbb6`. Check unknown rank
+  (CE-4707), failed parts (CE-4849, CE-4945, CE-5491, CE-5493, CE-5495,
+  CE-5497), tuple preservation (CE-3909) and inference (CE-4155).
+- [ ] **4. Calls and types.** [Structural matching](../SCOPING-MODEL.md#callable-resolution)
+  keeps the caller's free head (CE-4160). Check direct and nested captures
+  with [the binding tests](../../test/compute-engine/binding/structural-call-bindings.test.ts).
+  Constructor equality (CE-4107), assignment widening (CE-4291)
+  and bounded symbolic countdowns (CE-3798) remain separate.
+- [ ] **5. Accuracy.** Keep the independent-sample controls and the closed
+  CE-4561 timing controls. Measure overflow, underflow and ordinary product
+  cost together (CE-4733).
+- [ ] **6. Tycho.** Range reuse (CE-4470), shared sampling work (CE-4662)
+  and opt-in partial recovery (CE-4946) each need a host design and measurements.
 
-The rule for family 2 changed: an operator such as `D` or `integrate` takes a function,
-or a formula, and a named variable is that name everywhere in the formula
-([Operators that expect a function](../SCOPING-MODEL.md#operators-that-expect-a-function)).
-A formula with no named variable is held and read as a function.
+## Historical investigation
 
-The [proposed rules](#proposed-rules-for-users) describe what programs
-should do. Some examples require changes to the language. The
-[implementation notes](#implementation-implications) separate current
-behavior, results from the approved prototype and open choices. The
-[issue records](../ISSUE_TRACKING.md#architecture-reviews-and-the-batch-runner)
-determine batch eligibility.
+The tables, proposals and measurements below describe 28 December 2026.
+In particular, the former proposal to infer callback parameters from
+a formula is superseded. Use the checklist above for current work.
 
 | Question | Proposed rules | Implementation |
 | --- | --- | --- |
@@ -448,7 +463,7 @@ prototype on and off.
   defensive checks in derivatives and avoid more in tensor arithmetic.
   Update the CE-4052 examples and flag the change for hosts testing
   `isNaN`. Keep genuinely undefined samples separate.
-- [CE-4126](../../issues/CE-4126.md). Keep [written equality](../EPSIL-LANGUAGE-MODEL.md#equality-surfaces).
+- CE-4126. Keep [written equality](../EPSIL-LANGUAGE-MODEL.md#equality-surfaces).
   Fix negation producing a one-factor `Multiply` and remove the workaround
   in `normalizeAngle`. Test the evaluated value with
   `-(1.5x - 2.5x) === x` and its MathJSON.
@@ -495,7 +510,7 @@ prototype on and off.
 
 ### Checking calls
 
-- [CE-4160](../../issues/CE-4160.md). **Repair matching.** Carry the
+- CE-4160. **Repair matching.** Carry the
   scope of an unresolved function name through both structural conversion
   and rebuilding. This generalizes the module case. Check nested calls
   and a local `g` that squares its input. Today it can turn the captured
