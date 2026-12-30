@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.239.1 _2026-12-29_
+
 ### Behavior Changes
 
 - **A set operation waits while an unknown can change its answer.** With no value for
