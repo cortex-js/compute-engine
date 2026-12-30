@@ -49,6 +49,9 @@
 
 ### Resolved Issues
 
+- **`Solve` finds the root of a power whose exponent is a fraction written as an
+  expression.** `x^{-1/3} = 2` and `\frac{1}{x^{1/5}} = 2` gave no result since
+  0.216.0 and now give `1/8` and `1/32` (#726).
 - `evaluateAt(make(), 1, 3)` now calls `make` once and uses its function
   at both bounds. The one-point form also evaluates the function first.
 - A deferred branch keeps the bindings of the call that created it.
