@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- **`simplify()` keeps the principal value of an exponential of a logarithm of a
+  negative number.** When `a` is known to be non-positive, `e^(b ln a)` is written as
+  `a^b` only if `b` is an integer or a rational with an even denominator. The same
+  holds for `c^(b log_c a)`. A positive base, or a base of unknown sign, is still
+  rewritten: `e^(x ln 5)` gives `5^x` and `e^(x ln y)` gives `y^x`. Examples:
+  `e^(ln(-8)/3)` was `-2` and now keeps the value `1 + 1.73i`; `e^(x ln(-8))` was
+  `(-8)^x` and is now unchanged.
 - A calculus operator applies a function to its named variables. For a
   function `f`, `D(f, x)` means `D(f(x), x)`. A literal works the same way,
   even when its parameter has another name.
