@@ -153,8 +153,11 @@ console display length have independent contracts. Keep collection kind,
 keys, errors and missing positions. An unresolved source is distinct from
 an empty collection.
 
-When listing a filter, keep the elements whose predicate is true and
-retain the warning for undecided predicates. A walk that cannot finish
+When the predicate of a filter, or the guard of a comprehension, is
+undecided for an element, the collection is not listed: a later value can
+put the element in it. When the walk has an effect, it is not repeated:
+the list keeps the elements whose predicate is true. Both give the warning
+for undecided predicates. A walk that cannot finish
 after starting effects propagates its error or gives `incomplete-collection`.
 An unindexed mapping that produces repeated values without keys needs an
 ordered list to retain every occurrence. Explicit conversion lifts the

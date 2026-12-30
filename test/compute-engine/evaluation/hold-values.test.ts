@@ -271,9 +271,14 @@ describe('CE-4595: HoldValues of a lazy list', () => {
     ],
     ['HoldValues([x * k + y for k in 1..2], [y])', '[y + 5,y + 10]'],
     ['HoldValues([x * k for k in 1..2], y)', '[5,10]'],
-    // The condition is not decided: `x` has no value, as `z` in the next row.
-    ['HoldValues([k for k in 1..9 if k > x])', '[]'],
-    ['[k for k in 1..9 if k > z]', '[]'],
+    // The condition is not decided while the value of `x` is hidden, so the
+    // comprehension stays unevaluated. Its elements are read when `x` has its
+    // value again.
+    ['HoldValues([k for k in 1..9 if k > x])', '[6,7,8,9]'],
+    [
+      '[k for k in 1..9 if k > z]',
+      'Comprehension(k, Element(k, 1..9, z < k))',
+    ],
   ])('%s', (body, expected) => {
     expect(value(`let x = 5\nlet y = 2\n${body}`)).toBe(expected);
   });

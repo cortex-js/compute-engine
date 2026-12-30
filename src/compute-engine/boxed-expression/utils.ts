@@ -1420,9 +1420,7 @@ function appliedLiteral(call: Expression): Expression | undefined {
  * `false` for a body with statements or a `match`: a local can read the parameter
  * in its initializer (`let x = x + 1`), and a statement can write it. `false` too
  * when the inner variable is bound once more inside its own scope, for a name
- * that starts with `_`, which `subs` replaces as a wildcard, and for a body with a
- * condition on the elements of a collection: with a formula in place of the
- * parameter, an element whose condition is not decided is left out (CE-5331).
+ * that starts with `_`, which `subs` replaces as a wildcard.
  */
 function bindsAgainAsIndex(body: Expression, name: string): boolean {
   if (name.startsWith('_') || !body.isPure) return false;
@@ -1437,7 +1435,6 @@ function bindsAgainAsIndex(body: Expression, name: string): boolean {
     if (
       e.operator === 'MatchCase' ||
       e.operator === 'Condition' ||
-      (e.operator === 'Element' && e.nops > 2) ||
       (e.operator === 'Block' && e.nops !== 1)
     )
       return false;

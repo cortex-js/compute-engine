@@ -49,15 +49,43 @@ describe('COMPREHENSION GUARD — interpreter', () => {
     expect(comp.count).toBe(3);
   });
 
-  test('an undecided guard excludes the element', () => {
-    const comp = ce.box([
-      'Comprehension',
-      'x',
-      ['Element', 'x', ['Range', 1, 3], ['Greater', 'x', 'a']],
-    ]);
-    expect(comp.evaluate().toString()).toBe('[]');
-    expect(comp.count).toBe(0);
-  });
+  // `ARCHITECTURE.md`, "An early answer holds later": a comprehension and the
+  // `Filter` with the same condition give the same answers.
+  test.each([
+    ['no element', ['Greater', 'x', 'a'], undefined, undefined, undefined],
+    [
+      'the first element',
+      ['Or', ['Less', 'x', 2], ['Greater', 'x', 'a']],
+      undefined,
+      false,
+      '1',
+    ],
+    [
+      'the last element',
+      ['Or', ['Greater', 'x', 2], ['Greater', 'x', 'a']],
+      undefined,
+      undefined,
+      undefined,
+    ],
+    ['each element, which it rejects', ['Greater', 'x', 9], 0, true, undefined],
+  ] as const)(
+    'a condition that decides %s',
+    (_, condition, count, isEmpty, first) => {
+      const range = ['Range', 1, 3];
+      for (const json of [
+        ['Comprehension', 'x', ['Element', 'x', range, condition]],
+        ['Filter', range, ['Function', condition, 'x']],
+      ]) {
+        const xs = ce.box(json as unknown as Parameters<typeof ce.box>[0]);
+        expect(xs.count).toBe(count);
+        expect(xs.isEmptyCollection).toBe(isEmpty);
+        expect(xs.at(1)?.toString()).toBe(first);
+        if (count === undefined)
+          expect(xs.evaluate().operator).toBe(xs.operator);
+        else expect(xs.evaluate().toString()).toBe('[]');
+      }
+    }
+  );
 
   test('a guarded Loop visits the accepted elements only', () => {
     const loop = ce.box([
@@ -166,7 +194,6 @@ describe('COMPREHENSION GUARD — infinite and undecidable domains', () => {
 });
 
 describe('COMPREHENSION GUARD — decided-true semantics and clause scope', () => {
-
   test('LaTeX: a block body of a guarded comprehension is fenced', () => {
     const comp = ce.box([
       'Comprehension',

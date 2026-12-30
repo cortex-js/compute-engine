@@ -668,17 +668,20 @@ export function listedElement(
     // A walk that missed elements (`incomplete-walks.ts`) does not list `x`:
     // `Map(f, Most(xs))` over a source `xs` that cannot be read by position
     // yields nothing, and its value is not `[]`. An element for which the
-    // predicate of a `Filter` is neither true nor false is not missed: it is
-    // not in the list, when `leavesOutUndecidedElements(x)`. Only the steps
-    // of the walk of `x` are measured: a child that stays a view keeps its
-    // place.
+    // predicate of a `Filter` is neither true nor false is missed too: a
+    // later value can put it in the list (`ARCHITECTURE.md`, "An early answer
+    // holds later"). A walk with an effect is not repeated, so its list is
+    // kept without that element, when `leavesOutUndecidedElements(x)`. Only
+    // the steps of the walk of `x` are measured: a child that stays a view
+    // keeps its place.
     const childDepth = listingDepth(x, depth);
     const complete = withUndecidedElements(() => {
       let walks = incompleteWalkCount();
       let leavesOut: boolean | undefined;
       const missed = (): boolean =>
         incompleteWalkCount() !== walks &&
-        (missedElementsSince(walks) ||
+        (pure ||
+          missedElementsSince(walks) ||
           !(leavesOut ??= leavesOutUndecidedElements(x)));
       for (const y of x.each()) {
         if (missed()) return false;

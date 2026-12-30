@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **A filter or a comprehension waits while its condition is not decided.** With no
+  value for `n`, `[filter([1, 2, 3], x => x <= n), 1]` was `[[], 1]`, also after
+  `n = 2`, and `sum([x for x in [n, 1] if x > 1])` was 0. Both now stay unevaluated and
+  give the correct value later, as a `filter` by itself did.
+  `limit(t => sum([x for x in [t, 1] if x > 1]), 5)` is 5, not 0. To leave out an
+  element whose condition is not known to be true, write `isTrue(x <= n)` (CE-5331).
+
 ## 0.239.1 _2026-12-29_
 
 ### Behavior Changes

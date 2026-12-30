@@ -227,6 +227,8 @@ import {
   failedWalkErrorSince,
   incompleteWalkCount,
   missedElementsSince,
+  noteUndecidedElement,
+  takeBackIncompleteWalks,
   noteFailedWalk,
   noteIncompleteWalk,
   withUndecidedElements,
@@ -8996,6 +8998,23 @@ function comprehensionIsDependent(clauses: ReadonlyArray<Expression>): boolean {
 }
 
 /**
+ * The answer `read()` of a facet (a count, an emptiness) of a comprehension, or
+ * `undefined` when its walk missed elements: a guard is not decided for one, so
+ * the facet is not known. That answer says so by itself, and the record of
+ * the incomplete walk is taken back: a reader of the facet can still read the
+ * elements before that one (`take([m for m in 1..9 if m < 4 || m > x], 2)`). A
+ * failed walk keeps its record, because its error is the value of the collection.
+ */
+function unlessElementsMissed<T>(read: () => T | undefined): T | undefined {
+  const walks = incompleteWalkCount();
+  const value = read();
+  if (incompleteWalkCount() === walks) return value;
+  if (failedWalkErrorSince(walks) !== undefined) return value;
+  takeBackIncompleteWalks(walks);
+  return undefined;
+}
+
+/**
  * Count the elements of a dependent comprehension by traversing its iterator
  * DOMAINS only — the nested iteration is driven with a trivial (`Nothing`) body,
  * so this count never evaluates (or re-runs the side effects of) the real
@@ -9021,7 +9040,9 @@ function comprehensionEnumeratedCount(
     countsEmpty: true,
     domainWalk: 'count',
   };
-  const n = walkComprehensionDomains(expr, state, unguarded);
+  const n = unlessElementsMissed(() =>
+    walkComprehensionDomains(expr, state, unguarded)
+  );
   if (n === undefined || state.infiniteDomain === undefined) return n;
   return state.infiniteDomain === 'last' ? Infinity : undefined;
 }
@@ -9041,9 +9062,12 @@ function dependentComprehensionIsEmpty(expr: Expression): boolean | undefined {
     countsEmpty: true,
     domainWalk: 'first',
   };
-  const n = walkComprehensionDomains(expr, state);
+  let cells: number | undefined;
+  const n = unlessElementsMissed(
+    () => (cells = walkComprehensionDomains(expr, state))
+  );
+  if (cells !== undefined && cells > 0) return false;
   if (n === undefined) return undefined;
-  if (n > 0) return false;
   return state.unresolvedDomain === true ? undefined : true;
 }
 
@@ -9811,8 +9835,10 @@ function comprehensionCollectionHandlers(): CollectionHandlers {
       if (!comprehensionHasGuard(clauses)) return undefined;
       if (comprehensionIsEnumerable(expr) !== true) return undefined;
       try {
-        for (const _ of expr.each()) return false;
-        return true;
+        return unlessElementsMissed(() => {
+          for (const _ of expr.each()) return false;
+          return true;
+        });
       } catch (e) {
         if (
           e instanceof CancellationError &&
@@ -10322,13 +10348,14 @@ function* runNested(
     // A guarded clause, `Element(x, xs, cond)`: the element is visited only
     // when the guard evaluates to `True` with the index bound to it. A
     // `False` guard skips the element; so does one that stays undecided (a
-    // symbolic comparison) or is not a boolean at all — a comprehension is a
-    // value, and an element it cannot decide to keep is not in it. Such a
+    // symbolic comparison) or is not a boolean at all. When a later value can
+    // decide it, the walk records that it missed the element, so a pure
+    // comprehension stays unevaluated, as a `Filter` does. Such a
     // verdict (`q(1) != 5` with `q` that has no definition, `0 < y` with `y`
     // that has no value, `2` for the guard `k + 1`) is reported to the run
     // of an Epsil program (`_epsilUndecidedPredicateHook`), as the
-    // undecided predicate of a `Filter` is, because the list that leaves
-    // the element out does not say why. The value does not change.
+    // undecided predicate of a `Filter` is, because the result does not say
+    // why.
     const guard = elem.ops[2];
     if (guard !== undefined && sym(guard) !== 'Nothing') {
       const verdict = ce._withoutWalkBound(() => guard.evaluate());
@@ -10355,6 +10382,13 @@ function* runNested(
         if (sym(verdict) !== 'False') {
           ce._epsilUndecidedPredicateHook?.('Comprehension', value, verdict);
           countUndecided(ce, state, index);
+          // A later value can decide it: the walk missed the element. A
+          // `Loop` is a statement, and has run its body for the others.
+          if (
+            state.loop !== true &&
+            (verdict.unknowns.length > 0 || hasAsyncOnlyApplication(verdict))
+          )
+            noteUndecidedElement();
         }
         continue;
       }

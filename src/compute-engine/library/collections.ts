@@ -3259,9 +3259,9 @@ function isUndecidedVerdict(applied: Expression): boolean {
 /**
  * Tell the run of an Epsil program (`_epsilUndecidedPredicateHook`) that the
  * predicate of `operator` gave the undecided verdict `verdict` for `element`
- * ({@link isUndecidedVerdict}), so that the program gets a warning: a
- * `Filter` that is listed leaves the element out, and a count stays
- * unevaluated, and neither says why. A verdict that is undecided only
+ * ({@link isUndecidedVerdict}), so that the program gets a warning: the
+ * `Filter` or the count stays unevaluated, or a `Filter` with an effect leaves
+ * the element out, and the result does not say why. A verdict that is undecided only
  * because it holds an operator with only an `evaluateAsync` handler is not
  * reported: `evaluateAsync()` can decide it, and `IsTrue` would not.
  */
@@ -33319,8 +33319,8 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
           // element. The walk misses it, and records that it missed an
           // element (`noteUndecidedElement()`), so that every reader of
           // the walk (the evaluation of the `Filter`, its count, its
-          // first element) stays unevaluated, other than a listing
-          // (`listedElement()`), which leaves the element out. The pull
+          // first element, its listing) stays unevaluated. A listing with
+          // an effect leaves the element out (`listedElement()`). The pull
           // counts toward the cap, as a rejection does.
           if (!isUndecidedVerdict(pred))
             throw predicateResultError('Filter', expr.op2);

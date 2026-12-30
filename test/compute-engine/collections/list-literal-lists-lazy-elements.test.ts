@@ -472,7 +472,7 @@ describe('a repeat lists a finite lazy value', () => {
     ]);
   });
 
-  test('an element that a filter cannot decide is left out', () => {
+  test('a filter that cannot decide an element stays a filter', () => {
     const ce = new ComputeEngine();
     ce.declare('q', 'integer');
     const predicate: MathJsonExpression = [
@@ -483,14 +483,14 @@ describe('a repeat lists a finite lazy value', () => {
     const filter: MathJsonExpression = ['Filter', ['List', 1, 2, 3], predicate];
     const literal = ce.box(['List', filter, filter]);
     const repeat = ce.box(['Repeat', filter, 2]);
-    expect(repeat.evaluate().json).toEqual(['List', ['List'], ['List']]);
-    expect(literal.evaluate().json).toEqual(['List', ['List'], ['List']]);
+    const early = [repeat.evaluate(), literal.evaluate()];
+    for (const xs of early)
+      expect(xs.toString()).toBe(
+        '[Filter([1,2,3], (x) => q < x),Filter([1,2,3], (x) => q < x)]'
+      );
     ce.assign('q', 1);
-    expect(repeat.evaluate().json).toEqual([
-      'List',
-      ['List', 2, 3],
-      ['List', 2, 3],
-    ]);
+    for (const xs of [repeat, literal, ...early])
+      expect(xs.evaluate().toString()).toBe('[[2,3],[2,3]]');
   });
 
   test('a value whose walk misses elements stays a view', () => {

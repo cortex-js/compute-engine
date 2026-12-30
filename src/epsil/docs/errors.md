@@ -328,7 +328,7 @@ Call a function that exists (`epsil doc <keyword>` searches the library), or def
 
 ## `undecided-predicate`
 
-The test of a `filter`, a `count`, a `countIf` or the `if` of a comprehension gave a value that is neither `true` nor `false` for an element. A comparison with a name that has no value stays a comparison: for the element `z^2 + y`, the test `t => t != 0` gives `z^2 + y != 0`, and a call of a function that has no definition stays a call. A `filter` and a comprehension keep an element only when its test is `true`, so this element is not kept, and `count` and `countIf` stay unevaluated.
+The test of a `filter`, a `count`, a `countIf` or the `if` of a comprehension gave a value that is neither `true` nor `false` for an element. A comparison with a name that has no value stays a comparison: for the element `z^2 + y`, the test `t => t != 0` gives `z^2 + y != 0`, and a call of a function that has no definition stays a call. The `filter`, the `count` or the comprehension then stays unevaluated: when the name gets a value, it gives the correct result. When the test has an effect, such as a change of a variable, it is not run again, and the element is not kept.
 
 Write `isTrue(…)` around the test to decide it: `isTrue(p)` is `true` when `p` is `true`, and `false` otherwise. So `filter(pairs, t => !isTrue(t[2] == 0))` keeps each pair whose second element is not known to be `0`, and `filter(pairs, t => isTrue(t[2] != 0))` keeps each pair whose second element is known not to be `0`.
 

@@ -4,10 +4,11 @@ import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
 
 //
 // CE-3198: the `if` of a comprehension that is neither true nor false for an
-// element (`q(k) != 5` with `q` that has no definition, `k > 0` for the
-// element `y` with no value) leaves the element out, as before, and now
-// gives the `undecided-predicate` warning that `filter` gives, with the
-// operator `Comprehension`. A guard that is `true` or `false` gives no
+// element gives the `undecided-predicate` warning that `filter` gives, with
+// the operator `Comprehension`. With `k > 0` for the element `y` with no
+// value, the comprehension stays unevaluated. With `q(k) != 5` and `q` that
+// has no definition, a call can have an effect, so the walk is not repeated
+// and the element is left out. A guard that is `true` or `false` gives no
 // warning.
 //
 
@@ -42,17 +43,18 @@ describe('CE-3198: undecided guard of a comprehension', () => {
     expect(r.ranges).toEqual([[0, 30]]);
   });
 
-  test('a name with no value: the other elements are kept', () => {
+  test('a name with no value: the comprehension stays unevaluated', () => {
     const r = run('[k for k in [y, 1, w, 2] if k > 0]');
-    expect(r.value).toBe('[1,2]');
+    expect(r.value).toBe('Comprehension(k, Element(k, [y,1,w,2], 0 < k))');
+    // The walk ends at `y`: `w` is not read.
     expect(r.warnings).toEqual([
-      ['undecided-predicate', 'Comprehension', 'y', '0 < y', '1'],
+      ['undecided-predicate', 'Comprehension', 'y', '0 < y', '0'],
     ]);
   });
 
   test('a guard of a later clause', () => {
     const r = run('[(a, b) for a in 1..2, b in [y, 3] if a < b]');
-    expect(r.value).toBe('[(1, 3),(2, 3)]');
+    expect(r.value).toMatch(/^Comprehension/);
     expect(r.warnings).toEqual([
       ['undecided-predicate', 'Comprehension', 'y', '1 < y', '0'],
     ]);
@@ -68,7 +70,7 @@ describe('CE-3198: undecided guard of a comprehension', () => {
 
   test('the warning is at the statement that reads the list', () => {
     const r = run('let xs = [k for k in [y, 1] if k > 0]\ncount(xs)');
-    expect(r.value).toBe('1');
+    expect(r.value).toMatch(/^Count/);
     expect(r.warnings).toEqual([
       ['undecided-predicate', 'Comprehension', 'y', '0 < y', '0'],
     ]);
@@ -92,9 +94,10 @@ describe('CE-3198: undecided guard of a comprehension', () => {
 
   test('the compile mode gives the same value and warning', () => {
     const r = run('[k for k in [y, 1, w, 2] if k > 0]', 'compile');
-    expect(r.value).toBe('[1,2]');
+    expect(r.value).toBe('Comprehension(k, Element(k, [y,1,w,2], 0 < k))');
+    // The walk ends at `y`: `w` is not read.
     expect(r.warnings).toEqual([
-      ['undecided-predicate', 'Comprehension', 'y', '0 < y', '1'],
+      ['undecided-predicate', 'Comprehension', 'y', '0 < y', '0'],
     ]);
   });
 
@@ -117,7 +120,7 @@ describe('CE-3198: undecided guard of a comprehension', () => {
       '[k for k in 1..3 if q(k) != 5]'
     );
     expect(epsilDiagnosticMessage(r.diagnostics[0])).toBe(
-      'The `if` test of a comprehension is neither true nor false for the element `1` (and for 2 other elements): it gives `q(1) != 5`, so the element is not in the list. Write `isTrue(…)` around the test to decide it: `isTrue(p)` is `false` when `p` is not `true`'
+      'The `if` test of a comprehension is neither true nor false for the element `1` (and for 2 other elements): it gives `q(1) != 5`, so the comprehension stays unevaluated (or the element is not in the list). Write `isTrue(…)` around the test to decide it: `isTrue(p)` is `false` when `p` is not `true`'
     );
   });
 });

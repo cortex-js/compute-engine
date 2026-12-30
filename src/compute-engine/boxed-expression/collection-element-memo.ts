@@ -52,6 +52,10 @@ import {
   subscriptEvaluateReads,
 } from './transitive-purity.js';
 import { beginStoreGuard, type StoreGuard } from './store-guard.js';
+import {
+  incompleteWalkCount,
+  takeBackIncompleteWalks,
+} from './incomplete-walks.js';
 import { cacheOff } from '../../common/cache-switches.js';
 import {
   CancellationError,
@@ -2347,9 +2351,19 @@ export function elementMemoFillTo(
   // deadline cancellation) discards it along with the uncommitted prefix.
   beginObjectDeps();
   let objectDeps: ObjectDeps | undefined;
+  // The incomplete walks recorded before the current pull.
+  let walks = 0;
   try {
     while (elements.length < limit) {
+      walks = incompleteWalkCount();
       const r = iter.next();
+      // The fill reads past `n`. A pull there that missed an element (the
+      // guard of a comprehension is not decided for it) says nothing of the
+      // `n` elements that the caller asked for.
+      if (elements.length >= n && incompleteWalkCount() !== walks) {
+        takeBackIncompleteWalks(walks);
+        break;
+      }
       if (r.done) {
         complete = true;
         break;
@@ -2360,6 +2374,7 @@ export function elementMemoFillTo(
     // The fill reads past `n`. A walk that gives up there has found the `n`
     // elements that the caller asked for, and they are the answer.
     if (elements.length < n || !isIterationLimitCancellation(e)) throw e;
+    takeBackIncompleteWalks(walks);
   } finally {
     objectDeps = endObjectDeps();
     if (!complete) iter.return?.();

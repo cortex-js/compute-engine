@@ -67,9 +67,10 @@ let undecidedMarks: number[] | undefined;
  * Record that the walk in progress left out an element for which the
  * predicate of a `Filter` is neither true nor false (`0 < y` for a `y` with
  * no value). This is an incomplete walk (`noteIncompleteWalk()`) for every
- * consumer but one: the listing of a collection (`listedElement()`) keeps
- * only the elements for which the predicate is true, so for it the element
- * is not missed (`missedElementsSince()`).
+ * consumer but two, which do not repeat an effect: the listing of a
+ * collection with an effect (`listedElement()`) and the walk of a loop
+ * (`checkedLoopValues()`) go on without the element
+ * (`missedElementsSince()`).
  */
 export function noteUndecidedElement(): void {
   failClosedCounts.incompleteWalk += 1;

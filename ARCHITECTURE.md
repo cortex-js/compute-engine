@@ -303,10 +303,13 @@ the value first.
   set do the same: `Length({c, 3})`, `Intersection({c, 7}, {3})` and `Counts([c, 3])` stay
   unevaluated. Two symbols with no value are not two different elements; to name elements,
   use strings.
+- A `filter` or a comprehension stays unevaluated, also inside a list, while its
+  condition is not decided for an element. Its walk records the element that it missed
+  (`noteUndecidedElement()`, `incomplete-walks.ts`). With `isTrue(…)` around the
+  condition, the element is left out.
 
 | Program, evaluated before the name has a value | Today | By the rule | Issue |
 | --- | --- | --- | --- |
-| `[filter([1, 2, 3], x => x <= n), 1]` | `[[], 1]` for good | the filter stays, as it does outside a list | CE-5331 |
 | `Y / Y`, `0 / Y` and `simplify(Y - Y)`, with `Y: any` | `1`, `0`, `0` | unevaluated | CE-4707 |
 
 Stated on 2026-12-28. The last row changes `docs/SIMPLIFY.md`, "Undefined points and
