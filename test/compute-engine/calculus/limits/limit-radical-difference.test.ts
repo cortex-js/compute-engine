@@ -28,6 +28,7 @@
  */
 import type { Expression } from '../../../../src/compute-engine';
 import { ComputeEngine } from '../../../../src/compute-engine';
+import * as limitProbe from '../../../../src/compute-engine/symbolic/limit';
 
 const ce = new ComputeEngine();
 
@@ -431,5 +432,82 @@ describe('A RATIO OF TWO LOGARITHMS AT INFINITY (CE-147)', () => {
       ['Add', 3, ['Sin', 't']],
     ]);
     expect(v).toMatch(/^lim/);
+  });
+});
+
+describe('A SUM WITH |t| IN THE LEADING-ORDER RULE', () => {
+  // `simplify()` writes √(t²) in a sum as |t|, so the dominant terms of
+  // `√(t² + t) − t` are `t + |t|`, which the growth comparison could not
+  // rank: it recursed through nested logarithms and took about a second.
+  // The rule reads `|t|` as `t` for t → +∞. The number of probes compiled
+  // is deterministic, and the rule keeps it at 6 to 8; without the rule it
+  // is 39 to 41.
+  const probesFor = (body: unknown, point: Expression): number => {
+    const before = limitProbe.limitProbeCompileCount;
+    limitProbe.symbolicLimit(ce.box(body as never), 't', point, undefined, ce);
+    return limitProbe.limitProbeCompileCount - before;
+  };
+
+  test('√(t² + t) − t at +∞ compiles fewer than 20 probes', () => {
+    expect(
+      probesFor(
+        ['Subtract', ['Sqrt', ['Add', ['Square', 't'], 't']], 't'],
+        ce.PositiveInfinity
+      )
+    ).toBeLessThan(20);
+  });
+
+  test('t − √(t² − 5) at +∞ compiles fewer than 20 probes', () => {
+    expect(
+      probesFor(
+        ['Subtract', 't', ['Sqrt', ['Subtract', ['Square', 't'], 5]]],
+        ce.PositiveInfinity
+      )
+    ).toBeLessThan(20);
+  });
+
+  test('√(4t² + t) − 2t at +∞ compiles fewer than 20 probes', () => {
+    expect(
+      probesFor(
+        [
+          'Subtract',
+          ['Sqrt', ['Add', ['Multiply', 4, ['Square', 't']], 't']],
+          ['Multiply', 2, 't'],
+        ],
+        ce.PositiveInfinity
+      )
+    ).toBeLessThan(20);
+  });
+
+  test('the values at +∞ do not change: 1/2, 0 and 1/4', () => {
+    expect(
+      atPosInf(['Subtract', ['Sqrt', ['Add', ['Square', 't'], 't']], 't'])
+    ).toBe('1/2');
+    expect(
+      atPosInf(['Subtract', 't', ['Sqrt', ['Subtract', ['Square', 't'], 5]]])
+    ).toBe('0');
+    expect(
+      atPosInf([
+        'Subtract',
+        ['Sqrt', ['Add', ['Multiply', 4, ['Square', 't']], 't']],
+        ['Multiply', 2, 't'],
+      ])
+    ).toBe('1/4');
+  });
+
+  test('the values at −∞ do not change: +∞, −∞ and +∞', () => {
+    expect(
+      atNegInf(['Subtract', ['Sqrt', ['Add', ['Square', 't'], 't']], 't'])
+    ).toBe('+oo');
+    expect(
+      atNegInf(['Subtract', 't', ['Sqrt', ['Subtract', ['Square', 't'], 5]]])
+    ).toBe('-oo');
+    expect(
+      atNegInf([
+        'Subtract',
+        ['Sqrt', ['Add', ['Multiply', 4, ['Square', 't']], 't']],
+        ['Multiply', 2, 't'],
+      ])
+    ).toBe('+oo');
   });
 });

@@ -49,6 +49,8 @@
 
 ### Resolved Issues
 
+- **A limit at infinity of a difference of square roots is found faster.** The
+  limit of `√(x² + x) − x` took 0.76 s and takes 0.13 s. The values do not change (#727).
 - **`Solve` finds the root of a power whose exponent is a fraction written as an
   expression.** `x^{-1/3} = 2` and `\frac{1}{x^{1/5}} = 2` gave no result since
   0.216.0 and now give `1/8` and `1/32` (#726).
