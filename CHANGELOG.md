@@ -9,6 +9,13 @@
   `limit(t => sum([x for x in [t, 1] if x > 1]), 5)` is 5, not 0. To leave out an
   element whose condition is not known to be true, write `isTrue(x <= n)` (CE-5331).
 
+### Resolved Issues
+
+- **The derivative of a quotient with a constant denominator is shorter.** The
+  derivative of `(sin(x) + x^2) / (pi + pi^3)` is `(2x + cos(x)) / (pi + pi^3)`. The
+  denominator was squared and multiplied into each term, and a longer second derivative
+  could then be too large to compile (CE-5522).
+
 ## 0.239.1 _2026-12-29_
 
 ### Behavior Changes
