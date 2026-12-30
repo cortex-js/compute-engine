@@ -307,8 +307,13 @@ describe('CE-1471: a recursive call of a declared list or point result', () => {
     expect(r.run!({ K: 3000 } as never)).toEqual(
       Array.from({ length: 3000 }, (_, i) => i)
     );
-    // Past the JavaScript stack, a throw.
-    expect(() => r.run!({ K: 1e6 } as never)).toThrow(RangeError);
+    // The recursion runs as a loop (CE-5504): a depth past the JavaScript
+    // stack is a value too, and a depth past the limit of the loop, 2^20, is
+    // a throw.
+    const deep = r.run!({ K: 1e6 } as never) as unknown as number[];
+    expect(deep.length).toBe(1e6);
+    expect(deep[1e6 - 1]).toBe(1e6 - 1);
+    expect(() => r.run!({ K: 2 ** 21 } as never)).toThrow(RangeError);
   });
 
   test("Tycho's gradient recursion of a point", () => {
