@@ -49,6 +49,9 @@
 
 ### Resolved Issues
 
+- **`solve` returns every complex root of `x^n = c` with its imaginary part.**
+  `x^4 = -8` gave numbers that are not roots, and `x^8 = 8` missed some.
+  `simplify` dropped the imaginary part of a factor such as `√2 + i√2` (#729).
 - **A limit at infinity of a difference of square roots is found faster.** The
   limit of `√(x² + x) − x` took 0.76 s and takes 0.13 s. The values do not change (#727).
 - **`Solve` finds the root of a power whose exponent is a fraction written as an
