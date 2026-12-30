@@ -14,6 +14,11 @@
   also with `\left` and `\right`. `]0;1[`, `[0;1)` and `x\in[0;1]` are read as
   with a comma, whatever the `decimalSeparator`. They were errors. Without a set
   operator, `[0;1]` is still the list `[[0], [1]]` (#740).
+- **The serialization option `intervalSeparatorStyle`** (`"comma"`, the default, or
+  `"semicolon"`) sets the separator between the bounds of an interval. With
+  `"semicolon"`, `openIntervalStyle: "reversed-brackets"` and
+  `decimalSeparator: "{,}"`, the interval from 0.5 to 1 without 1 is written
+  `\lbrack0{,}5; 1\lbrack` (#740).
 - **`KnuthUpArrow(a, k, b)`** is Knuth's notation with `k` arrows between `a`
   and `b`. One arrow is a power, two are a tower of powers. In LaTeX, write
   `2\uparrow\uparrow 4` or `2\uparrow^{2}4`. `\uparrow` was an unexpected
@@ -33,6 +38,8 @@
   `limit(cos, pi, 1)`.
 - In LaTeX, `x\in(0;1)` is membership in the open interval, as `x\in(0,1)` is.
   It was membership in the tuple `(0, 1)`.
+- With `openIntervalStyle: "reversed-brackets"`, a half-open interval is written
+  with a reversed bracket too: `\lbrack a, b\lbrack`, not `\lbrack a, b\rparen`.
 - `evaluateAt` takes a function. Replace `evaluateAt(n^2 + 1, 3)` with
   `evaluateAt(n => n^2 + 1, 3)`. On a LaTeX evaluation bar, name the
   variable of a formula, as in `\left.x^2\right|_{x=3}`.

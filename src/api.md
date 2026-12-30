@@ -7841,10 +7841,9 @@ readonly enforcesParameterAnnotations: boolean;
 ```
 
 True for a function literal whose parameter annotations are enforced at
-a call (at least one annotated parameter). Such a function admits an
-argument typed `missing | T` at boxing, and answers an
-`incompatible-type` error when the value is absent at a parameter whose
-annotation has no `missing` member.
+a call (at least one annotated parameter). For an argument typed
+`missing | T`, the annotation constrains T. The function binds
+`Missing` as supplied.
 
 </MemberCard>
 
@@ -10710,8 +10709,20 @@ integral: `\int f(x)\, \differentialD x` or `\int f(x) \differentialD x`.
 type OpenIntervalStyle = "parentheses" | "reversed-brackets";
 ```
 
-The brackets of an open interval: parentheses, `(a, b)`, or reversed
-brackets, `]a, b[`. A half-open interval keeps its parenthesis, `(a, b]`.
+The delimiter at an open end of an interval: a parenthesis, `(a, b)` and
+`[a, b)`, or a reversed bracket, `]a, b[` and `[a, b[`.
+
+</MemberCard>
+
+<MemberCard>
+
+### IntervalSeparatorStyle {#intervalseparatorstyle}
+
+```ts
+type IntervalSeparatorStyle = "comma" | "semicolon";
+```
+
+The separator between the bounds of an interval: `[a, b]` or `[a; b]`.
 
 </MemberCard>
 
@@ -10794,6 +10805,7 @@ type SerializeLatexOptions = NumberSerializationFormat & {
   absoluteValueStyle: StyleOption<AbsoluteValueStyle>;
   differentialSpaceStyle: StyleOption<DifferentialSpaceStyle>;
   openIntervalStyle: StyleOption<OpenIntervalStyle>;
+  intervalSeparatorStyle: StyleOption<IntervalSeparatorStyle>;
   inequalityStyle: StyleOption<InequalityStyle>;
   emptySetStyle: StyleOption<EmptySetStyle>;
   impliesStyle: StyleOption<ImpliesStyle>;
@@ -10983,17 +10995,29 @@ integral.
 openIntervalStyle: StyleOption<OpenIntervalStyle>;
 ```
 
-The brackets of an open interval.
+The delimiter at an open end of an interval.
 
-- `'parentheses'` (default): `x\in\lparen a, b\rparen`. An open interval
-  in a position where nothing else marks it as a set is written
-  `\rbrack a, b\lbrack`, since `(a, b)` reads back as a pair.
-- `'reversed-brackets'`: `x\in\rbrack a, b\lbrack` (the ISO 80000-2
-  notation).
+- `'parentheses'` (default): `x\in\lparen a, b\rparen`,
+  `x\in\lbrack a, b\rparen`. An open interval in a position where nothing
+  else marks it as a set is written `\rbrack a, b\lbrack`, since `(a, b)`
+  reads back as a pair.
+- `'reversed-brackets'`: `x\in\rbrack a, b\lbrack`,
+  `x\in\lbrack a, b\lbrack` (the ISO 80000-2 notation).
 
-Only a fully open interval gets reversed brackets. A half-open interval
-keeps its parenthesis with either value, `\lparen a, b\rbrack`:
-`\lbrack a, b\lbrack` would read as the start of a list.
+#### SerializeLatexOptions.intervalSeparatorStyle
+
+```ts
+intervalSeparatorStyle: StyleOption<IntervalSeparatorStyle>;
+```
+
+The separator between the bounds of an interval.
+
+- `'comma'` (default): `x\in\lbrack a, b\rbrack`
+- `'semicolon'`: `x\in\lbrack a; b\rbrack`, the usual notation where the
+  decimal separator is a comma.
+
+The function form `\mathrm{Interval}(a, b)`, used for a closed interval in
+a position where nothing else marks it as a set, keeps its comma.
 
 #### SerializeLatexOptions.inequalityStyle
 
@@ -11214,6 +11238,7 @@ type ResolvedSerializeLatexOptions = Omit<SerializeLatexOptions,
   | "absoluteValueStyle"
   | "differentialSpaceStyle"
   | "openIntervalStyle"
+  | "intervalSeparatorStyle"
   | "inequalityStyle"
   | "emptySetStyle"
   | "impliesStyle"
@@ -11245,6 +11270,7 @@ type ResolvedSerializeLatexOptions = Omit<SerializeLatexOptions,
   absoluteValueStyle: (expr, level) => AbsoluteValueStyle;
   differentialSpaceStyle: (expr, level) => DifferentialSpaceStyle;
   openIntervalStyle: (expr, level) => OpenIntervalStyle;
+  intervalSeparatorStyle: (expr, level) => IntervalSeparatorStyle;
   inequalityStyle: (expr, level) => InequalityStyle;
   emptySetStyle: (expr, level) => EmptySetStyle;
   impliesStyle: (expr, level) => ImpliesStyle;

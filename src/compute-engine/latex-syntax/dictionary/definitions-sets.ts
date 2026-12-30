@@ -324,22 +324,33 @@ function serializeIntervalBrackets(
   serializer: Serializer,
   expr: MathJsonExpression
 ): LatexString {
-  const { lower, upper, openLower, openUpper } = intervalBounds(expr);
-  // With the `openIntervalStyle` option `'reversed-brackets'`, an open
-  // interval is written with reversed brackets, `\rbrack a, b\lbrack`. A
-  // half-open interval keeps a parenthesis, which reads back whatever follows
-  // it: `\lbrack a, b\lbrack-1\rbrack` is a list that ends with an index.
+  const { openLower, openUpper } = intervalBounds(expr);
   const reversed =
-    openLower &&
-    openUpper &&
     serializer.options.openIntervalStyle(expr, serializer.level) ===
-      'reversed-brackets';
+    'reversed-brackets';
   return joinLatex([
     openLower ? (reversed ? '\\rbrack' : '\\lparen') : '\\lbrack',
-    serializer.serialize(lower),
-    ', ',
-    serializer.serialize(upper),
+    serializeBounds(serializer, expr),
     openUpper ? (reversed ? '\\lbrack' : '\\rparen') : '\\rbrack',
+  ]);
+}
+
+/** The bounds of an interval, with the separator of the
+ * `intervalSeparatorStyle` option. */
+function serializeBounds(
+  serializer: Serializer,
+  expr: MathJsonExpression
+): LatexString {
+  const { lower, upper } = intervalBounds(expr);
+  const separator =
+    serializer.options.intervalSeparatorStyle(expr, serializer.level) ===
+    'semicolon'
+      ? '; '
+      : ', ';
+  return joinLatex([
+    serializer.serialize(lower),
+    separator,
+    serializer.serialize(upper),
   ]);
 }
 
@@ -347,7 +358,8 @@ function serializeIntervalBrackets(
  * An interval in a position where nothing disambiguates it, so the result has
  * to re-parse as an `Interval` on its own:
  *
- * - half-open: `[a, b)` / `(a, b]` — American notation, unambiguous
+ * - half-open: `[a, b)` / `(a, b]`, or `[a, b[` / `]a, b]` with the
+ *   `openIntervalStyle` option `'reversed-brackets'` — unambiguous
  * - open: `]a, b[` — ISO reversed brackets, unambiguous
  * - closed: `\mathrm{Interval}(a, b)` — no bracket spelling is available, since
  *   `[a, b]` is also the notation for a 2-element list, which is how the parser
@@ -361,9 +373,7 @@ function serializeInterval(
   if (openLower && openUpper)
     return joinLatex([
       '\\rbrack',
-      serializer.serialize(lower),
-      ', ',
-      serializer.serialize(upper),
+      serializeBounds(serializer, expr),
       '\\lbrack',
     ]);
   if (!openLower && !openUpper)

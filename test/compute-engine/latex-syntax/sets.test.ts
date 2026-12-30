@@ -1292,3 +1292,67 @@ describe('INTERVALS WITH REVERSED BRACKETS AND SEMICOLONS (#740)', () => {
     );
   });
 });
+
+describe('THE STYLE OF AN INTERVAL IN LATEX', () => {
+  const closed = ['Interval', 0.5, 1];
+  const rightOpen = ['Interval', 0.5, ['Open', 1]];
+  const leftOpen = ['Interval', ['Open', 0.5], 1];
+  const open = ['Interval', ['Open', 0.5], ['Open', 1]];
+
+  test('reversed brackets, semicolon and decimal comma', () => {
+    const ce = new ComputeEngine();
+    ce.latexOptions = {
+      ...ce.latexOptions,
+      decimalSeparator: '{,}',
+      openIntervalStyle: 'reversed-brackets',
+      intervalSeparatorStyle: 'semicolon',
+    };
+    const cases: [any, string][] = [
+      [rightOpen, '\\lbrack0{,}5; 1\\lbrack'],
+      [leftOpen, '\\rbrack0{,}5; 1\\rbrack'],
+      [open, '\\rbrack0{,}5; 1\\lbrack'],
+      [['Element', 'x', closed], 'x\\in\\lbrack0{,}5; 1\\rbrack'],
+      // The function form is a call: its arguments keep the comma.
+      [closed, '\\mathrm{Interval}(0{,}5, 1)'],
+    ];
+    for (const [json, latex] of cases) {
+      expect(ce.box(json).latex).toBe(latex);
+      expect(ce.parse(latex).json).toEqual(json);
+    }
+  });
+
+  test('the separator does not depend on the decimal separator', () => {
+    const ce = new ComputeEngine();
+    const expr = ce.box(['Element', 'x', closed] as any);
+    expect(expr.toLatex({ decimalSeparator: '{,}' })).toBe(
+      'x\\in\\lbrack0{,}5, 1\\rbrack'
+    );
+    expect(expr.toLatex({ intervalSeparatorStyle: 'semicolon' })).toBe(
+      'x\\in\\lbrack0.5; 1\\rbrack'
+    );
+  });
+
+  test.each(['parentheses', 'reversed-brackets'] as const)(
+    'an interval reads back next to a bracket or an operator: %s',
+    (openIntervalStyle) => {
+      const ce = new ComputeEngine();
+      for (const intervalSeparatorStyle of ['comma', 'semicolon'] as const)
+        for (const i of [rightOpen, leftOpen, open])
+          for (const json of [
+            ['List', 2, i],
+            ['List', i, 2],
+            ['List', 'x', ['Add', i, -1]],
+            ['List', 2, ['Element', 'x', i]],
+            ['Union', i, i],
+            ['And', ['Element', 'x', i], ['Element', 'y', i]],
+          ]) {
+            const expr = ce.box(json as any);
+            const latex = expr.toLatex({
+              openIntervalStyle,
+              intervalSeparatorStyle,
+            });
+            expect([latex, ce.parse(latex).json]).toEqual([latex, expr.json]);
+          }
+    }
+  );
+});
