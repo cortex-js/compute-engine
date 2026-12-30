@@ -13,6 +13,7 @@ import {
   isOne,
   isZero,
   reducedRational,
+  smallestStorage,
   neg,
   isPositive,
   isInteger,
@@ -199,10 +200,16 @@ export class ExactNumericValue extends NumericValue {
    * - radical is an integer
    * - the value is in the representable set (one radical times a Gaussian
    *   rational — see the class comment)
+   *
+   * `reduced` states that `rational` is in lowest terms, with a positive
+   * denominator, and that `radical` is square-free. The GCD is then skipped:
+   * its time grows with the square of the number of digits, and it reads no
+   * deadline.
    */
   constructor(
     value: number | bigint | ExactNumericValueData,
-    factory: NumericValueFactory
+    factory: NumericValueFactory,
+    reduced = false
   ) {
     super();
     this.factory = factory;
@@ -288,7 +295,7 @@ export class ExactNumericValue extends NumericValue {
       console.assert(this.imRadical <= SMALL_INTEGER && this.imRadical >= 1);
     }
 
-    this.normalize();
+    this.normalize(reduced);
   }
 
   get type(): NumericPrimitiveType {
@@ -342,8 +349,12 @@ export class ExactNumericValue extends NumericValue {
     return componentToExpression(this.rational, this.radical);
   }
 
-  clone(value: number | ExactNumericValueData): ExactNumericValue {
-    return new ExactNumericValue(value, this.factory);
+  /** For `reduced`, see the constructor. */
+  clone(
+    value: number | ExactNumericValueData,
+    reduced = false
+  ): ExactNumericValue {
+    return new ExactNumericValue(value, this.factory, reduced);
   }
 
   /** Object.toString() */
@@ -484,7 +495,7 @@ export class ExactNumericValue extends NumericValue {
     return this.factory({ re: this._re(prec), im: this._im(prec) });
   }
 
-  private normalize(): void {
+  private normalize(reduced: boolean): void {
     const w = this as WritableExact;
     console.assert(
       Number.isInteger(this.radical) &&
@@ -566,7 +577,9 @@ export class ExactNumericValue extends NumericValue {
     // 3/ Reduce rational
     //
 
-    w.rational = reducedRational(this.rational);
+    w.rational = reduced
+      ? smallestStorage(this.rational)
+      : reducedRational(this.rational);
 
     // Representable-set invariant: a value with BOTH non-zero components
     // carries the same radical on both. (Callers must check before
@@ -762,13 +775,17 @@ export class ExactNumericValue extends NumericValue {
 
     // inv(a/b√c) = b/(a√c) = (b√c)/(ac) = (b/ac)√c
 
-    return this.clone({
-      rational: mul(
-        [BigInt(this.rational[1]), BigInt(1)],
-        inverse([BigInt(this.rational[0]) * BigInt(this.radical), BigInt(1)])
-      ),
-      radical: this.radical,
-    });
+    return this.clone(
+      {
+        rational: mul(
+          [BigInt(this.rational[1]), BigInt(1)],
+          inverse([BigInt(this.rational[0]) * BigInt(this.radical), BigInt(1)])
+        ),
+        radical: this.radical,
+      },
+      // `b/a` is in lowest terms when `a/b` is, but `c` can divide `b`.
+      this.radical === 1
+    );
   }
 
   add(
@@ -1239,13 +1256,18 @@ export class ExactNumericValue extends NumericValue {
         // is `r` or `1`, so the result is always exact, also when `r^n` is
         // above 10⁶: `(√1009)^2` is `1009`, not a float.
         const factor = BigInt(this.radical) ** BigInt(Math.floor(exponent / 2));
-        return this.clone({
-          rational: [
-            BigInt(sign) * (-BigInt(this.rational[0])) ** bigExp * factor,
-            BigInt(this.rational[1]) ** bigExp,
-          ],
-          radical: exponent % 2 === 0 ? 1 : this.radical,
-        });
+        return this.clone(
+          {
+            rational: [
+              BigInt(sign) * (-BigInt(this.rational[0])) ** bigExp * factor,
+              BigInt(this.rational[1]) ** bigExp,
+            ],
+            radical: exponent % 2 === 0 ? 1 : this.radical,
+          },
+          // The power of a fraction in lowest terms is in lowest terms. The
+          // factor `r^⌊n/2⌋` can have a divisor of the denominator.
+          this.radical === 1
+        );
       }
       return this.factory({ im: (-this.re) ** exponent });
     } else {
@@ -1253,13 +1275,18 @@ export class ExactNumericValue extends NumericValue {
         const bigExp = BigInt(exponent);
         // (q·√r)^n = q^n·r^⌊n/2⌋·√r^(n mod 2), as above
         const factor = BigInt(this.radical) ** BigInt(Math.floor(exponent / 2));
-        return this.clone({
-          rational: [
-            BigInt(this.rational[0]) ** bigExp * factor,
-            BigInt(this.rational[1]) ** bigExp,
-          ],
-          radical: exponent % 2 === 0 ? 1 : this.radical,
-        });
+        return this.clone(
+          {
+            rational: [
+              BigInt(this.rational[0]) ** bigExp * factor,
+              BigInt(this.rational[1]) ** bigExp,
+            ],
+            radical: exponent % 2 === 0 ? 1 : this.radical,
+          },
+          // The power of a fraction in lowest terms is in lowest terms. The
+          // factor `r^⌊n/2⌋` can have a divisor of the denominator.
+          this.radical === 1
+        );
       }
     }
     return this.factory(this._re(prec)).pow(exponent, prec);

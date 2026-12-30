@@ -1238,14 +1238,18 @@ function exactIntegerPow(x: Expression, e: number): Expression | undefined {
   if (baseDigits * Math.abs(e) > MAX_EXACT_POW_DIGITS) return undefined;
 
   // Pure integer or rational base: exact bigint power (`bigint ** bigint`
-  // carries the sign, e.g. (−2)^3 = −8; `ce.number` normalizes the rational).
+  // carries the sign, e.g. (−2)^3 = −8). The power of a fraction in lowest
+  // terms is in lowest terms, so the result is not reduced again.
   if (radical === 1) {
     const absE = BigInt(Math.abs(e));
     const numB = BigInt(num);
     const denB = BigInt(den);
-    const [rn, rd] =
+    let [rn, rd] =
       e >= 0 ? [numB ** absE, denB ** absE] : [denB ** absE, numB ** absE];
-    return rd === 1n ? ce.number(rn) : ce.number([rn, rd] as Rational);
+    if (rd < 0n) [rn, rd] = [-rn, -rd];
+    if (rd === 1n) return ce.number(rn);
+    if (rd === 0n) return ce.number([rn, rd]);
+    return ce.number(exact.clone({ rational: [rn, rd] }, true));
   }
 
   // Radical base: `ExactNumericValue.pow` is exact here, and the guard above

@@ -49,6 +49,10 @@
 
 ### Resolved Issues
 
+- **A large power of a fraction is computed quickly.** `(100001/100000)^{14000}` took
+  seconds and now takes a few milliseconds. As a result,
+  `nLimit(n => a*(1 + 1/n)^n, oo)`, where `a` has no value, no longer runs for more than
+  30 s past its time limit: it stays as it is, at once.
 - **`solve` finds the roots of more products and polynomials.**
   `(\sqrt{x}-2)x(x^{1/3}+2) = 0` gave no result after 10 s and now gives `-8`, `0` and
   `4`. With `a := 1`, `(a-1)x^2+x-2 = 0` gave no result and now gives `[2]`. For a real
