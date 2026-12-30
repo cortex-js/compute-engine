@@ -49,6 +49,9 @@
 
 ### Resolved Issues
 
+- **`solve` gives all the roots of an equation written as a product or a power of
+  factors.** `\pi(x-6)^5 = 0` was not solved and now gives `[6]`; for a real `x`,
+  `(x^2+1)^2(x^2+2) = 0` now gives `[]` (#736).
 - **`solve` reads a coefficient whose assigned value is 0.** With `a := 0`,
   `ax^2 + x - 2 = 0` gave `[]` and now gives `[2]`. An equation that is true for
   every `x`, as `a(x - 1)^2 = 0`, now gives `null` (#735).
