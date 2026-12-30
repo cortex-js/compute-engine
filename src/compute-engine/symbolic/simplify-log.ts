@@ -12,6 +12,7 @@ import {
   logarithmAtExceptionalPoint,
 } from '../boxed-expression/logarithm.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
+import { canWritePowerOfLog } from '../boxed-expression/branch-exponents.js';
 import { keepsCollections } from '../collection-utils.js';
 import { isLibraryConstant } from '../library-shadowing.js';
 
@@ -979,10 +980,11 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
             otherFactors.length === 1
               ? otherFactors[0]
               : ce._fn('Multiply', [...otherFactors]);
-          return {
-            value: factor.op1.pow(y),
-            because: 'e^(ln(x) * y) -> x^y',
-          };
+          if (canWritePowerOfLog(factor.op1, y))
+            return {
+              value: factor.op1.pow(y),
+              because: 'e^(ln(x) * y) -> x^y',
+            };
         }
       }
     }
@@ -993,7 +995,8 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       exp.operator === 'Divide' &&
       isFunction(exp) &&
       exp.op1?.operator === 'Ln' &&
-      isFunction(exp.op1)
+      isFunction(exp.op1) &&
+      canWritePowerOfLog(exp.op1.op1, ce.One.div(exp.op2))
     ) {
       return {
         value: exp.op1.op1.pow(ce.One.div(exp.op2)),
@@ -1044,10 +1047,11 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
             otherFactors.length === 1
               ? otherFactors[0]
               : ce._fn('Multiply', [...otherFactors]);
-          return {
-            value: factor.op1.pow(y),
-            because: 'c^(log_c(x) * y) -> x^y',
-          };
+          if (canWritePowerOfLog(factor.op1, y))
+            return {
+              value: factor.op1.pow(y),
+              because: 'c^(log_c(x) * y) -> x^y',
+            };
         }
       }
     }
@@ -1058,7 +1062,8 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       exp.op1?.operator === 'Log' &&
       isFunction(exp.op1) &&
       exp.op1.op2?.isSame(base) &&
-      isMergeable(base)
+      isMergeable(base) &&
+      canWritePowerOfLog(exp.op1.op1, ce.One.div(exp.op2))
     ) {
       return {
         value: exp.op1.op1.pow(ce.One.div(exp.op2)),

@@ -1,11 +1,11 @@
 {
   "generator": "scripts/fungrim/compile-rules.ts",
   "sliceEntries": 1648,
-  "emitted": 1490,
+  "emitted": 1489,
   "ledger": {
     "box-error": 12,
     "compat-signature": 3,
-    "curated-exclude": 4,
+    "curated-exclude": 5,
     "duplicate-undirected": 15,
     "guard-uncompilable": 11,
     "lhs-not-value-form": 85,
@@ -16,19 +16,19 @@
   },
   "byPurpose": {
     "expand": 82,
-    "simplify": 1400,
+    "simplify": 1399,
     "transform": 8
   },
   "byClass": {
-    "identity": 1148,
+    "identity": 1147,
     "specific-value": 342
   },
   "byTarget": {
-    "simplify": 1490
+    "simplify": 1489
   },
   "sampleKinds": {
     "numeric": 89,
-    "symbolic": 1401
+    "symbolic": 1400
   },
   "headBuckets": {
     "Multiply": 310,
@@ -48,7 +48,7 @@
     "Sin": 19,
     "IncompleteEllipticE": 17,
     "IncompleteEllipticF": 17,
-    "Power": 16,
+    "Power": 15,
     "Digamma": 14,
     "LCM": 14,
     "ModularJ": 14,
@@ -371,6 +371,11 @@
       "id": "4c166d",
       "reason": "lhs-not-value-form",
       "detail": "symbol"
+    },
+    {
+      "id": "4d6416",
+      "reason": "curated-exclude",
+      "detail": "e^(b ln a) -> a^b duplicates the built-in rewrite in simplify-log.ts, which now checks canWritePowerOfLog(a, b). This rule has no check, so at a = -8, b = 1/3 it gives the real root -2 where e^(ln(-8)/3) is the principal value 1 + 1.73i."
     },
     {
       "id": "50adea",

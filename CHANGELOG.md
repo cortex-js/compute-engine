@@ -49,6 +49,10 @@
 
 ### Resolved Issues
 
+- **`simplify` keeps the value of an exponential of the logarithm of a negative
+  number.** `e^(ln(-8)/3)` was `-2`; its value is `1 + 1.73i`. For a base known not
+  to be positive, `e^(b ln a)` becomes `a^b` only when `b` is an integer or a
+  rational with an even denominator (#734).
 - **The engine works normally after a stack overflow.** After one, solving
   `x + 1 = foo(1)` gave `-1 + foo(1)` in place of no roots (#732).
 - **A residue is no longer read from a series that is too short.** The residue of
