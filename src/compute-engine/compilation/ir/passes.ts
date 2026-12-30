@@ -95,6 +95,7 @@ import {
 } from './operators.js';
 import { passChecksOn, SliceInternalError, verify } from './verify.js';
 import { shaderBounds } from './shader-bounds.js';
+import { listRecursion } from './list-recursion.js';
 
 export type PassOptions = {
   scalarize?: boolean;
@@ -127,6 +128,10 @@ export type PassOptions = {
   forward?: boolean;
   /** Forward only statically bounded lists before GLSL scalarization. */
   staticForward?: boolean;
+  /** Lower a function that builds a list one part at a time to a loop
+   *  (`list-recursion.ts`; JavaScript). It runs first: it reads the form
+   *  that the lowering gives. */
+  listRecursion?: boolean;
   /** Lower bounded self-recursion to a shader loop. */
   shaderRecurrences?: boolean;
   /** Keep GLSL arithmetic on native vectors during scalarization. */
@@ -210,6 +215,11 @@ export function runPasses(
       );
     return changed;
   };
+  if (options.listRecursion)
+    run('list recursion', (q, r) => ({
+      changed: listRecursion(q, effects(q, r)),
+      resolve: (v) => v,
+    }));
   const short = options.unrollBuilds ?? 0;
   const has = (test: (i: Instr) => boolean) =>
     p.functions.some((f) => f.body.body.some((i) => some(i, test)));

@@ -1462,6 +1462,10 @@ export function sliceProgram(
         passes.fold === true &&
         (options.storage?.length ?? 0) === 0,
       shaderIndices: options.target === 'glsl' && passes.fold === true,
+      listRecursion:
+        options.target === 'javascript' &&
+        !interval &&
+        options.passes !== false,
       shaderRecurrences: options.target === 'glsl',
       fuseLoops: passes.fuseLoops && !interval,
       ...(bigint

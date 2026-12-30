@@ -171,7 +171,7 @@ import {
   Decline,
   LowerAgain,
   NeedsHostFunctions,
-  SettleLength,
+  SettleResult,
   WidenList,
   BIGINT_LANE,
   declaredSum,
@@ -207,7 +207,8 @@ import {
   type Frame,
   type Lowering,
   type LowerOptions,
-  type ResultLengths,
+  type SettledResult,
+  type SettledResults,
   type Source,
 } from './lower-context.js';
 import { toBigint } from '../../boxed-expression/numerics.js';
@@ -699,8 +700,8 @@ class UnprovedWidth extends Error {}
  *  as `may-fail` (`EffectAssumption`, CE-2255): the first assumption lets a
  *  recursive call be an element of a list (`Comprehension`), and the
  *  second is that of a function whose final effect is `effectful`. Also
- *  again with the length of the list result of one more recursive function
- *  at each `SettleLength` (CE-3054). */
+ *  again with the length or the complex lane of the list result of one more
+ *  function at each `SettleResult` (CE-3054, CE-5504). */
 function lowerWide(
   root: Expression,
   rows: readonly OperatorRow[],
@@ -715,10 +716,10 @@ function lowerWide(
   // The colour locals held in their space, marked `mixed` (CE-2292); a
   // declaration in `wide` too is held in OKLCh.
   const marked = new Set<Expression>();
-  // The lengths found by `SettleLength`. `define()` checks each one again
-  // against the body, so a length is never wrong: it can only decline.
+  // What `SettleResult` found. `define()` checks each one again against the
+  // body, so it is never wrong: it can only decline.
   const MAX_SETTLED = 16;
-  const lengths = new Map<object, Map<string, number>>();
+  const results = new Map<object, Map<string, SettledResult>>();
   let settled = 0;
   let track = false;
   let hostFunctions = false;
@@ -745,7 +746,7 @@ function lowerWide(
         tryIntegers,
         track,
         assumption,
-        lengths,
+        results,
         hostFunctions,
         trialWidths,
         ownership
@@ -763,10 +764,13 @@ function lowerWide(
         hostFunctions = true;
         continue;
       }
-      if (error instanceof SettleLength && settled < MAX_SETTLED) {
+      if (error instanceof SettleResult && settled < MAX_SETTLED) {
         settled += 1;
-        const lanes = lengths.get(error.key) ?? new Map<string, number>();
-        lengths.set(error.key, lanes.set(error.lane, error.length));
+        const lanes =
+          results.get(error.key) ?? new Map<string, SettledResult>();
+        const before = lanes.get(error.lane);
+        lanes.set(error.lane, { ...before, ...error.found });
+        results.set(error.key, lanes);
         continue;
       }
       if (
@@ -874,8 +878,8 @@ function isPlainDefinition(s: Expression): boolean {
 
 /** `lower()` with the list locals of the declarations `wide` on the real
  *  lane, the colour locals of `marked` marked `mixed` in their space, the
- *  string constants of `strings`, and the lengths `lengths` of the results
- *  of recursive functions. */
+ *  string constants of `strings`, and what an earlier lowering found
+ *  about the results of user functions (`results`). */
 function lowerOnce(
   root: Expression,
   rows: readonly OperatorRow[],
@@ -886,7 +890,7 @@ function lowerOnce(
   tryIntegers: boolean,
   trackListed = false,
   assumption?: EffectAssumption,
-  lengths?: ResultLengths,
+  results?: SettledResults,
   hostFunctions = false,
   trialWidths = true,
   ownership = { enabled: true, used: false }
@@ -8896,8 +8900,8 @@ function lowerOnce(
         whole?.points === true ||
         (can.fullRuntime &&
           cause === ARMS_OF_TWO_TYPES &&
-          isSubLane(type(x).lane, 'real') &&
-          isSubLane(type(y).lane, 'real'));
+          widensTo(type(x).lane, 'complex') &&
+          widensTo(type(y).lane, 'complex'));
       // Colours of two spaces: each arm in OKLCh, a colour that can be of
       // either space at run time (`IRType.mixed`, `lower-colors.ts`). Two
       // colours of one space of which one is `mixed` (a colour input, held
@@ -9071,6 +9075,9 @@ function lowerOnce(
         (whole?.element !== undefined ||
           lane?.lane === 'held' ||
           isSubLane(lane?.lane ?? 'boolean', 'real') ||
+          (can.fullRuntime &&
+            cause === ARMS_OF_TWO_TYPES &&
+            lane?.lane === 'complex') ||
           ((whole !== undefined ||
             (can.fullRuntime && cause === ARMS_OF_TWO_TYPES)) &&
             n.length === 1 &&
@@ -13132,7 +13139,7 @@ function lowerOnce(
     records,
     objects.objectList,
     assumption,
-    lengths
+    results
   );
   const {
     local,

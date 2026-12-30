@@ -1822,6 +1822,9 @@ or a list declines where an operator reads it with no test:
   settles the shape for both `Sum` and `Mean` of real points. A tuple-typed
   `Mean` also compiles for a variable length, giving a tuple of NaNs
   when empty.
+- a recursive function whose list result is declared with elements of type
+  `complex`. Declared with elements of type `number`, which admits a complex
+  value, it compiles in the mode `complex`;
 - a recursive function whose list or tuple result has no stated element
   type (the point function `Q(i) = \operatorname{PointList}(1, 0)` for
   `i ≤ 0` and

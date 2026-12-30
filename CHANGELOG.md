@@ -10,6 +10,17 @@
   as in `Intersection({a, b}, {b, d})`, stays unevaluated too: name the elements with
   strings, `{"a", "b"}` (CE-5498).
 
+### Resolved Issues
+
+- **A recursion that builds a list is no longer limited by the stack.** A function
+  such as `F(n) = {n = D-1: [p(n)], join([p(n)], F(n+1))}` runs as a loop in compiled
+  JavaScript: a list of 10,000 points gave "Maximum call stack size exceeded". In the
+  interpreter, it now runs as a loop also when its parameter has a type: with `n: real`,
+  300 elements gave "Recursion limit exceeded" (CE-5504).
+- In the compile mode `complex`, a function declared to return `list<number>` or
+  `list<tuple<number, number>>` compiles when an element can be complex, as in
+  `[(sqrt(n), 1)]` (CE-5504).
+
 ## 0.239.0 _2026-12-29_
 
 ### Behavior Changes

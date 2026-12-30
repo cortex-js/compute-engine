@@ -890,6 +890,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // and `OnesMatrix` read: the interpreter's value of one below 1 is the
   // error `expected-positive-integer`, and the operation throws.
   row(undefined,      1,          [[[I], I, 'rows.extent']], { ...list, effect: 'may-fail' }),
+  // The end of the pass `k` of a recursion written as a loop
+  // (`list-recursion.ts`): `false`, the loop goes on, or a throw at the
+  // last pass that it can make.
+  row(undefined,      1,          [[[I], B, 'recursion.next']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['rows', I, I], I, 'rows.get.pair']], list),
   row(undefined,      3,          [[['rows', I, I], R, 'rows.get'], [['rows', I, I], I, 'rows.get.int']], list),
   // The row `At(g, i)` at an index known at run time: the index of the

@@ -37,7 +37,7 @@ import { isRecord, typeToString, type V } from './ir.js';
 /** The key of the implementation of each member on each edge. It is the same
  *  object in each lowering of a program, as the binding of a named function
  *  is, because `lowerWide()` finds the length of a result by it in the next
- *  lowering (`ResultLengths`). */
+ *  lowering (`SettledResults`). */
 const implementationKeys = new WeakMap<
   ConformanceRecord,
   Map<string, object>
