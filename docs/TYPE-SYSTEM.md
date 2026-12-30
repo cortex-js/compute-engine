@@ -151,7 +151,10 @@ read an `unknown` parameter as evidence for a type variable
 
 `value` accepts data values, including scalars, collections, objects and
 opaque values such as regular expressions. `expression` also accepts
-functions and symbols. Both exclude the immediate `missing`, `nothing` and
+functions, symbols and symbolic expressions. An `expression<Op>` is not a
+subtype of `value`: a parameter typed `value` refuses `Rule(a, 2)`, typed
+`expression<Rule>`, and a function that takes rules as options declares
+`expression<Rule>*`. Both exclude the immediate `missing`, `nothing` and
 `error` types, but include numeric `nan`, and therefore `NaN`. These
 contracts alone do not establish presence for
 `IsMissing`, `??` or the presence assertion `x?!`; the absence predicate
