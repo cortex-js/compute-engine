@@ -30,7 +30,7 @@ import {
 } from './arbitrary-constants.js';
 import {
   polynomialDegree,
-  reducedPolynomialDegree,
+  leadingCoefficient,
   getPolynomialCoefficients,
   fromCoefficients,
   polynomialDivide,
@@ -5643,15 +5643,28 @@ function isZeroForEveryValue(expr: Expression, x: string): boolean {
   }
 }
 
-/** `expr` with 0 for each symbol other than `x` whose assigned value is 0. */
-function withAssignedZeros(expr: Expression, x: string): Expression {
-  const values: Record<string, Expression> = {};
-  for (const name of expr.symbols) {
-    if (name === x) continue;
-    const value = expr.engine.symbol(name).valueDefinition?.storedValue;
-    if (value?.isSame(0)) values[name] = value;
-  }
-  return Object.keys(values).length === 0 ? expr : expr.subs(values).canonical;
+/**
+ * The polynomial `expr` in `x` without its leading terms whose coefficient has
+ * the value 0, with the values that are assigned in the current scope:
+ * `(a-1)x^2 + x - 2` with `a := 1` is `x - 2`. Returns `null` when no term is
+ * removed, or when no term with `x` is left. The other coefficients keep the
+ * names of the parameters.
+ */
+function withoutZeroLeadingTerms(
+  expr: Expression,
+  x: string
+): Expression | null {
+  if (polynomialDegree(expr, x) < 1) return null;
+  const isZero = (c: Expression): boolean =>
+    c.isPure && c.symbols.length > 0 && c.evaluate().isSame(0);
+  // Read with no expansion: most polynomials stop here.
+  if (!isZero(leadingCoefficient(expr, x))) return null;
+  const coeffs = getPolynomialCoefficients(expr, x);
+  if (coeffs === null) return null;
+  let n = coeffs.length;
+  while (n > 0 && (coeffs[n - 1].isSame(0) || isZero(coeffs[n - 1]))) n -= 1;
+  if (n < 2 || n === coeffs.length) return null;
+  return fromCoefficients(coeffs.slice(0, n), x);
 }
 
 /** The roots of `expr` for `x`: see `findUnivariateRoots()`. */
@@ -5739,27 +5752,14 @@ function univariateRoots(
     }
   }
 
-  // A value of 0 assigned to a leading coefficient lowers the degree, and the
-  // formula with the name of the coefficient divides by it: `a x^2 + x - 2 = 0`
-  // with `a := 0` is `x - 2 = 0`. Solve the equation with these zeros put in.
-  // Other equations keep the names (and `(x-1)^2/a = 0` its root).
-  const zeroed = withAssignedZeros(expr, x);
-  if (zeroed !== expr) {
-    const degree = (e: Expression) =>
-      reducedPolynomialDegree(
-        isFunction(e, 'Equal') ? e.op1.sub(e.op2) : e,
-        x
-      );
-    const before = degree(expr);
-    const after = degree(zeroed);
-    if (
-      before !== undefined &&
-      after !== undefined &&
-      after > 0 &&
-      after < before
-    )
-      return univariateRoots(zeroed, x, depth, trace, stats);
-  }
+  // A leading coefficient whose value is 0 lowers the degree, and the formula
+  // with its name divides by it: `(a-1)x^2 + x - 2 = 0` with `a := 1` is
+  // `x - 2 = 0`.
+  const lowered = withoutZeroLeadingTerms(
+    isFunction(expr, 'Equal') ? expr.op1.sub(expr.op2) : expr,
+    x
+  );
+  if (lowered !== null) return univariateRoots(lowered, x, depth, trace, stats);
 
   // An integer-valued float exponent is a degree: `x^{2.0} + 3x + 2 = 0` is
   // solved as `x^2 + 3x + 2 = 0`, which has the same roots (see
@@ -6300,13 +6300,27 @@ function univariateRoots(
       // formulas: they are exact by construction (see `validateRoots()`).
       formulaRoots =
         result.length > 0 && polyExpr === originalExpr && provenance.closedForm;
+      // For a real unknown, the closed forms leave out the roots that are not
+      // real. An empty list then proves that there is no root when the
+      // coefficients are exact numbers and no root was given up.
+      if (
+        result.length === 0 &&
+        !polynomialPartial &&
+        polyStats.undecided !== true &&
+        polyExpr === originalExpr &&
+        isRealUnknown(ce, x) &&
+        getPolynomialCoefficients(polyExpr, x)?.every(
+          (c) => isNumber(c) && c.isExact
+        )
+      )
+        noRoot = true;
     }
     // The polynomial came from squaring a square-root equation: its
     // complex roots are not solutions of the original equation.
     if (squared && polyExpr !== originalExpr)
       result = [...realRootsOfSquaredEquation(ce, x, result)];
 
-    if (result.length === 0 && !polynomialDeclined) {
+    if (result.length === 0 && !polynomialDeclined && !noRoot) {
       for (const e of exprs) {
         const matches = matchRootsSteps(e);
         traceMatches(matches);
@@ -6385,6 +6399,30 @@ function univariateRoots(
     // (The polynomial coefficient solve that used to live here as a
     // post-matcher fallback now runs as a fast path *before* the matcher — see
     // `solvePolynomialByCoefficients` above.)
+
+    // A product with a square root: the factors are simpler than the equation
+    // that the elimination of the root makes from the whole product
+    // (`(√x − 2)·x·(∛x + 2) = 0`). Used only when they give all the roots.
+    if (
+      result.length === 0 &&
+      isFunction(originalExpr, 'Multiply') &&
+      originalExpr.has('Sqrt')
+    ) {
+      const subTrace: RuleSteps | undefined = trace ? [] : undefined;
+      const factorStats = childStats();
+      const productRoots = solveByZeroProduct(
+        originalExpr,
+        x,
+        depth,
+        subTrace,
+        factorStats
+      );
+      if (productRoots && !factorStats.partial && !factorStats.undecided) {
+        trace?.push(...subTrace!);
+        adoptChildStats(stats, factorStats);
+        result = sortRoots([...productRoots]);
+      }
+    }
 
     // Single-sqrt elimination: A(x)·√R(x) + B(x) = 0 → A²R - B² = 0 (a √ term
     // with a non-constant coefficient, e.g. x·√(x²+1) = 1), which the

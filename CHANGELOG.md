@@ -49,6 +49,10 @@
 
 ### Resolved Issues
 
+- **`solve` finds the roots of more products and polynomials.**
+  `(\sqrt{x}-2)x(x^{1/3}+2) = 0` gave no result after 10 s and now gives `-8`, `0` and
+  `4`. With `a := 1`, `(a-1)x^2+x-2 = 0` gave no result and now gives `[2]`. For a real
+  `x`, `x^4+3x^2+2 = 0` now gives `[]`, because it has no real root.
 - **`solve` gives all the roots of an equation written as a product or a power of
   factors.** `\pi(x-6)^5 = 0` was not solved and now gives `[6]`; for a real `x`,
   `(x^2+1)^2(x^2+2) = 0` now gives `[]` (#736).

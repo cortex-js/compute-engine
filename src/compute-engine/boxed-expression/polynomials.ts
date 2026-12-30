@@ -660,7 +660,7 @@ function writtenQuotient(expr: Expression): [Expression, Expression] {
  * computed from the leading coefficients of the operands, with no expansion of
  * `expr`, and can be 0.
  */
-function leadingCoefficient(expr: Expression, variable: string): Expression {
+export function leadingCoefficient(expr: Expression, variable: string): Expression {
   const degree = polynomialDegree(expr, variable);
   if (degree === 0 || !isFunction(expr)) {
     return isSymbol(expr, variable) ? expr.engine.One : expr;
