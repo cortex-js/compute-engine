@@ -906,21 +906,22 @@ equal. A store is checked when it runs:
 
 ### Example: the sieve of Eratosthenes
 
+The loop marks multiples in the array. Once the sieve is complete,
+a comprehension returns the unmarked numbers starting at 2.
+
 ```epsil
 function primes(n: integer) {
   let composite = arrayFrom(repeat(0, n), "integer<0..1>")
-  let found = []
-  for k in 2..n {
+  for k in 2..floor(sqrt(n)) {
     if composite[k] == 0 {
-      found = [...found, k]
-      let j = k * k
+      let j = k^2
       while j <= n {
         composite[j] = 1
         j += k
       }
     }
   }
-  found
+  [k for k in 2..n if composite[k] == 0]
 }
 primes(30)
 // ➔ [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
@@ -939,18 +940,16 @@ let h = 5
 let cur = arrayFrom(repeat(0, w * h), "integer<0..1>")
 let next = arrayFrom(repeat(0, w * h), "integer<0..1>")
 
+// Visit the eight neighbors, skipping the cell itself.
+let offsets = [(dx, dy) for dx in -1..1, dy in -1..1 if dx != 0 or dy != 0]
+
 // The cell at column x and row y, from 0, with wrapped indexes.
 cell(x, y) = (y % h) * w + x % w + 1
 
 function step() {
   for y in 0..(h - 1) {
     for x in 0..(w - 1) {
-      let n = 0
-      for dy in -1..1 {
-        for dx in -1..1 {
-          if dx != 0 or dy != 0 { n += cur[cell(x + dx, y + dy)] }
-        }
-      }
+      let n = [cur[cell(x + dx, y + dy)] for (dx, dy) in offsets] |> sum
       let alive = cur[cell(x, y)]
       next[cell(x, y)] = if n == 3 or (alive == 1 and n == 2) { 1 } else { 0 }
     }

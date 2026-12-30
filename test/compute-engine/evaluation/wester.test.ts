@@ -555,9 +555,19 @@ describe('Set theory', () => {
       'd',
       'f',
     ]);
-    expect(ce.expr(['Intersection', ...sets]).evaluate().json).toEqual([
+    // Wester expects `{b}`. The symbols have no value, and `a` can be equal to
+    // `d`, so the intersection waits (ARCHITECTURE.md, "An early answer holds
+    // later"). Strings are different elements.
+    expect(ce.expr(['Intersection', ...sets]).evaluate().operator).toBe(
+      'Intersection'
+    );
+    const names = sets.map(([head, ...xs]) => [
+      head,
+      ...xs.map((x) => `'${x}'`),
+    ]);
+    expect(ce.expr(['Intersection', ...names]).evaluate().json).toEqual([
       'Set',
-      'b',
+      "'b'",
     ]);
   });
 });

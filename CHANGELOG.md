@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **A set operation waits while an unknown can change its answer.** With no value for
+  `c`, `Length({c, 3})`, `Count({c, 3})`, `Intersection({c, 7}, {3, 7})`,
+  `SetMinus({c, 7}, {3})`, `SymmetricDifference({c, 7}, {3})`, `Counts([c, 3])` and
+  `GroupBy([c, 3], k => k)` stay unevaluated. They read `c` as an element different
+  from 3, and that answer stayed wrong after `c = 3`. A set of symbols with no value,
+  as in `Intersection({a, b}, {b, d})`, stays unevaluated too: name the elements with
+  strings, `{"a", "b"}` (CE-5498).
+
 ### Resolved Issues
 
 - **`solve()` gives all the roots of an equation written as a product or a power of factors.**

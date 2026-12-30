@@ -217,6 +217,27 @@ export function countWithPrefixWalk(
 }
 
 /**
+ * True when two elements of the finite set `xs` can become the same once their
+ * unknowns have a value, so that its number of elements is not known yet:
+ * `{c, 3}` has one element when `c` is 3.
+ */
+export function setMayShrink(xs: Expression): boolean {
+  if (!xs.type.matches('set<any>') || xs.unknowns.length === 0) return false;
+  if (!isWalkableFiniteCollection(xs)) return false;
+  // Two elements can become the same when one of them has an unknown
+  // (`mayBecomeSame()`), so one pass is enough.
+  let present = 0;
+  let unknown = false;
+  for (const x of xs.each()) {
+    if (isSymbol(x, 'Missing')) continue;
+    present += 1;
+    unknown ||= holdsUnknown(x);
+    if (unknown && present > 1) return true;
+  }
+  return false;
+}
+
+/**
  * The counts of two collections that are compared element by element, or
  * `undefined` for a count that is not known. A prefix whose end only a walk
  * finds ({@link countWithPrefixWalk}) is searched no further than the
@@ -9140,7 +9161,7 @@ export function mayBecomeSame(a: Expression, b: Expression): boolean {
   return holdsUnknown(a) || holdsUnknown(b);
 }
 
-function holdsUnknown(x: Expression): boolean {
+export function holdsUnknown(x: Expression): boolean {
   return !isNumber(x) && !isString(x) && x.unknowns.length > 0;
 }
 

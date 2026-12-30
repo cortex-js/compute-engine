@@ -348,7 +348,7 @@ is practical for a short path.
 let n = 6
 let path = [n]
 while n != 1 {
-  n = n / 2 if n % 2 == 0 else 3 * n + 1
+  n = n / 2 if n % 2 == 0 else 3n + 1
   path = [...path, n]
 }
 path

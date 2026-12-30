@@ -196,11 +196,11 @@ can call each other, since a call in a body runs when the function is called:
 
 ```epsil
 function area(r) {
-  function sq(x) { x * x }
-  3 * sq(r)
+  function sq(x) { x^2 }
+  pi * sq(r)
 }
 area(2)
-// ➔ 12
+// ➔ 4pi
 ```
 
 ```epsil
@@ -1254,7 +1254,7 @@ When a sum or a product matches the pattern in several ways, the guard is asked
 for each one until it is true:
 
 ```epsil
-match 3 * b * c {
+match 3b * c {
   k * ...m if k == b => m
   _ => "no factor b"
 }
@@ -1281,7 +1281,7 @@ another part has many matches: with a set of 30 numbers `s`, the patterns
 The same search is made in a pattern that contains a dictionary:
 
 ```epsil
-match {x: 3 * b * c, y: 5 * b * d} {
+match {x: 3b * c, y: 5b * d} {
   {x: k * ...m, y: k * ...n} if k == b => (m, n)
   _ => "no common factor b"
 }
@@ -1433,7 +1433,7 @@ not match `x + y`. The engine writes `x - (y - 1) / z` and `x + (1 - y) / z` in
 the same way, so `a - b` matches both, with `(y - 1) / z` for `b`.
 
 ```epsil
-match x + y - 2 * z {
+match x + y - 2z {
   a - b => [a, b]
   a + b - c => [a, b, c]
   _ => []

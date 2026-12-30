@@ -660,8 +660,7 @@ describe('the bounds of a walk apply only where a walk cannot end', () => {
   });
 
   test('a callback that holds an unevaluated incomplete read', () => {
-    // The read stays unevaluated, which is a correct result: the handler
-    // that applies the callback keeps its own result.
+    // The read stays unevaluated, which is a correct result.
     const sum = ['Sum', taken];
     const applied = ce
       .box(['Apply', ['Function', ['Add', 'a', sum], 'a'], 2])
@@ -670,7 +669,8 @@ describe('the bounds of a walk apply only where a walk cannot end', () => {
     const grouped = ce
       .box(['GroupBy', ['List', 1, 2, 3], p(['Add', 'x', sum])])
       .evaluate();
-    expect(grouped.operator).toBe('Dictionary');
+    // The keys hold the unknown of the read, so the groups are not known.
+    expect(grouped.operator).toBe('GroupBy');
     // A handler that walks the incomplete collection itself still stays
     // unevaluated.
     expect(ce.box(['Max', taken]).evaluate().operator).toBe('Max');

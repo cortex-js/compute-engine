@@ -299,7 +299,10 @@ the value first.
 - A search and an operator that removes duplicates follow the rule as a comparison
   does. While `c` has no value, `IndexOf([c, 7], 3)`, `Unique([c, 3])` and
   `Element(3, [c, 7])` stay unevaluated, and `IndexOf([3, c], 3)` is `1`. The shared
-  test is `mayBecomeSame()` (`collection-utils.ts`).
+  test is `mayBecomeSame()` (`collection-utils.ts`). The set operations and the size of a
+  set do the same: `Length({c, 3})`, `Intersection({c, 7}, {3})` and `Counts([c, 3])` stay
+  unevaluated. Two symbols with no value are not two different elements; to name elements,
+  use strings.
 
 | Program, evaluated before the name has a value | Today | By the rule | Issue |
 | --- | --- | --- | --- |

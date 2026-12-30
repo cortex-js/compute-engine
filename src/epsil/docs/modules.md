@@ -76,8 +76,8 @@ another Epsil file exports. A file that a program imports is a **module**:
 
 ```epsil
 // geometry.epsil
-const tau = 2 * Pi
-export function area(r) { Pi * r^2 }
+const tau = 2pi
+export function area(r) { pi * r^2 }
 export function perimeter(r) { tau * r }
 ```
 
@@ -458,7 +458,7 @@ import {
 } from "@cortex-js/compute-engine/epsil";
 
 const files = {
-  "/geometry.epsil": "export function area(r) { Pi * r^2 }",
+  "/geometry.epsil": "export function area(r) { pi * r^2 }",
 };
 const ce = new ComputeEngine();
 const session = createEpsilModuleSession(ce, {
@@ -492,7 +492,7 @@ second error when you show the problems of the modules.
 
 ```ts
 const typed = {
-  "/geometry.epsil": "export function area(r: real) -> real { Pi * r^2 }",
+  "/geometry.epsil": "export function area(r: real) -> real { pi * r^2 }",
 };
 const checker = createEpsilModuleChecker(ce, {
   resolve: (specifier) => ({ id: specifier.slice(1) }),
