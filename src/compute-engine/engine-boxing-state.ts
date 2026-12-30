@@ -298,15 +298,18 @@ export class EngineBoxingState<Scope extends object> {
       completed = true;
       return result;
     } finally {
-      // An exception: the writes of the failed pass are not kept.
-      if (!completed) this._discardUnitWrites();
-      for (const env of this._journaled) env.endJournal();
+      // Reset the root state before any call: near the stack limit a call
+      // here can throw, and the state must not stay active.
+      const journaled = this._journaled;
       this._journaled = [];
       this._rootActive = false;
       this._isPersistentScope = null;
       this._persistentScopeOf = null;
       this._unitEnvironment = null;
       this._madeDefinitions = null;
+      // An exception: the writes of the failed pass are not kept.
+      if (completed) for (const env of journaled) env.endJournal();
+      else discardUnitWrites(journaled);
     }
   }
 
@@ -331,16 +334,16 @@ export class EngineBoxingState<Scope extends object> {
     return this._isPersistentScope(scope);
   }
 
-  /** Undo all the writes of the root construction in each journaled
-   * environment, and close the journals. The undo sends no engine-wide
-   * event: it moves the counter of the environment
-   * (`UnitEnvironment.undoJournal()`), and a type cached from an entry of
-   * the environment keeps that counter (rule 9 of
-   * `docs/plans/2026-11-09-binding-units-slice-1-spec.md`). */
-  private _discardUnitWrites(): void {
-    if (this._journaled.length === 0) return;
-    for (const env of this._journaled) env.undoJournal(0);
-    for (const env of this._journaled) env.endJournal();
-    this._journaled = [];
-  }
+}
+
+/** Undo all the writes of the root construction in each journaled
+ * environment, and close the journals. The undo sends no engine-wide
+ * event: it moves the counter of the environment
+ * (`UnitEnvironment.undoJournal()`), and a type cached from an entry of
+ * the environment keeps that counter (rule 9 of
+ * `docs/plans/2026-11-09-binding-units-slice-1-spec.md`). Called by
+ * `withRootRepair()` after its state is reset. */
+function discardUnitWrites(journaled: UnitEnvironment[]): void {
+  for (const env of journaled) env.undoJournal(0);
+  for (const env of journaled) env.endJournal();
 }

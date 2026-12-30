@@ -49,6 +49,8 @@
 
 ### Resolved Issues
 
+- **The engine works normally after a stack overflow.** After one, solving
+  `x + 1 = foo(1)` gave `-1 + foo(1)` in place of no roots (#732).
 - **A residue is no longer read from a series that is too short.** The residue of
   `(tan x − x)/(x⁴ sin² x)` at 0 was `1/9` and is `11/45` (#731).
 - **`simplify` of an odd root of a negative value with no minus sign no longer
