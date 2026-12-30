@@ -29,7 +29,7 @@ import { implicitCompile } from '../implicit-compile.js';
 import {
   callsOnlyPureLibraryOperators,
   zeroVerdict,
-  laurentData,
+  leadingTermAbove,
   laurentDataNear,
 } from './series.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
@@ -166,9 +166,11 @@ export function symbolicLimit(
   // not multiply the cost.
   const savedCache = growthCache;
   const savedDiffs = growthDiffs;
+  const savedFailures = growthFailures;
   const ownsBudget = growthBudget === undefined;
   growthCache = new Map();
   growthDiffs = new Map();
+  growthFailures = new Map();
   if (ownsBudget) growthBudget = { left: MAX_GROWTH_COMPARISONS };
   const ownsLHopitalBudget = lHopitalStepsLeft === undefined;
   if (ownsLHopitalBudget) lHopitalStepsLeft = MAX_LHOPITAL_STEPS;
@@ -180,6 +182,7 @@ export function symbolicLimit(
     allowGenericParameters = savedGeneric;
     growthCache = savedCache;
     growthDiffs = savedDiffs;
+    growthFailures = savedFailures;
     if (ownsBudget) growthBudget = undefined;
     if (ownsLHopitalBudget) lHopitalStepsLeft = undefined;
   }
@@ -3692,11 +3695,19 @@ function limitPowerAtPosInf(
   }
 
   // General fᵍ → exp(g · ln f), provided the base is proved positive for
-  // large `x` (see `eventuallyPositive()`).
+  // large `x` (see `eventuallyPositive()`), or is real with a positive finite
+  // limit, which makes it positive for large `x`. The form of `arctan x` or
+  // `2 + tanh x` proves no sign, but its limit does.
+  const hasPositiveLimit = (): boolean => {
+    if (!isRealWherever(base, x)) return false;
+    const b = limitAtPosInf(base, x, ce, depth + 1);
+    return b !== undefined && isDefiniteValue(b) && constantSign(b) > 0;
+  };
   if (
     base.isNonNegative === true ||
     base.isPositive === true ||
-    eventuallyPositive(base, x, ce)
+    eventuallyPositive(base, x, ce) ||
+    hasPositiveLimit()
   ) {
     const g = expo.mul(ce.function('Ln', [base]));
     const inner = limitAtPosInf(g, x, ce, depth + 1);
@@ -4075,7 +4086,16 @@ function leadingOrder(
   const op = e.operator;
 
   if (op === 'Add') {
-    const terms = oo(e).map((t) => leadingOrder(t, x, ce, depth + 1));
+    const operands = oo(e);
+    const terms = operands.map((t) => leadingOrder(t, x, ce, depth + 1));
+    // No term changed, and a term is dropped only when a dominant term is
+    // unbounded: the growth comparison below can then only return `e`.
+    // Skipping it saves a nested limit per sum.
+    if (
+      terms.every((t, i) => t.isSame(operands[i])) &&
+      !terms.some((t) => tendsToInfinity(t, x, ce) === true)
+    )
+      return e;
     const dom = dominantTerms(terms, x, ce);
     // Each rewritten term is the original term times `1 + o(1)`. A sum of
     // such terms keeps the leading order of the original sum only when the
@@ -4226,13 +4246,22 @@ const GROWTH_LIMIT_DEPTH = 7;
 let growthCache: Map<string, number | undefined> | undefined;
 
 /**
+ * The comparisons that gave no result, keyed as `growthCache`, with the
+ * `growthNesting` at which they failed. A comparison that failed with this
+ * much recursion room fails again with the same or less room, so it is not
+ * computed again; a shallower caller still tries it.
+ */
+let growthFailures: Map<string, number> | undefined;
+
+/**
  * The log differences `ln|a| − ln|b|` that `logMagnitudeCompareUncached()`
  * built during one `symbolicLimit()` call, with the keys of `growthCache`.
- * A comparison that gives no result in a nested limit is not kept in
- * `growthCache`, so the same pair is compared again. The difference is
- * then the same expression object, and the compiled probes of the
- * difference and of its terms are read from the probe cache, which is keyed
- * by the object (`compiledProbe()`). A new difference for each comparison
+ * A comparison that gives no result in a nested limit is kept in
+ * `growthFailures`, not `growthCache`, so the same pair is not compared again
+ * with the same nesting. The difference is then the same expression object,
+ * and the compiled probes of the difference and of its terms are read from the
+ * probe cache, which is keyed by the object (`compiledProbe()`). A new
+ * difference for each comparison
  * compiled the same probes again (51 compilations for the limit of
  * `ln(ln x)/ln x`).
  */
@@ -4275,11 +4304,23 @@ function logMagnitudeCompare(
       ? undefined
       : `${x}\u0000${JSON.stringify(a.json)}\u0000${JSON.stringify(b.json)}`;
   if (key !== undefined && growthCache!.has(key)) return growthCache!.get(key);
+  if (
+    key !== undefined &&
+    (growthFailures!.get(key) ?? Infinity) <= growthNesting
+  ) {
+    // A remembered failure still costs a comparison, to limit how much further
+    // the search runs than it did without the memory.
+    if (growthBudget !== undefined && growthBudget.left > 0)
+      growthBudget.left -= 1;
+    return undefined;
+  }
   if (growthBudget !== undefined) {
     if (growthBudget.left <= 0) return undefined;
     growthBudget.left -= 1;
   }
   const result = logMagnitudeCompareUncached(a, b, x, ce, key);
+  if (key !== undefined && result === undefined)
+    growthFailures!.set(key, growthNesting);
   // A result found past the nesting limit, or after the budget ran out, can
   // be `undefined` only because of that limit; it is not kept, so that a
   // call with less nesting tries again.
@@ -4363,25 +4404,40 @@ function seriesGrowthCompare(
 ): number | undefined {
   const ratio = a.div(b).simplify();
   if (!ratio.has(x)) return constantSign(ratio) !== 0 ? 0 : undefined;
-  // The series reads a function with jumps at its value at `u = 0`.
-  if (holdsJump(ratio, x)) return undefined;
+  const t = leadingTermAtInfinity(ratio, x, ce);
+  if (t === undefined) return undefined;
+  if (t.p !== 0) return t.p < 0 ? 1 : -1;
+  return t.c.isFinite === true && t.c.is(0) === false ? 0 : undefined;
+}
+
+/**
+ * The leading term `c·x^(−p)` of `e` as x → +∞, from its series with `x = 1/u`
+ * at `u = 0`, or `undefined` when there is no such series.
+ */
+function leadingTermAtInfinity(
+  e: Expression,
+  x: string,
+  ce: ComputeEngine
+): { p: number; c: Expression } | undefined {
+  // The series reads a function with jumps at its value at `u = 0`. The jumps
+  // that remain here are those that `withoutJumpsAtPosInf()` cannot read.
+  if (holdsJump(e, x)) return undefined;
   const u = ['u', 'w', 's', 't', 'q', 'tau', 'xi', 'eta'].find(
-    (name) => name !== x && !ratio.has(name)
+    (name) => name !== x && !e.has(name)
   );
   if (u === undefined) return undefined;
   ce.pushScope();
   try {
     ce.declare(u, 'real');
-    const f = ratio.subs({
+    const f = reflectArctanAtInfinity(e, x, ce).subs({
       [x]: ce.function('Divide', [ce.One, ce.symbol(u)]),
     });
-    const L = laurentData(f, u, ce.Zero, ce, 3);
-    if (!L) return undefined;
-    if (L.v !== 0) return L.v < 0 ? 1 : -1;
-    const c = L.coeff(0).evaluate();
+    const t = leadingTermAbove(f, u, ce.Zero, ce);
+    if (t === undefined) return undefined;
+    const c = t.c.evaluate();
     if (!c.isValid || c.isNaN === true || c.has(u) || c.has(x))
       return undefined;
-    return c.isFinite === true && c.is(0) === false ? 0 : undefined;
+    return { p: t.p, c };
   } finally {
     ce.popScope();
   }
@@ -4561,7 +4617,11 @@ function growthLevel(
       return undefined;
     }
     if (base.has(x) && !expo.has(x)) {
-      if (expo.isNegative === true) return 0; // base^(−k) → 0
+      if (expo.isNegative === true) {
+        if ((growthLevel(base, x, ce, depth + 1) ?? 0) > 0) return 0;
+        const t = leadingTermAtInfinity(base, x, ce);
+        return t === undefined ? undefined : t.p > 0 ? 2 : 0;
+      }
       return growthLevel(base, x, ce, depth + 1); // (ln x)^k→1, (eˣ)^k→3
     }
     return undefined;
@@ -4693,7 +4753,11 @@ function tendsToInfinity(
     if (!expo.has(x)) {
       const bi = tendsToInfinity(base, x, ce);
       if (expo.isPositive === true) return bi;
-      if (expo.isNegative === true) return false;
+      if (expo.isNegative === true) {
+        if (bi === true) return false;
+        const t = leadingTermAtInfinity(base, x, ce);
+        if (t !== undefined) return t.p > 0;
+      }
     }
     if (!base.has(x)) {
       if (base.isGreater?.(ce.One) === true)
@@ -5277,27 +5341,52 @@ function constantTermAtInfinity(
   x: string,
   ce: ComputeEngine
 ): Expression | undefined {
-  // The series reads a function with jumps at its value at `u = 0`. The jumps
-  // that remain here are those that `withoutJumpsAtPosInf()` cannot read.
-  if (holdsJump(e, x)) return undefined;
-  const u = ['u', 'w', 's', 't', 'q', 'tau', 'xi', 'eta'].find(
-    (name) => name !== x && !e.has(name)
-  );
-  if (u === undefined) return undefined;
-  ce.pushScope();
-  try {
-    ce.declare(u, 'real');
-    const f = e.subs({ [x]: ce.function('Divide', [ce.One, ce.symbol(u)]) });
-    const L = laurentData(f, u, ce.Zero, ce, 3);
-    if (!L || L.v < 0) return undefined;
-    if (L.v > 0) return ce.Zero;
-    const c = L.coeff(0).evaluate();
-    if (!c.isValid || c.isNaN === true || c.has(u) || c.has(x))
-      return undefined;
-    return c;
-  } finally {
-    ce.popScope();
+  const t = leadingTermAtInfinity(e, x, ce);
+  if (t === undefined) return undefined;
+  if (t.p > 0) return ce.Zero;
+  if (t.p === 0) return t.c;
+  const sign = constantSign(t.c);
+  if (sign === 0) return undefined;
+  return sign > 0 ? ce.PositiveInfinity : ce.NegativeInfinity;
+}
+
+/**
+ * `e` with each `arctan(v)`, where `v → ±∞` as `x → +∞`, replaced by
+ * `±π/2 − arctan(1/v)`. The two are equal when `v` is real with the sign of
+ * its limit. `arctan` has no series about an infinite argument, and `1/v`
+ * tends to 0, where it has one: `x·(π/2 − arctan x)` becomes
+ * `x·arctan(1/x)`, which tends to 1.
+ *
+ * Also `|v|` replaced by `v` or `−v` where `eventualSignAtInf()` proves the
+ * sign of `v`: the series engines read `|·|` at the point itself, so
+ * `leadingTermAbove()` declines a series that keeps one.
+ */
+function reflectArctanAtInfinity(
+  e: Expression,
+  x: string,
+  ce: ComputeEngine
+): Expression {
+  if (!isFunction(e) || !e.has(x) || !(e.has('Arctan') || e.has('Abs')))
+    return e;
+  // The variable of a binder is not the variable of the limit.
+  if (e.operator === 'Function' || e.operatorDefinition?.scoped) return e;
+  const ops = e.ops.map((op) => reflectArctanAtInfinity(op, x, ce));
+  const f = ops.every((op, i) => op === e.ops[i])
+    ? e
+    : ce.function(e.operator, ops);
+  if (f.operator === 'Abs') {
+    const sign = eventualSignAtInf(o1(f), x, ce);
+    return sign === 0 ? f : sign > 0 ? o1(f) : o1(f).neg();
   }
+  if (f.operator !== 'Arctan' || ops.length !== 1) return f;
+  const v = o1(e);
+  // `√x` is not real for every real `x`, but it is for large `x`.
+  if (!isRealWherever(v, x) && !eventuallyPositive(v, x, ce)) return f;
+  const l = limitAtPosInf(v, x, ce, 0);
+  if (l?.isInfinity !== true) return f;
+  if (l.isPositive !== true && l.isNegative !== true) return f;
+  const end = l.isPositive === true ? ce.Pi.div(2) : ce.Pi.div(-2);
+  return end.sub(ce.function('Arctan', [ce.One.div(o1(f))]));
 }
 
 /**

@@ -49,6 +49,10 @@
 
 ### Resolved Issues
 
+- **Limits at infinity of a product with a factor that tends to 0 are correct.**
+  `x(π/2 − arctan x)²` gave `+∞` and is `0`; `x²·tan(1/x)²` gave `+∞` and is `1`.
+  `x(π/2 − arctan x)` and `arctan(x)^x` now have their limits, `1` and `+∞`. Some
+  limits that rested on a guess, as `x(π/2 − arctan(ln x))²`, stay unevaluated (#728).
 - **`simplify` keeps the value of an exponential of the logarithm of a negative
   number.** `e^(ln(-8)/3)` was `-2`; its value is `1 + 1.73i`. For a base known not
   to be positive, `e^(b ln a)` becomes `a^b` only when `b` is an integer or a
