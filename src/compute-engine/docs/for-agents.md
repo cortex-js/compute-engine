@@ -104,6 +104,8 @@ sym(ce.parse('y')); // ➔ "y"
 ```js
 ce.parse('\\sqrt{2}').evaluate(); // ➔ sqrt(2)
 ce.parse('\\sqrt{2}').N(); // ➔ 1.4142135623730950488
+// N() can round intermediate values. If the result depends on a rounding
+// function or a comparison, use expr.evaluate().N(): only the result is rounded.
 ce.parse('\\sin(\\frac{\\pi}{6})').evaluate(); // ➔ 1/2
 ce.parse('\\sin(1)').evaluate(); // ➔ sin(1)
 ce.parse('\\sin(1)').N().re; // ➔ 0.8414709848078965
