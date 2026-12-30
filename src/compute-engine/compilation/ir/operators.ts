@@ -476,6 +476,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Sigma1',       1,          [[[I], I, 'sigma1']],          { effect: 'may-fail' }),
   row('NextPrime',    1,          [[[R], I, 'nextprime']],       { effect: 'may-fail' }),
   row('NextPrime',    2,          [[[R, I], I, 'nextprimek']],   { effect: 'may-fail' }),
+  row('Ackermann',    2,          [[[I, I], I, 'ackermann']],    { effect: 'may-fail' }),
   row('LucasL',       1,          [[[I], I, 'lucas']],           { effect: 'may-fail' }),
   row('CatalanNumber', 1,         [[[I], I, 'catalan']],         { effect: 'may-fail' }),
   row('Subfactorial', 1,          [[[I], I, 'subfactorial']],    { effect: 'may-fail' }),

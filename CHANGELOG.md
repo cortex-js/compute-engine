@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+### New Features
+
+- **`Ackermann(m, n)`** computes the two-argument Ackermann–Péter function on
+  nonnegative integers. `Ackermann(3, 3)` is 61 and `Ackermann(4, 2)` is the
+  exact 19,729-digit integer `2^65536 - 3`. A larger result is an exact
+  symbolic expression: `Ackermann(4, 3)` is `2 ↑↑ 6 − 3`. It compiles to
+  JavaScript, exactly in the `bigint` mode. Compiled code gives `NaN` where the
+  result is symbolic.
+- **`KnuthUpArrow(a, k, b)`** is Knuth's notation with `k` arrows between `a`
+  and `b`. One arrow is a power, two are a tower of powers. In LaTeX, write
+  `2\uparrow\uparrow 4` or `2\uparrow^{2}4`. `\uparrow` was an unexpected
+  command before. NAND is still `\barwedge`.
+- **`ConwayChain(a, b, k)`** evaluates the chain `a → b → k`, which is
+  `KnuthUpArrow(a, k, b)`: `ConwayChain(2, 4, 2)` is 65,536. `\to` still
+  describes a mapping.
+
 ### Behavior Changes
 
 - A calculus operator applies a function to its named variables. For a

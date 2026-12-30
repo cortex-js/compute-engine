@@ -3201,9 +3201,11 @@ const parseNegate = numberListHandler(
     // as the operand, `Negate(HorizontalSpacing(3))`, whose canonical
     // form is an error, and juxtapose `b` to it.
     parser.skipVisualSpace();
+    // The minus sign applies after an exponentiation, also one written with
+    // up-arrows: `-2\uparrow 3` is `-(2\uparrow 3)`, as `-2^3` is `-(2^3)`.
     const rhs = parser.parseExpression({
       ...terminator,
-      minPrec: EXPONENTIATION_PRECEDENCE + 3,
+      minPrec: EXPONENTIATION_PRECEDENCE - 1,
     });
 
     // If we did not see a valid rhs, this may not be a negate, for example
@@ -3660,6 +3662,41 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       }
       reportSignAfterSign(parser, parser.index - 1);
       return parser.parseExpression({ ...until, minPrec: 400 });
+    },
+  },
+  {
+    name: 'KnuthUpArrow',
+    kind: 'infix',
+    latexTrigger: '\\uparrow',
+    precedence: EXPONENTIATION_PRECEDENCE - 1,
+    associativity: 'right',
+    parse: (parser, lhs, until) => {
+      let count: MathJsonExpression = 1;
+      if (parser.match('^'))
+        count = missingIfEmpty(parser.parseGroup() ?? parser.parseToken());
+      else {
+        while (parser.match('\\uparrow')) count++;
+      }
+      const rhs = parser.parseExpression({
+        ...until,
+        minPrec: EXPONENTIATION_PRECEDENCE - 1,
+      });
+      return ['KnuthUpArrow', lhs, count, missingIfEmpty(rhs)];
+    },
+    serialize: (serializer, expr) => {
+      if (nops(expr) !== 3)
+        return `\\operatorname{KnuthUpArrow}${serializer.wrapArguments(expr)}`;
+      const count = operand(expr, 2);
+      const arrows =
+        count === 1 || count === 2 || count === 3
+          ? '\\uparrow'.repeat(count)
+          : `\\uparrow^{${serializer.serialize(count)}}`;
+      return joinLatex([
+        // Above the precedence of a prefix minus: `(-x)\uparrow 3`.
+        serializer.wrap(operand(expr, 1), EXPONENTIATION_PRECEDENCE + 2),
+        arrows,
+        serializer.wrap(operand(expr, 3), EXPONENTIATION_PRECEDENCE),
+      ]);
     },
   },
   {
