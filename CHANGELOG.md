@@ -8,6 +8,12 @@
   symbolic expression: `Ackermann(4, 3)` is `2 ↑↑ 6 − 3`. It compiles to
   JavaScript, exactly in the `bigint` mode. Compiled code gives `NaN` where the
   result is symbolic.
+- **Half-open intervals with reversed brackets, and a semicolon between the
+  bounds of an interval, are read from LaTeX.** `[0,1[` is
+  `["Interval", 0, ["Open", 1]]` and `]0,1]` is `["Interval", ["Open", 0], 1]`,
+  also with `\left` and `\right`. `]0;1[`, `[0;1)` and `x\in[0;1]` are read as
+  with a comma, whatever the `decimalSeparator`. They were errors. Without a set
+  operator, `[0;1]` is still the list `[[0], [1]]` (#740).
 - **`KnuthUpArrow(a, k, b)`** is Knuth's notation with `k` arrows between `a`
   and `b`. One arrow is a power, two are a tower of powers. In LaTeX, write
   `2\uparrow\uparrow 4` or `2\uparrow^{2}4`. `\uparrow` was an unexpected
@@ -25,6 +31,8 @@
   `nIntegrate` and `nd`. For example, `limit(D(i^3, i), i, 2)` now gives
   12. To approach a constant from one side, pass a function, as in
   `limit(cos, pi, 1)`.
+- In LaTeX, `x\in(0;1)` is membership in the open interval, as `x\in(0,1)` is.
+  It was membership in the tuple `(0, 1)`.
 - `evaluateAt` takes a function. Replace `evaluateAt(n^2 + 1, 3)` with
   `evaluateAt(n => n^2 + 1, 3)`. On a LaTeX evaluation bar, name the
   variable of a formula, as in `\left.x^2\right|_{x=3}`.
@@ -49,6 +57,8 @@
 
 ### Resolved Issues
 
+- **An index before a comma and an interval is read as an index.**
+  `v[1]x, y\in[0,1]` took the `]` of `v[1]` as the start of an open interval.
 - **`N()` of a tower of powers returns at once.** `9^{9^{9^9}}` ran for 7 s, past any
   time limit, and gave an `internal-error`. It now gives `+oo`, and `9^{-9^{9^9}}` gives
   `0`. `(-9)^{9^{9^9}}` threw a `SyntaxError` and now stays a power, because its sign is

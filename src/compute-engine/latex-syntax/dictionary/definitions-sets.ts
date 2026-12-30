@@ -24,60 +24,71 @@ import {
 import {
   BRACE_GROUP_CONNECTIVES,
   colonOverConnectives,
+  semicolonBody,
   tryInferRangeFromElements,
 } from './definitions-core.js';
 import { OPEN_DELIMITER_PREFIX } from '../parse.js';
 import { matchingBracket, operandEnd } from '../lenient-ambiguity.js';
 
 /**
- * Parse the body of an interval expression and create an Interval MathJSON expression.
- *
- * @param body - The parsed body between the delimiters (typically a Delimiter with comma separator)
- * @param openLeft - If true, the left endpoint is open (excluded)
- * @param openRight - If true, the right endpoint is open (excluded)
- * @returns An Interval expression or null if the body doesn't have exactly 2 elements
+ * The two bounds of the body of an interval, `a, b` or `a; b`, or `null` when
+ * the body is anything else. A semicolon is the usual separator where the
+ * decimal separator is a comma. The body is a `Delimiter` of a `Sequence`,
+ * inside its parentheses (`(;)`) or not (`;`).
  */
-function parseIntervalBody(
-  body: MathJsonExpression,
-  openLeft: boolean,
-  openRight: boolean
-): MathJsonExpression | null {
-  // Handle empty body
-  if (isEmptySequence(body)) return null;
-
-  // Extract the two endpoints from the body
-  // The body is typically a Delimiter with a comma separator: ["Delimiter", ["Sequence", a, b], ","]
-  // or just a Sequence: ["Sequence", a, b]
-  let elements: MathJsonExpression[];
-
-  const h = operator(body);
-  if (h === 'Delimiter') {
-    const delim = stringValue(operand(body, 2));
-    // Must be comma-separated
-    if (delim !== ',' && delim !== '(,)' && delim !== '[,]') return null;
-    const inner = operand(body, 1);
-    if (operator(inner) === 'Sequence') {
-      elements = [...operands(inner)];
-    } else {
-      elements = inner ? [inner] : [];
-    }
-  } else if (h === 'Sequence') {
-    elements = [...operands(body)];
-  } else {
-    // Single element - not valid for interval
-    return null;
+function intervalBodyBounds(
+  body: MathJsonExpression | null
+): [MathJsonExpression, MathJsonExpression] | null {
+  if (operator(body) === 'Delimiter') {
+    const separator = stringValue(operand(body, 2)) ?? '';
+    if (![',', '(,)', '[,]', '()', ';', '(;)'].includes(separator)) return null;
+    body = operand(body, 1);
   }
+  if (operator(body) !== 'Sequence' || nops(body!) !== 2) return null;
+  const [lower, upper] = operands(body);
+  // `0,5; 1` has three values.
+  for (const bound of [lower, upper])
+    if (
+      operator(bound) === 'Delimiter' &&
+      stringValue(operand(bound, 2)) === ','
+    )
+      return null;
+  return [lower, upper];
+}
 
-  // Intervals must have exactly two endpoints
-  if (elements.length !== 2) return null;
+/** The parse handler of an interval whose delimiters are not ambiguous. */
+function parseInterval(openLower: boolean, openUpper: boolean) {
+  return (
+    _parser: Parser,
+    body: MathJsonExpression
+  ): MathJsonExpression | null => {
+    const bounds = intervalBodyBounds(body);
+    if (bounds === null) return null;
+    const [lower, upper] = bounds;
+    return [
+      'Interval',
+      openLower ? ['Open', lower] : lower,
+      openUpper ? ['Open', upper] : upper,
+    ];
+  };
+}
 
-  const [lower, upper] = elements;
-
-  // Build the Interval expression with Open wrappers for open endpoints
-  const lowerExpr: MathJsonExpression = openLeft ? ['Open', lower] : lower;
-  const upperExpr: MathJsonExpression = openRight ? ['Open', upper] : upper;
-
-  return ['Interval', lowerExpr, upperExpr];
+/** The matchfix entries of an interval, one for each spelling of its
+ * delimiters. */
+function intervalEntries(
+  openTriggers: string[],
+  closeTriggers: string[],
+  openLower: boolean,
+  openUpper: boolean
+): LatexDictionary {
+  return openTriggers.flatMap((open) =>
+    closeTriggers.map((close) => ({
+      kind: 'matchfix' as const,
+      openTrigger: [open],
+      closeTrigger: [close],
+      parse: parseInterval(openLower, openUpper),
+    }))
+  );
 }
 
 /**
@@ -90,7 +101,7 @@ function parseIntervalBody(
  * MathJSON `["List", a, b]` (or an Epsil `[a, b]` literal) is a two-element
  * collection, never an interval — set operations on it use collection
  * semantics (e.g. `Intersection([1,2], [2,3])` → `Set(2)`). Unambiguous
- * interval notations (`[a, b)`, `]a, b[`, …) have dedicated matchfix entries.
+ * interval notations (`[a, b)`, `]a, b]`, …) have dedicated matchfix entries.
  */
 function parsedIntervalOperand(
   expr: MathJsonExpression | null
@@ -100,9 +111,14 @@ function parsedIntervalOperand(
   // `[a, b]` — a bracket pair, parsed as a 2-element List. A function
   // literal is never the bound of an interval, so a pair with one stays a
   // list: `\prod_{q\in [a\mapsto a+1, a\mapsto 2a]}q(3)` iterates over the
-  // two functions.
+  // two functions. `[a; b]` is parsed as a matrix: read its body.
   if (operator(expr) === 'List' && nops(expr) === 2) {
-    const [lower, upper] = [operand(expr, 1)!, operand(expr, 2)!];
+    const rows = semicolonBody(expr);
+    const bounds = rows
+      ? intervalBodyBounds(rows)
+      : [operand(expr, 1)!, operand(expr, 2)!];
+    if (bounds === null) return expr;
+    const [lower, upper] = bounds;
     if (operator(lower) === 'Function' || operator(upper) === 'Function')
       return expr;
     return ['Interval', lower, upper];
@@ -110,15 +126,11 @@ function parsedIntervalOperand(
 
   // `(a, b)` — a parenthesized pair, parsed as a Delimiter sequence
   if (operator(expr) === 'Delimiter') {
-    const delim = stringValue(operand(expr, 2)) ?? '(,)';
-    if (delim !== ',' && delim !== '(,)' && delim !== '()') return expr;
-    const body = operand(expr, 1);
-    if (operator(body) === 'Sequence' && nops(body!) === 2)
-      return [
-        'Interval',
-        ['Open', operand(body!, 1)!],
-        ['Open', operand(body!, 2)!],
-      ];
+    const bounds = intervalBodyBounds(
+      operand(expr, 2) === null ? operand(expr, 1) : expr
+    );
+    if (bounds !== null)
+      return ['Interval', ['Open', bounds[0]], ['Open', bounds[1]]];
   }
 
   return expr;
@@ -315,8 +327,8 @@ function serializeIntervalBrackets(
   const { lower, upper, openLower, openUpper } = intervalBounds(expr);
   // With the `openIntervalStyle` option `'reversed-brackets'`, an open
   // interval is written with reversed brackets, `\rbrack a, b\lbrack`. A
-  // half-open interval keeps a parenthesis: `\lbrack a, b\lbrack` would be
-  // read as the start of a list (`\lbrack0, 1\lbrack\cup\rbrack2, 3\rbrack`).
+  // half-open interval keeps a parenthesis, which reads back whatever follows
+  // it: `\lbrack a, b\lbrack-1\rbrack` is a list that ends with an index.
   const reversed =
     openLower &&
     openUpper &&
@@ -1364,113 +1376,20 @@ export const DEFINITIONS_SETS: LatexDictionary = [
     serialize: serializeSet,
   },
 
-  //
-  // Interval Parsing - Half-open intervals with mismatched brackets
-  //
-  // These matchfix entries handle interval notations where the opening and closing
-  // delimiters differ, indicating open vs closed endpoints.
-  //
-
-  // [a, b) - Closed-open interval (American notation)
-  {
-    kind: 'matchfix',
-    openTrigger: ['['],
-    closeTrigger: [')'],
-    parse: (
-      _parser: Parser,
-      body: MathJsonExpression
-    ): MathJsonExpression | null => parseIntervalBody(body, false, true),
-  },
-  {
-    kind: 'matchfix',
-    openTrigger: ['\\lbrack'],
-    closeTrigger: ['\\rparen'],
-    parse: (
-      _parser: Parser,
-      body: MathJsonExpression
-    ): MathJsonExpression | null => parseIntervalBody(body, false, true),
-  },
-  {
-    kind: 'matchfix',
-    openTrigger: ['\\lbrack'],
-    closeTrigger: [')'],
-    parse: (
-      _parser: Parser,
-      body: MathJsonExpression
-    ): MathJsonExpression | null => parseIntervalBody(body, false, true),
-  },
-  {
-    kind: 'matchfix',
-    openTrigger: ['['],
-    closeTrigger: ['\\rparen'],
-    parse: (
-      _parser: Parser,
-      body: MathJsonExpression
-    ): MathJsonExpression | null => parseIntervalBody(body, false, true),
-  },
-
-  // (a, b] - Open-closed interval (American notation)
-  {
-    kind: 'matchfix',
-    openTrigger: ['('],
-    closeTrigger: [']'],
-    parse: (
-      _parser: Parser,
-      body: MathJsonExpression
-    ): MathJsonExpression | null => parseIntervalBody(body, true, false),
-  },
-  {
-    kind: 'matchfix',
-    openTrigger: ['\\lparen'],
-    closeTrigger: ['\\rbrack'],
-    parse: (
-      _parser: Parser,
-      body: MathJsonExpression
-    ): MathJsonExpression | null => parseIntervalBody(body, true, false),
-  },
-  {
-    kind: 'matchfix',
-    openTrigger: ['\\lparen'],
-    closeTrigger: [']'],
-    parse: (
-      _parser: Parser,
-      body: MathJsonExpression
-    ): MathJsonExpression | null => parseIntervalBody(body, true, false),
-  },
-  {
-    kind: 'matchfix',
-    openTrigger: ['('],
-    closeTrigger: ['\\rbrack'],
-    parse: (
-      _parser: Parser,
-      body: MathJsonExpression
-    ): MathJsonExpression | null => parseIntervalBody(body, true, false),
-  },
-
-  // ]a, b[ - Open interval (ISO/European reversed bracket notation)
-  {
-    kind: 'matchfix',
-    openTrigger: [']'],
-    closeTrigger: ['['],
-    parse: (
-      _parser: Parser,
-      body: MathJsonExpression
-    ): MathJsonExpression | null => parseIntervalBody(body, true, true),
-  },
-  {
-    kind: 'matchfix',
-    openTrigger: ['\\rbrack'],
-    closeTrigger: ['\\lbrack'],
-    parse: (
-      _parser: Parser,
-      body: MathJsonExpression
-    ): MathJsonExpression | null => parseIntervalBody(body, true, true),
-  },
-
-  // Note: ISO notation ]a, b] (open-closed) and [a, b[ (closed-open) are NOT
-  // supported with plain brackets because they conflict with nested list parsing.
-  // Use the American notation (a, b] and [a, b) instead, or use explicit
-  // commands like \rbrack a, b \rbrack which are unambiguous.
+  // The interval notations whose delimiters are not those of a list or of a
+  // tuple: `[a, b)` and `(a, b]`, and the ISO 80000-2 notation with reversed
+  // brackets, `[a, b[`, `]a, b]` and `]a, b[`. The parser finds the closing
+  // bracket of the reversed ones (`reversedIntervalEnd()` in `parse.ts`).
+  ...intervalEntries(['[', '\\lbrack'], [')', '\\rparen'], false, true),
+  ...intervalEntries(['(', '\\lparen'], [']', '\\rbrack'], true, false),
+  // Both brackets have the same spelling: the `]` in
+  // `\lbrack v[1]w, u\rbrack` closes an index.
+  ...intervalEntries(['['], ['['], false, true),
+  ...intervalEntries(['\\lbrack'], ['\\lbrack'], false, true),
+  ...intervalEntries([']'], [']'], true, false),
+  ...intervalEntries(['\\rbrack'], ['\\rbrack'], true, false),
+  ...intervalEntries([']'], ['['], true, true),
+  ...intervalEntries(['\\rbrack'], ['\\lbrack'], true, true),
   {
     name: 'Multiple',
     serialize: serializeSet,

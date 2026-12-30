@@ -723,8 +723,8 @@ describe('CE-2512 GROUP C', () => {
     expect(writes(open)).toBe('\\rbrack a, b\\lbrack');
     expect(writes(['Element', 'x', open])).toBe('x\\in\\lparen a, b\\rparen');
     const reversed = { openIntervalStyle: 'reversed-brackets' } as const;
-    // Only an open interval has reversed brackets: `\lbrack a, b\lbrack`
-    // would read as the start of a list.
+    // Only an open interval has reversed brackets: a half-open interval keeps
+    // a parenthesis, which reads back whatever follows it.
     expect(writes(halfOpen, reversed)).toBe('\\lparen a, b\\rbrack');
     expect(writes(rightOpen, reversed)).toBe('\\lbrack a, b\\rparen');
     expect(writes(open, reversed)).toBe('\\rbrack a, b\\lbrack');

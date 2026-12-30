@@ -1165,12 +1165,6 @@ export interface Parser {
   /** @internal A retained application-shaped juxtaposition, before policy resolution. */
   _isApplicationCandidate?(expr: MathJsonExpression): boolean;
 
-  /** @internal Whether the parser is in the body of a reversed interval
-   * (`\rbrack a, b\lbrack`) and the next token (after spaces) is an infix
-   * operator that is not also a prefix operator (`\cup`, `\land`), so that
-   * an expression cannot start with it. The index is not moved. */
-  _atInfixInReversedInterval?(): boolean;
-
   /** @internal In non-strict mode, read the signed exponent after `^-` or
    * `^+` (`e^-x` is `Power(e, Negate(x))`). Called by the postfix entries
    * triggered by these tokens, with the index after the sign. Returns `null`

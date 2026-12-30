@@ -818,6 +818,21 @@ function parseBareOperatorElement(
  */
 const EMPTY_SEGMENTS = new WeakMap<object, ReadonlySet<number>>();
 
+/**
+ * The body of a `List` that was written with semicolons. `[0; 1]` is the
+ * matrix `[[0], [1]]`, but a set operator reads it as an interval, and it does
+ * not read the list of lists `[[0], [1]]` as one. The record is keyed by the
+ * list itself, as in `EMPTY_SEGMENTS`.
+ */
+const SEMICOLON_BODIES = new WeakMap<object, MathJsonExpression>();
+
+/** The `;`-separated body that this `List` was read from, if any. */
+export function semicolonBody(
+  expr: MathJsonExpression
+): MathJsonExpression | undefined {
+  return typeof expr === 'object' ? SEMICOLON_BODIES.get(expr) : undefined;
+}
+
 /** Is operand `index` (the first operand is `1`) of this `Sequence` an empty
  * segment of a `;` list, not an authored expression? `false` for a
  * `Sequence` that the `;` parselet did not build. */
@@ -5732,7 +5747,7 @@ export function parseBrackets(
       // recursive call cannot tell them apart: the authored mark of the
       // parser is for the whole bracket body, not for one row.
       const rows = operand(body, 1);
-      return [
+      const list: MathJsonExpression = [
         'List',
         ...(operands(rows) ?? []).map((x, i) =>
           x === 'Nothing' && !isEmptySegment(rows, i + 1)
@@ -5740,6 +5755,8 @@ export function parseBrackets(
             : parseBrackets(parser, x)
         ),
       ];
+      SEMICOLON_BODIES.set(list, body);
+      return list;
     }
     if (delim === ',' || delim === '.,.') {
       body = operand(body, 1);
@@ -9169,14 +9186,6 @@ function parseAt(
       !parser._isApplicationCandidate?.(lhs) &&
       !isFunctionApplication(lhs)
     )
-      return null;
-
-    // In the body of a reversed interval, a bracket followed by an infix
-    // operator is not an index: in `\rbrack a, b\lbrack\cup\rbrack a, b\lbrack`,
-    // `b\lbrack\cup\rbrack` is the end of one interval and the start of the
-    // next. Decline, so that the parser tries that reading. Anywhere else, a
-    // malformed index is read as an index with an error in it (`v[\cdot]`).
-    if (close.length > 0 && parser._atInfixInReversedInterval?.() === true)
       return null;
 
     let rhs: MathJsonExpression | null = null;

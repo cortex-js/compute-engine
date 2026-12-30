@@ -1,3 +1,4 @@
+import { ComputeEngine } from '../../../src/compute-engine';
 import { latex, engine as ce } from '../../utils';
 
 function parse(s) {
@@ -1145,4 +1146,149 @@ describe('A SPACING COMMAND AFTER A SET OPERATOR IS NOT ITS OPERAND', () => {
     test(`${src} parses as ${JSON.stringify(json)}`, () => {
       expect(ce.parse(src).json).toEqual(json);
     });
+});
+
+describe('INTERVALS WITH REVERSED BRACKETS AND SEMICOLONS (#740)', () => {
+  const closedOpen = (a: any, b: any) => ['Interval', a, ['Open', b]];
+  const openClosed = (a: any, b: any) => ['Interval', ['Open', a], b];
+  const open = (a: any, b: any) => ['Interval', ['Open', a], ['Open', b]];
+
+  const check = (cases: [string, any][], decimalSeparator: '.' | '{,}') => {
+    const ce = new ComputeEngine();
+    ce.latexOptions = { ...ce.latexOptions, decimalSeparator };
+    for (const [latex, json] of cases)
+      expect([latex, ce.parse(latex).json]).toEqual([latex, json]);
+  };
+
+  test('a half-open interval', () =>
+    check(
+      [
+        ['[0,1[', closedOpen(0, 1)],
+        [']0,1]', openClosed(0, 1)],
+        ['\\left[0,1\\right[', closedOpen(0, 1)],
+        ['\\left]0,1\\right]', openClosed(0, 1)],
+        ['\\bigl[0,1\\bigr[', closedOpen(0, 1)],
+        ['\\mathopen{]}0,1\\mathclose{]}', openClosed(0, 1)],
+        ['\\lbrack0,1\\lbrack', closedOpen(0, 1)],
+        ['\\rbrack0,1\\rbrack', openClosed(0, 1)],
+        [']-\\infty,0]', openClosed('NegativeInfinity', 0)],
+        ['x\\in[0,1[', ['Element', 'x', closedOpen(0, 1)]],
+        ['x\\in]0,1]', ['Element', 'x', openClosed(0, 1)]],
+      ],
+      '.'
+    ));
+
+  test('an operator or a delimiter after the closing bracket', () =>
+    check(
+      [
+        ['[0,1[\\cup]2,3]', ['Union', closedOpen(0, 1), openClosed(2, 3)]],
+        ['[0,1[\\cup[2,3[', ['Union', closedOpen(0, 1), closedOpen(2, 3)]],
+        [']0,1]\\cup]2,3]', ['Union', openClosed(0, 1), openClosed(2, 3)]],
+        [']0,1[\\cup]2,3]', ['Union', open(0, 1), openClosed(2, 3)]],
+        [
+          '\\left[0,1\\right[\\cup\\left]2,3\\right]',
+          ['Union', closedOpen(0, 1), openClosed(2, 3)],
+        ],
+        [
+          '[a,b[\\cap]c,d]',
+          ['Intersection', closedOpen('a', 'b'), openClosed('c', 'd')],
+        ],
+        [
+          '\\left[0,1\\right[\\cup]2,3]',
+          ['Union', closedOpen(0, 1), openClosed(2, 3)],
+        ],
+        ['([0,1[,]2,3])', ['Tuple', closedOpen(0, 1), openClosed(2, 3)]],
+        ['[[0,1[,2]', ['List', closedOpen(0, 1), 2]],
+        ['\\lbrack ]0,1[,2\\rbrack', ['List', open(0, 1), 2]],
+        ['\\lbrack 2,]0,1[\\rbrack', ['List', 2, open(0, 1)]],
+        ['\\left[2,]0,1]\\right]', ['List', 2, openClosed(0, 1)]],
+      ],
+      '.'
+    ));
+
+  test('an index in a bound', () =>
+    check(
+      [
+        ['[v[1],v[2][', closedOpen(['At', 'v', 1], ['At', 'v', 2])],
+        [']v[1],v[2]]', openClosed(['At', 'v', 1], ['At', 'v', 2])],
+        [']\\min\\{0,a\\},1]', openClosed(['Min', ['Set', 0, 'a']], 1)],
+        [']v[1],v[2][', open(['At', 'v', 1], ['At', 'v', 2])],
+        [']v[1]w,u]', openClosed(['Multiply', 'w', ['At', 'v', 1]], 'u')],
+      ],
+      '.'
+    ));
+
+  test('lists and indexes keep their reading', () =>
+    check(
+      [
+        ['[0,1]', ['List', 0, 1]],
+        ['[[0,1],[2,3]]', ['List', ['List', 0, 1], ['List', 2, 3]]],
+        ['[a,b[c]]', ['List', 'a', ['At', 'b', 'c']]],
+        ['[a,b[-1]]', ['List', 'a', ['At', 'b', -1]]],
+        ['[1,2[3,4]]', ['List', 1, ['Multiply', 2, ['List', 3, 4]]]],
+        ['[v[1]w,u]', ['List', ['Multiply', 'w', ['At', 'v', 1]], 'u']],
+        [
+          '\\lbrack v[1]w,u\\rbrack',
+          ['List', ['Multiply', 'w', ['At', 'v', 1]], 'u'],
+        ],
+        [
+          'v[1]x,y\\in]0,1]',
+          [
+            'Tuple',
+            ['Multiply', 'x', ['At', 'v', 1]],
+            ['Element', 'y', openClosed(0, 1)],
+          ],
+        ],
+        ['[a,x\\in[1,2)]', ['List', 'a', ['Element', 'x', closedOpen(1, 2)]]],
+        ['[1,2;3,4]', ['List', ['List', 1, 2], ['List', 3, 4]]],
+        ['[0;1]', ['List', ['List', 0], ['List', 1]]],
+        ['(0;1)', ['Tuple', 0, 1]],
+      ],
+      '.'
+    ));
+
+  test.each(['.', '{,}'] as const)(
+    'a semicolon between the bounds, decimal separator %s',
+    (separator) =>
+      check(
+        [
+          [']0;1[', open(0, 1)],
+          ['[0;1[', closedOpen(0, 1)],
+          [']0;1]', openClosed(0, 1)],
+          ['[0;1)', closedOpen(0, 1)],
+          ['(0;1]', openClosed(0, 1)],
+          ['x\\in[0;1]', ['Element', 'x', ['Interval', 0, 1]]],
+          ['x\\in(0;1)', ['Element', 'x', open(0, 1)]],
+          [
+            '[0;1]\\cup[2;3]',
+            ['Union', ['Interval', 0, 1], ['Interval', 2, 3]],
+          ],
+        ],
+        separator
+      )
+  );
+
+  test('a decimal comma in a bound', () =>
+    check(
+      [
+        [']0{,}5;1[', open(0.5, 1)],
+        ['x\\in[0{,}5;1]', ['Element', 'x', ['Interval', 0.5, 1]]],
+        ['[0{,}5,1{,}5[', closedOpen(0.5, 1.5)],
+      ],
+      '{,}'
+    ));
+
+  test('three values are not an interval', () => {
+    const ce = new ComputeEngine();
+    for (const latex of [']0,5;1[', '[0,5;1)', ']0;1;2]', '[0,1,2['])
+      expect([latex, ce.parse(latex).isValid]).toEqual([latex, false]);
+  });
+
+  // A pair of one-element lists is not the pair of bounds `[0;1]`.
+  test('a list of lists is not a pair of bounds', () => {
+    const ce = new ComputeEngine();
+    expect(ce.parse('x\\in[[0],[1]]').json).not.toEqual(
+      ce.parse('x\\in[0;1]').json
+    );
+  });
 });
