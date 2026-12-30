@@ -357,9 +357,17 @@ export function exceedsSurplusArity(
   count: number
 ): boolean {
   if (!def.broadcastExemptions.includes('surplus-operands')) return false;
-  const sig = def.signature.type;
-  if (typeof sig === 'string' || sig.kind !== 'signature') return false;
-  return count > arityBounds(sig).max;
+  return count > maxOperandCount(def.signature.type);
+}
+
+/**
+ * The largest number of operands that a call of an operator with the
+ * signature `type` admits: `Infinity` for a variadic signature, and for a
+ * type that is not one signature.
+ */
+export function maxOperandCount(type: Type): number {
+  if (typeof type === 'string' || type.kind !== 'signature') return Infinity;
+  return arityBounds(type).max;
 }
 
 /**

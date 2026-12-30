@@ -9377,9 +9377,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (!isFunction(a) || a.nops !== 1) return false;
         return a.ops[0].isSame(b);
       },
-      // A `Hold` with extra operands stays as it is: rebuilding it from its
-      // first operand would turn the not-valid `Hold(x, 1)` into the valid
-      // `Hold(x)`, and the error would be lost.
+      // An extra operand marked as an error is the value of the call before
+      // this handler runs. One that is not marked leaves the `Hold` as it is:
+      // rebuilding it from its first operand would drop the extra operand.
       evaluate: (ops, options) => {
         if (ops.length !== 1) return undefined;
         if (options.expression && isConstructedQuotation(options.expression))

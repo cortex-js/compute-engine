@@ -64,6 +64,15 @@
 
 ### Resolved Issues
 
+- **A surplus operand is an error for `Expand`, `ExpandAll`,
+  `PiecewiseExpand`, `Together`, `Distribute`, `Factor`, `Simplify`, `Pipe`,
+  `Hold` and `Declare`** (CE-5538). The operand was marked as an error in the
+  call, but `evaluate()` did not give that error: `PiecewiseExpand(Abs(x), x > 0)` gave the
+  same value as `PiecewiseExpand(Abs(x))`, and `Declare` with too many operands
+  declared the variable. These calls now evaluate to the `unexpected-argument`
+  error, as `Sin(x, 1)` does. To use an assumption with `PiecewiseExpand`, call
+  `ce.assume()`.
+
 - **An index before a comma and an interval is read as an index.**
   `v[1]x, y\in[0,1]` took the `]` of `v[1]` as the start of an open interval.
 - **`N()` of a tower of powers returns at once.** `9^{9^{9^9}}` ran for 7 s, past any

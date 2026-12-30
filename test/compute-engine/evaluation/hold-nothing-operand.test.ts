@@ -231,7 +231,8 @@ describe('Hold reports an extra operand', () => {
 });
 
 /**
- * A `Hold` with an extra operand stays not valid through `evaluate()`,
+ * A `Hold` with an extra operand is not valid, and neither is its value under
+ * `evaluate()` (the error of the extra operand). It stays not valid through
  * equality and the structural rebind. Its handlers read only the first
  * operand, so `Hold(x, 1).evaluate()` was the valid `Hold(x)`, and
  * `Hold(x, 1)` was equal to `Hold(x)`.
@@ -242,13 +243,14 @@ describe('a Hold with an extra operand stays not valid', () => {
     ce = new ComputeEngine();
   });
 
-  test('evaluate() keeps the error', () => {
+  test('evaluate() gives the error of the extra operand', () => {
     const e = ce.box(['Hold', 'x', 1]).evaluate();
     expect(e.isValid).toBe(false);
     expect(e.json).toEqual([
-      'Hold',
-      'x',
-      ['Error', "'unexpected-argument'", "'1'"],
+      'Error',
+      "'unexpected-argument'",
+      "'1'",
+      ['ErrorTrace', ['ErrorFrame', "'Hold'", 2]],
     ]);
   });
 

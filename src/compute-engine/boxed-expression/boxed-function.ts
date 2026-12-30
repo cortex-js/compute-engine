@@ -419,6 +419,7 @@ import {
 import {
   armHasValueParam,
   exceedsSurplusArity,
+  maxOperandCount,
   instantiateArms,
   type OverloadResolution,
   overloadArms,
@@ -10436,7 +10437,8 @@ export class BoxedFunction
    *   deliberately NOT an application: it stays inert until rung 3, which is
    *   also what keeps `x |> f` ≡ `f(x)` for every callee.
    * - **Observers** (`inspectsErrors`): the handler runs — `Match` decides on
-   *   an error subject, `Type`/`IsError` report on it.
+   *   an error subject, `Type`/`IsError` report on it. The error of a
+   *   surplus operand, past the declared ones, bubbles.
    * - **Rung 3, every other operator**: bubble as well (`err + 1` → err,
    *   `Sin(err)` → err) — error is the absorbing element of strict evaluation,
    *   and the bubbled value carries a breadcrumb of the frames it passed
@@ -10491,7 +10493,13 @@ export class BoxedFunction
       if (err !== undefined) return err;
     }
 
-    if (isOperatorDef(def) && def.operator.inspectsErrors) return undefined;
+    // An observer inspects the errors of its declared operands. A surplus
+    // operand is not one of them, and the handler does not read it: its error
+    // is the value of the call, as for any other operator.
+    if (isOperatorDef(def) && def.operator.inspectsErrors)
+      return this._firstOperandError(
+        maxOperandCount(def.operator.signature.type)
+      );
 
     // Rung 4: an operator that SELECTS among its operands propagates only
     // what it demands, so absorption is DEFERRED past its handler rather
@@ -10693,10 +10701,11 @@ export class BoxedFunction
     return defersErrorAbsorption(this);
   }
 
-  /** The error carried by the first operand that is — or embeds — one, with
-   * this node pushed onto its breadcrumb (§2a). */
-  private _firstOperandError(): Expression | undefined {
-    for (let i = 0; i < this._ops.length; i++) {
+  /** The error carried by the first operand, from the 0-based position `from`,
+   * that is — or embeds — one, with this node pushed onto its breadcrumb
+   * (§2a). */
+  private _firstOperandError(from = 0): Expression | undefined {
+    for (let i = from; i < this._ops.length; i++) {
       const err = errorValue(this._ops[i], {
         operator: this._operator,
         index: i + 1,

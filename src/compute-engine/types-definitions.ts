@@ -3386,6 +3386,9 @@ export type OperatorDefinitionFlags = {
    * carries an error, which is what stops an error at the first strict
    * consumer.
    *
+   * Only the operands that the signature declares are inspected. The error of
+   * a surplus operand is the value of the call.
+   *
    * **Default**: `false`
    */
   inspectsErrors: boolean;

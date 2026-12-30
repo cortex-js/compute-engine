@@ -1044,7 +1044,10 @@ The cases that do not absorb are the first three exits of `_invalidValue()`
 - **Observers** — operators flagged `inspectsErrors` run their handler on
   error operands instead of bubbling: `IsError(err) → True`, `Type(err)`
   reports `error`, and `Match` can dispatch on an error subject. Surface
-  `match` is the sanctioned recovery boundary in Epsil.
+  `match` is the sanctioned recovery boundary in Epsil. An observer inspects
+  its declared operands only: the error of a surplus operand is the value of
+  the call, as for any other operator (`Expand(x, 1)` is an
+  `unexpected-argument` error).
 - **A constructor stores its operands.** A `List`, `Tuple`, `Set` or dictionary
   literal keeps a failed part in place, so `[1, err, 3]` stays a length-3
   iterable list.

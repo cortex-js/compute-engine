@@ -880,6 +880,50 @@ describe('ERROR PROPAGATION — rung 3: the §8a route-divergence residue is clo
     expect(ce.box(['Pipe', BAD, 'Simplify']).evaluate().toString()).toBe(bare);
   });
 
+  // An operator that inspects errors inspects those of its declared operands.
+  // A surplus operand is not one: its error is the value of the call, as it is
+  // for `Sin` (CE-5538).
+  test.each<[string, MathJsonExpression[], number]>([
+    ['Expand', [['Multiply', 2, ['Add', 'x', 1]], 'x'], 2],
+    ['ExpandAll', ['x', 1], 2],
+    ['PiecewiseExpand', [['Abs', 'x'], ['Greater', 'x', 0]], 2],
+    ['Together', ['x', 1], 2],
+    ['Distribute', ['x', 1], 2],
+    ['Factor', ['x', 'x', 1, 5], 4],
+    ['Simplify', ['x', ['Greater', 'x', 0], 7], 3],
+    ['Pipe', ['x', 'Sin', 'Cos'], 3],
+    ['Sin', ['x', 1], 2],
+  ])('`%s` gives the error of a surplus operand', async (op, ops, index) => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    const call = ce.box([op, ...ops] as MathJsonExpression);
+    for (const value of [
+      call.evaluate(),
+      call.N(),
+      await call.evaluateAsync(),
+    ]) {
+      expect(value.operator).toBe('Error');
+      expect(value.op1.string).toBe('unexpected-argument');
+      expect(JSON.stringify(value.json)).toContain(
+        `["ErrorFrame","'${op}'",${index}]`
+      );
+    }
+  });
+
+  test('`Declare` with a surplus operand declares nothing', () => {
+    const ce = new ComputeEngine();
+    const call = ce.box([
+      'Declare',
+      'q',
+      { str: 'integer' },
+      1,
+      ['Dictionary'],
+      9,
+    ]);
+    expect(call.evaluate().operator).toBe('Error');
+    expect(ce.box('q').evaluate().toString()).toBe('q');
+  });
+
   test('`Hold` holds a failed expression on both routes', () => {
     expect(ce.box(['Hold', BAD]).evaluate().operator).toBe('Hold');
     expect(ce.box(['Pipe', BAD, 'Hold']).evaluate().operator).toBe('Hold');
