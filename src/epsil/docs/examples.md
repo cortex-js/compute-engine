@@ -8,22 +8,26 @@ date: Last Modified
 ---
 # Examples
 
-Pick a problem or browse the programs by language feature below.
-Each program stands on its own. Use **Open in playground** on a code
-block to change the inputs and run it.
+Explore a language feature here, follow a worked problem in the
+[Cookbook](/cookbook/) or try the [Exercises](/exercises/) with hints
+and automatic checks. Each program stands on its own. Use **Open in
+playground** to change the inputs and run it.
 
 ## Find an example
 
-| Topic | Try a [cookbook recipe](/cookbook/) | Explore the technique |
-| --- | --- | --- |
-| Physics | [Find when a ball reaches its peak](/cookbook/#peak) | [Derivatives and integrals](#calculus) |
-| Measurements | [Propagate uncertainty through an area calculation](/cookbook/#uncertainty) | [Units and measurements](#units-and-measurements) |
-| Statistics | [Fit a curve to experimental data](/cookbook/#curve-fit) | [Work with collections](#collections) |
-| Finance | [Compare two pricing plans](/cookbook/#break-even) | [Solve equations](#exact-and-symbolic-computation) |
-| Geometry | [Find the area of a triangle from its vertices](/cookbook/#triangle) | [Vector products](#linear-algebra) |
-| Number theory | [Find twin primes](/cookbook/#twin-primes) | [Work with integers](#integers-and-number-theory) |
-| Simulation | [Estimate the odds of rolling a seven](/cookbook/#dice) | [Monte Carlo methods](#numeric-methods) |
+| Topic | Example | Cookbook | Exercise |
+| --- | --- | --- | --- |
+| Arithmetic | [Exact fractions](#exact-and-symbolic-computation) | [Compound interest](/cookbook/#compound-interest) | [Share a pizza](/exercises/#fractions) |
+| Measurements | [Units](#units-and-measurements) | [Convert a speed](/cookbook/#speed) | [Speed of light](/exercises/#light) |
+| Collections | [Comprehensions](#iteration-and-accumulation) | [Pascal’s triangle](/cookbook/#pascal) | [Ten squares](/exercises/#squares) |
+| Statistics | [Selection and summaries](#collections) | [Calibrate a sensor](/cookbook/#calibration) | [Clean the readings](/exercises/#sensors) |
+| Number theory | [Integers](#integers-and-number-theory) | [Twin primes](/cookbook/#twin-primes) | [Prime squares](/exercises/#prime-squares) · [Prime search](/exercises/#prime-search) |
+| Physics | [Calculus](#calculus) | [Fit a trajectory](/cookbook/#curve-fit) | [Catch the peak](/exercises/#peak) |
+| Probability | [Monte Carlo methods](#numeric-methods) | [Roll two dice](/cookbook/#dice) | [Three sixes](/exercises/#dice) · [Test the prediction](/exercises/#simulation) |
 
+For more worked problems, [compare pricing plans](/cookbook/#break-even),
+[find a triangle's area](/cookbook/#triangle) or
+[propagate uncertainty](/cookbook/#uncertainty).
 For text and structured data, try [counting words](#strings),
 [building a frequency table](#dictionaries) or
 [parsing JSON](#a-complete-program-parsing-json).
