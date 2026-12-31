@@ -5487,8 +5487,13 @@ throws `SettleResult` and the program is lowered again with the elements on the
 complex lane, against which the body is checked (CE-5504). An inferred point
 or list of points can take the complex lane of its body in this mode. The
 inferred dimensions still apply, and no recursive call can have assumed a
-different lane (CE-5540). A run-time length of the result is a value of the
-body: the call has two results, the length and then
+different lane (CE-5540). A declared positional numeric tuple can take the
+complex lane on JavaScript when each coordinate fits its declared type.
+`tupleProofs` supplies the original real or integer type of a widened
+coordinate. Without that proof the check uses `complex`.
+
+A run-time length of the result is a value of the body: the call has two
+results, the length and then
 the list, and the JavaScript code reads the length of the returned array
 (`.length`); the function returns one value, as any other. The verifier checks
 that the type of the list result names the length result of the same call.

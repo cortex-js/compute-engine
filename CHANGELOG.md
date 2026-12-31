@@ -8,6 +8,9 @@
 - Reading a fixed coordinate of a JavaScript point preserves its proven
   numeric type. In `complex` mode, a real coordinate can be passed to a
   real-only parameter even when another coordinate can be complex.
+- In JavaScript `complex` mode, an explicit point result such as
+  `tuple<integer, number>` compiles when the body proves the integer coordinate
+  and the `number` coordinate can be complex.
 
 ## 0.240.0 _2026-12-30_
 

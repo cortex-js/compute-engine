@@ -4642,6 +4642,12 @@ compiled body when the result is settled before callers use it. For example,
 returns a point with inferred type `tuple<integer, number>`. At `p.z = 3`,
 `PointX(A(p))` gives `1` and `PointY(A(p))` gives `arccos(3)` as a complex
 number. The same rule applies when `A` broadcasts over a list of points.
+A single point with a declared numeric tuple result can also contain a
+complex coordinate. With `-> tuple<integer, number>`, the compiled body
+must prove the first coordinate is an integer, and the second coordinate can
+be complex. A recursive call that already uses the result's representation
+requires the body to use it too.
+
 Reading a fixed coordinate of a single point can recover the type proved
 when the body built it. With `double(t: real) = 2 * t`,
 `double(PointX(A(p)))` compiles and gives `2`. The whole point can still
