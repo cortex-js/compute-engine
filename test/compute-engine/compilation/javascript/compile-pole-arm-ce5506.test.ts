@@ -91,6 +91,29 @@ describe('an inferred point result in complex mode (CE-5540)', () => {
     expect(im).toBeCloseTo(Math.acosh(3), 12);
   });
 
+  test('a coordinate proved real can be passed to a real parameter', () => {
+    ce.assign(
+      'double',
+      ce.expr(['Function', ['Multiply', 2, 't'], ['Typed', 't', "'real'"]])
+    );
+    ce.assign(
+      'mixedPoint',
+      ce.expr([
+        'Function',
+        ['Tuple', ['PointZ', 'p'], ['Arccos', ['PointZ', 'p']]],
+        ['Typed', 'p', "'tuple<number, number, number>'"],
+      ])
+    );
+    const q = [0, 0, 3.5];
+    const point = ['mixedPoint', 'q'];
+    const coordinates = [['PointX', point], ['At', point, 1], ['At', point, -2]];
+    for (const coordinate of coordinates)
+      expect(compiled(ce, ['double', coordinate], 'complex').run({ q })).toBe(7);
+    expect(() => compiled(ce, ['double', ['PointY', point]], 'complex')).toThrow(
+      'an argument of `double` that is not `real`'
+    );
+  });
+
   test('keeps the same coordinates when the call broadcasts over points', () => {
     const qs = [
       [0, 0, 0],

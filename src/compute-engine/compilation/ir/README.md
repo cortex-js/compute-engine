@@ -553,12 +553,13 @@ block then writes, and every pattern in the interval mode. On GLSL a point is a
 `vecN`, so the declaration of a point compiles.
 
 JavaScript records these facts by value in `cx.tupleProofs`. A record gets the
-marker `record` only from a tuple. A numeric point keeps a bit for each integer
-component before widening. Destructuring recovers a proved component with
-`tuple.int`, an identity operation. Dynamic indexing still reads the common
-lane. A completed nonrecursive helper can forward either proof from its result.
-A conditional record result keeps the tuple marker when both arms have it. A
-control flow join drops the individual integer proofs.
+marker `record` only from a tuple. A numeric point records the original lane
+of each coordinate widened to real or complex. Destructuring and constant
+indexing recover that lane with `cre` for a real coordinate stored as complex
+and `tuple.int` for a proved integer. A completed nonrecursive helper forwards
+these proofs from its result. A conditional record result keeps the tuple
+marker when both arms have it. A control flow join drops the coordinate
+proofs, and dynamic indexing reads the common lane.
 
 `lower-objects.ts` gives a local JavaScript object its own scalar lane. Its
 layout includes the scoped type key and the fields proved at the constructor.

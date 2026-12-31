@@ -2794,6 +2794,19 @@ function lowerOnce(
     );
   };
 
+  /** Read an in-range coordinate, recovering its lane before widening. */
+  const pointElement = (v: V, index: number): V => {
+    const lane = type(v).lane;
+    const x = b.op('elem', [v, b.constant(index, 'integer')], scalarType(lane));
+    const proof = cx.tupleProofs.get(v);
+    const original = proof === 'record' ? undefined : proof?.[index];
+    if (original === undefined) return x;
+    const real = lane === 'complex' ? b.op('cre', [x], scalarType('real')) : x;
+    return original === 'integer'
+      ? b.op('tuple.int', [real], scalarType('integer'))
+      : real;
+  };
+
   /** `At(l, i)` of a list or a tuple `l` and a scalar index `i`. */
   const at = (e: Expression, l: V, i: V): V => {
     const t = type(l);
@@ -2928,6 +2941,10 @@ function lowerOnce(
       return j === undefined
         ? apply(e, ofOp('text.at'), [l, i])
         : apply(e, ofOp('text.elem'), [l, b.constant(j, 'integer')]);
+    }
+    if (cx.tupleProofs.has(l)) {
+      const index = elementIndex(n, k);
+      if (index !== undefined) return pointElement(l, index);
     }
     return apply(e, 'At', [l, i]);
   };
@@ -4282,8 +4299,7 @@ function lowerOnce(
         // literal `List` of points, with no list of points (GLSL has none).
         const [l] = e.ops;
         const k = ['PointX', 'PointY', 'PointZ'].indexOf(e.operator) + 1;
-        const coordinate = ([q]: V[]) =>
-          apply(e, 'At', [q, b.constant(k, 'integer')]);
+        const coordinate = ([q]: V[]) => at(e, q, b.constant(k, 'integer'));
         const ps =
           e.nops === 1 && literalList(cx, l) && l.type.type !== 'error'
             ? l.ops.map((x) => value(x)!)
@@ -10771,13 +10787,20 @@ function lowerOnce(
   const tuple = (e: Fn, elements: V[]): V => {
     if (elements.some((v) => tuples.has(v))) decline(e, 'a tuple of tuples');
     const v = list(e, elements);
+    const lane = type(v).lane;
     if (
       can.fullRuntime &&
-      type(v).lane === 'real' &&
+      (lane === 'real' || lane === 'complex') &&
       type(v).shape.length === 1
     ) {
-      const integers = elements.map((x) => type(x).lane === 'integer');
-      if (integers.some(Boolean)) cx.tupleProofs.set(v, integers);
+      const proof = elements.map((x) => {
+        const original = type(x).lane;
+        return original !== lane &&
+          (original === 'integer' || original === 'real')
+          ? original
+          : undefined;
+      });
+      if (proof.some(Boolean)) cx.tupleProofs.set(v, proof);
     }
     tuples.set(v, 0);
     return v;
@@ -10876,16 +10899,7 @@ function lowerOnce(
           s,
           `a pattern of ${q.nops} names for a value that is not a point of ${q.nops} elements`
         );
-      q.ops.forEach((z, k) => {
-        const index = b.constant(k, 'integer');
-        const x = b.op('elem', [v, index], scalarType(t.lane));
-        bind(
-          z,
-          proof !== 'record' && proof?.[k]
-            ? b.op('tuple.int', [x], scalarType('integer'))
-            : x
-        );
-      });
+      q.ops.forEach((z, k) => bind(z, pointElement(v, k)));
     };
     bind(p, x);
     return out;

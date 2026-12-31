@@ -1208,10 +1208,13 @@ export type Lowering = {
   /** The elements of a list or tuple literal whose elements are known when
    *  the code is emitted (`knownElements` of `lower.ts`). */
   readonly knownElements: { get(v: V): readonly V[] | undefined };
-  /** A positional record built by Tuple, or the integer positions of a
-   *  real point before widening. Unlike the components themselves, these
-   *  facts can cross a completed call. */
-  readonly tupleProofs: Map<V, 'record' | readonly boolean[]>;
+  /** A positional record built by Tuple, or the numeric lanes of the
+   *  coordinates that widened when the point was built. These facts can
+   *  cross a completed call. */
+  readonly tupleProofs: Map<
+    V,
+    'record' | readonly ('integer' | 'real' | undefined)[]
+  >;
 };
 
 /** The field names of the named tuple type `t` (a reference to a nominal

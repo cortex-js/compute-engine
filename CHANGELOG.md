@@ -5,6 +5,9 @@
 - JavaScript `complex` mode compiles inferred point results such as
   `A(p) = (1, arccos(p.z))`, including calls that broadcast over a list of
   points (CE-5540).
+- Reading a fixed coordinate of a JavaScript point preserves its proven
+  numeric type. In `complex` mode, a real coordinate can be passed to a
+  real-only parameter even when another coordinate can be complex.
 
 ## 0.240.0 _2026-12-30_
 

@@ -4642,6 +4642,10 @@ compiled body when the result is settled before callers use it. For example,
 returns a point with inferred type `tuple<integer, number>`. At `p.z = 3`,
 `PointX(A(p))` gives `1` and `PointY(A(p))` gives `arccos(3)` as a complex
 number. The same rule applies when `A` broadcasts over a list of points.
+Reading a fixed coordinate of a single point can recover the type proved
+when the body built it. With `double(t: real) = 2 * t`,
+`double(PointX(A(p)))` compiles and gives `2`. The whole point can still
+contain a complex coordinate.
 
 A function whose result jumps at a point (`Floor`, `Ceil`, `Round`,
 `Sign`, a comparison) of an exact rational constant that no double holds
