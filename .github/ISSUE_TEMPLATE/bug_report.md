@@ -17,7 +17,7 @@ assignees: ''
 
 >  Do not include screenshots of code, error messages or LaTeX.
 
->  Report issues with the [Epsil documentation site](https://epsil.dev/) in the [website issue tracker](https://github.com/cortex-js/cortexjs.io/issues).
+>  Report issues with the [Epsil documentation site](https://epsil.dev/) in the [website issue tracker](https://github.com/cortex-js/epsil.dev/issues).
 
 ## Description
 
