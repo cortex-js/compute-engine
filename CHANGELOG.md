@@ -8,6 +8,9 @@
 
 ### Resolved Issues
 
+- **Trigonometric simplification respects the angular unit.** In degrees,
+  `sin(π + x)` no longer simplifies to `-sin(x)`. The same correction applies
+  to quarter turns, imaginary arguments and the Fu rules for special angles.
 - **Logarithms keep their principal value.** With a negative or declared
   complex base `b`, simplifying `log_b(b^3)` no longer gives `3`. The same
   guard applies to powers in products and quotients. Splitting
