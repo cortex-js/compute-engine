@@ -4275,6 +4275,11 @@ a distribution as the result).
 | `ChiSquare`, `Gamma`                                                  | kernel              | kernel, `javascript` |
 | `Hypergeometric`                                                      | declines            | declines |
 
+On JavaScript, `Quantile(StudentTDistribution(ν), p)` calls the interpreter's
+machine-precision inverse CDF. The constructor is written as the first
+operand. Its degrees of freedom can depend on the inputs. A list of
+probabilities gives a list of quantiles for those same degrees of freedom.
+
 The closed form of the `PDF` of the seven distributions of the second and
 third rows multiplies and divides factors that leave the doubles where the value does
 not: the Poisson mass `λ^k e^(-λ) / k!` is `0.0326` at `λ = k = 150`, and

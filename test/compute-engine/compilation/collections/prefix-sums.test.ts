@@ -83,8 +83,33 @@ describe('CE-2926: cumulative sums in JavaScript comprehensions', () => {
     const kept = [...column(), ['NotEqual', 'k', 2]];
     expect(build(sum('p'), [kept]).run!({ n: 3 })).toEqual([1, 6]);
     const limited = build(sum('p'), [column()], { iterationBudget: 2 });
+    expect(limited.code).toMatch(carry);
     expect(limited.run!({ n: 4 })).toEqual([1, 3, NaN, NaN]);
   });
+
+  test.each([undefined, 2])(
+    'helper prefix sums, budget %s (CE-5510)',
+    (iterationBudget) => {
+      ce.assign('prefix', ce.box([
+        'Function', sum(['Add', 'p', 'row']), 'k', 'row',
+      ] as never));
+      const options = { iterationBudget };
+      const fn = build(['prefix', 'k', 'T'], [rows, column()], options);
+      expect(fn.code).toMatch(carry);
+      expect(fn.run!({ n: 3 })).toEqual(
+        iterationBudget === undefined
+          ? [2, 5, 9, 3, 7, 12] : [2, 5, NaN, 3, 7, NaN]
+      );
+      // Here the same helper reads the upper bound through its other argument.
+      const dependent = build(
+        ['prefix', 'k', ['Add', 'k', 1]], [column()], options
+      );
+      expect(dependent.code).not.toMatch(carry);
+      expect(dependent.run!({ n: 3 })).toEqual(
+        iterationBudget === undefined ? [3, 9, 18] : [3, 9, NaN]
+      );
+    }
+  );
 
   test('an effect in a comprehension still declines', () => {
     expect(() => build(sum(['Random']))).toThrow(/effect/);

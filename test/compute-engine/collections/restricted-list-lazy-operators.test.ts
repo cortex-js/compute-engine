@@ -423,6 +423,8 @@ describe('an operator over cells with the same condition (CE-5147)', () => {
     [['First', LL], '[NaN,NaN]', '[3,2]'],
     [['At', LL, 1], '[NaN,NaN]', '[3,2]'],
     [['Map', inc, L], '[NaN,NaN]', '[4,3]'],
+    [['Map', inc, ['Reverse', L]], '[NaN,NaN]', '[3,4]'],
+    [['Map', inc, ['Sort', L]], '[NaN,NaN]', '[3,4]'],
     [['FlatMap', L, twice], '[NaN,NaN,NaN,NaN]', '[3,3,2,2]'],
     [['Scan', L, 'Add'], '[NaN,NaN]', '[3,5]'],
     [['Differences', L], '[NaN]', '[-1]'],
@@ -461,6 +463,32 @@ describe('an operator over cells with the same condition (CE-5147)', () => {
           .evaluate()
           .toString()
       ).toBe(expected);
+    }
+  });
+
+  test('a numeric callback runs on NaN, with the same exceptions as a direct call', () => {
+    for (const declaration of ['function f(x: real) { 7 }', 'let f = (x: real) => 7']) {
+      const ce = new ComputeEngine();
+      executeEpsil(ce, declaration);
+      expect(ce.expr(['Map', 'f', ['List', 'NaN']]).evaluate({ materialization: true }).json)
+        .toEqual(['List', 7]);
+      expect(ce.expr(['Map', 'f', ['List', 'Missing']]).evaluate({ materialization: true }).json)
+        .toEqual(['List', 7]);
+      expect(ce.expr(['Map', 'f', ['List', 'NaN', 'Missing']]).evaluate({ materialization: true }).json)
+        .toEqual(['List', 7, 7]);
+      const bad = ce.expr(['f', "'bad'"]).evaluate();
+      expect(bad.isValid).toBe(false);
+      const mixed = ce.expr(['Map', 'f', ['List', 'Missing', "'bad'"]])
+        .evaluate({ materialization: true });
+      expect(mixed.toString()).toBe(ce.function('List', [ce.number(7), bad]).toString());
+    }
+    // A string parameter and a clause selection still refuse a numeric NaN.
+    for (const declaration of ['function f(s: string) { 7 }',
+      'function f(x: integer) { 7 }\nfunction f(s: string) { 8 }']) {
+      const ce = new ComputeEngine();
+      executeEpsil(ce, declaration);
+      expect(ce.expr(['f', 'NaN']).evaluate().isValid).toBe(false);
+      expect(ce.expr(['Map', 'f', ['List', 'NaN']]).evaluate().isValid).toBe(false);
     }
   });
 

@@ -9,6 +9,76 @@ import { isSubtype } from '../../../src/common/type/subtype';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { withoutUnreadLocals } from '../../utils';
 
+describe('linear algebra with a failed cell (CE-5491)', () => {
+  const bad: Expression = ['Error', "'first'"];
+  const matrix: Expression = ['List', ['List', 1, bad], ['List', 2, 3]];
+  const vector: Expression = ['List', 3, bad];
+  const cases: Expression[] = [
+    ['Norm', vector],
+    ['Dot', vector, ['List', 1, 1]],
+    ['Dot', ['List', 1, 1], vector],
+    ['Determinant', matrix],
+    ['Trace', matrix],
+    ['Inverse', matrix],
+    ['MatrixRank', matrix],
+    ['Kernel', matrix],
+    ['RowReduce', matrix],
+    ['Cross', ['List', 1, 2, bad], ['List', 1, 1, 1]],
+  ];
+
+  test.each(cases.map((expr) => [expr]))('%j returns the original error', (expr) => {
+    expect(ce.expr(expr).evaluate().json).toEqual(bad);
+  });
+
+  test('a product by cells and a norm by points keep the good results', () => {
+    expect(ce.expr(['HadamardProduct', vector, ['List', 2, 5]]).evaluate().json)
+      .toEqual(['List', 6, bad]);
+    const points: Expression = ['List', ['Tuple', 3, 4], ['Tuple', bad, 2]];
+    expect(ce.expr(['Norm', points]).evaluate().json).toEqual(['List', 5, bad]);
+    expect(ce.expr(['Dot', points, ['Tuple', 1, 1]]).evaluate().json)
+      .toEqual(['List', 7, bad]);
+  });
+
+  test('an absent or failed point preserves the results for other points', () => {
+    const points: Expression = ['List', 'Missing', bad, ['Tuple', bad, 2], ['Tuple', 3, 4]];
+    expect(ce.expr(['Norm', points]).evaluate().json)
+      .toEqual(['List', 'Missing', bad, bad, 5]);
+    expect(ce.expr(['Dot', points, ['Tuple', 1, 1]]).evaluate().json)
+      .toEqual(['List', 'Missing', bad, bad, 7]);
+    const reversed: Expression = ['Reverse', points];
+    expect(ce.expr(['Norm', reversed]).evaluate().json)
+      .toEqual(['List', 5, bad, bad, 'Missing']);
+    expect(ce.expr(['Dot', reversed, ['Tuple', 1, 1]]).evaluate().json)
+      .toEqual(['List', 7, bad, bad, 'Missing']);
+    expect(ce.expr(['Norm', ['List', bad, ['Tuple', 3, 4]]]).evaluate().json)
+      .toEqual(['List', bad, 5]);
+  });
+
+  test('a failed point pairs with every listed point in either operand order', () => {
+    const points: Expression = ['Reverse', ['List', ['Tuple', 3, 4], ['Tuple', 5, 6]]];
+    const failed: Expression = ['Tuple', bad, 1];
+    for (const operands of [[failed, points], [points, failed]]) {
+      expect(ce.expr(['Dot', ...operands]).evaluate().json)
+        .toEqual(['List', bad, bad]);
+    }
+  });
+
+  test('a conditional coordinate can still succeed', () => {
+    const engine = new ComputeEngine();
+    const norm = engine.expr(['Norm', ['List',
+      ['If', ['Greater', 'u', 0], bad, 3], 4,
+    ]]).evaluate();
+    engine.assign('u', -1);
+    expect(norm.evaluate().json).toEqual(5);
+  });
+
+  test('transpose moves the failed cell to its new position', () => {
+    expect(ce.expr(['Transpose', matrix]).evaluate().json).toEqual([
+      'List', ['List', 1, 2], ['List', bad, 3],
+    ]);
+  });
+});
+
 const v2_n: Expression = ['List', 7, 11];
 
 const v7_n: Expression = ['List', 7, -2, 11, -5, 13, -7, 17];

@@ -1,5 +1,6 @@
 import { checkDeadline } from '../../common/interruptible.js';
 import {
+  beta,
   betaRegularized,
   erfInv,
   gammaP,
@@ -917,6 +918,16 @@ export function continuousQuantile(
     case 'StudentTDistribution': {
       const [nu] = params;
       if (prob === 0.5) return 0;
+      // Twice P(T > t). For z = ν/(ν+t²) near zero the first term
+      // I_z(a, ½) = z^a / (a B(a, ½)) · (1 + O(z)) is accurate to
+      // machine precision. Its logarithm still fits when t² overflows.
+      const a = nu / 2;
+      const twiceTail = (t: number): number => {
+        const z = nu / (nu + t * t);
+        if (z >= Number.EPSILON) return betaRegularized(z, a, 0.5);
+        const logZ = Math.log(nu) - 2 * Math.log(t);
+        return Math.exp(a * logZ) / (a * beta(a, 0.5));
+      };
       // The quantile below ½ is the opposite of the one above it.
       let t: number;
       if (target > 0.25) {
@@ -925,7 +936,10 @@ export function continuousQuantile(
         // `ν + t²` rounds to `ν`, and the tail is ½ on a whole interval.
         const central = lower ? 1 - 2 * prob : 2 * prob - 1;
         t = solveMonotone(
-          (t) => betaRegularized((t * t) / (nu + t * t), 0.5, nu / 2),
+          (t) =>
+            t * t <= nu
+              ? betaRegularized((t * t) / (nu + t * t), 0.5, a)
+              : 1 - twiceTail(t),
           central,
           true,
           Infinity,
@@ -933,9 +947,7 @@ export function continuousQuantile(
         );
       } else {
         // P(T > t) = ½·I_{ν/(ν+t²)}(ν/2, ½) for t ≥ 0.
-        const tail = (t: number): number =>
-          0.5 * betaRegularized(nu / (nu + t * t), nu / 2, 0.5);
-        t = solveMonotone(tail, target, false, Infinity, deadline);
+        t = solveMonotone(twiceTail, 2 * target, false, Infinity, deadline);
       }
       return lower ? -t : t;
     }

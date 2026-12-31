@@ -367,6 +367,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // The `CDF` of a distribution whose closed form cancels in a lower tail.
   row(undefined,      2,          [[[R, R], R, 'chisquarecdf']], { fold: F.chisquarecdf }),
   row(undefined,      3,          [[[R, R, R], R, 'gammacdf']],  { fold: F.gammacdf }),
+  row(undefined,      2,          [[[R, R], R, 'studenttquantile']], { fold: F.studenttquantile }),
   // `Gamma(s, z)`, the upper incomplete gamma.
   row('Gamma',        2,          rc('gammaupper', 2),           { fold: F.gammaupper, ...domain }),
   row('HarmonicNumber', 1,        [[[R], R, 'harmonic']],        { fold: F.harmonic }),

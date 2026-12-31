@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../src/compute-engine.js';
 import { compileEpsil } from '../../src/epsil/compile-program.js';
 import { executeEpsil } from '../../src/epsil/execute-epsil.js';
+import { tuple } from '../../src/epsil/machine-lists.js';
 import { machineRuntime } from '../../src/epsil/machine-runtime.js';
 
 // A call whose argument is an error has that error as its value, and does not
@@ -295,9 +296,10 @@ describe('a list that holds an error (CE-4805)', () => {
     'maxBy([1, 2], x => if x == 2 { numberFrom("bad") } else { x })',
     'minBy([1, 2], x => [x, numberFrom("bad")])',
     '[setFrom([numberFrom("bad")])] == [setFrom([1])]',
-    '[setFrom([numberFrom("bad")])] == [(1, 2)]',
     'indexOf([[[numberFrom("bad")]], 3], 3)',
     'max([numberFrom("bad"), 9])',
+    '(1, numberFrom("bad")) == (1, 2)',
+    'function f() { let t = (2, numberFrom("bad")); t == t }\nf()',
     'median([1, 2, numberFrom("bad")])',
     'interquartileRange([1, numberFrom("bad"), 9])',
   ])('gives or throws the error: %s', (source) => {
@@ -305,9 +307,8 @@ describe('a list that holds an error (CE-4805)', () => {
     expect(outcome(source)).toBe(notNumeral);
   });
 
-  // A tuple with an error stays unevaluated in the interpreter.
+  // A nominal value that holds an error can leave the comparison unevaluated.
   test.each([
-    '(1, numberFrom("bad")) == (1, 2)',
     'type P = record{x: any}\nP([numberFrom("bad")]) == P([1])',
   ])('throws the error for a comparison with no value: %s', (source) => {
     expect(interpret(source).value.operator).toBe('Equal');
@@ -327,6 +328,7 @@ describe('a list that holds an error (CE-4805)', () => {
     ['[1, numberFrom("bad")] != [2, 3]', true],
     ['[1, numberFrom("bad")] == [1, 2, 3]', false],
     ['(1, numberFrom("bad")) == (2, 2)', false],
+    ['function f() { let t = (NaN, 1); t == t }\nf()', false],
     ['{a: numberFrom("bad")} == {a: 1}', false],
     ['find([1, 2], x => if x == 2 { numberFrom("bad") } else { true })', 1],
     ['length(unique([numberFrom("bad")]))', 1],
@@ -344,6 +346,10 @@ describe('a list that holds an error (CE-4805)', () => {
     ['isError(takeWhile(1..oo, x => x == numberFrom("bad"))[1])', true],
     ['[setFrom([numberFrom("bad"), 1])] == [setFrom([1])]', false],
     ['[setFrom([numberFrom("bad")])] == [[1]]', false],
+    ['[setFrom([numberFrom("bad")])] == [(1, 2)]', false],
+    ['[[1, numberFrom("bad")]] != [(1, 2)]', true],
+    ['[(1, numberFrom("bad"))] == [(2, 2)]', false],
+    ['(1, [1, numberFrom("bad")]) == (1, (1, 2))', false],
     ['minBy([[2, numberFrom("bad")], [1, 2]], t => t[1]) == [1, 2]', true],
     // The elements of a string are its characters.
     ['contains("abc", "b")', true],
@@ -363,6 +369,22 @@ describe('a list that holds an error (CE-4805)', () => {
     const source = 'function f() { let xs = [NaN]; xs == xs }\nf()';
     expect(interpret(source).value.json).toBe('False');
     expect(run(source).value).toBe(false);
+  });
+
+  test('comparing shared tuple coordinates reads each pair once', () => {
+    let reads = 0;
+    const root = () => {
+      let value = new Proxy(tuple(1, 2), {
+        get(target, key, receiver) {
+          if (key === '0') reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      for (let i = 0; i < 12; i++) value = tuple(value, value);
+      return value;
+    };
+    expect(machineRuntime().Equal(root(), root())).toBe(true);
+    expect(reads).toBe(2);
   });
 
   test('a search reads a value that many elements share once', () => {

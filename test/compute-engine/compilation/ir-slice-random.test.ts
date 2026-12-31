@@ -828,10 +828,19 @@ describe('IR slice: the classification of disagreements', () => {
   const FILTER = ["Filter",["Add","J",["Map",["Function",["At",["Add","D",["Map",["Function","n","z404"],"D"]],["ev",["Mod",1,9]]],"z403"],"J"]],["Function",["Less",["If",["Or","p","p"],["Which","p",0.5,"p","n","True","z405"],["Abs",-1.25]],["Min","ExponentialE",["Min","Pi","Pi"]],["Subtract",["Round","n"],["Max",-1.25,0.5]]],"z405"]];
   // prettier-ignore
   const COSINE = ["Mod",["Cos",["Power",["If","p","Pi","ExponentialE"],["h2",2]]],["f",2,["At",["Floor","D"],["Subtract","n",0]]]];
+  test.each([
+    [{ D: [1.5, -2, 3, 0.25], J: [4, -5, 6], n: 3, p: true }, []],
+    [{ D: [-0.5], J: [7], n: 5, p: true }, [NaN]],
+  ] as Array<[Point, number[]]>)('the Filter keeps the same positions at %j', (point, expected) => {
+    const ce = makeEngine();
+    const expr = ce.box(FILTER as never);
+    expect(interpret(ce, expr, point as Point)).toEqual(expected);
+    expect(runSlice(expr, point as Point, true)).toEqual(expected);
+  });
+
   // prettier-ignore
   test.each([
-    ['an At at the index 0 in a Filter, no element kept', FILTER, { D: [1.5, -2, 3, 0.25], J: [4, -5, 6], n: 3, p: true }, 'computed-from-a-caveat-value'],
-    ['an At at the index 0 in a Filter, one element kept', FILTER, { D: [-0.5], J: [7], n: 5, p: true }, 'computed-from-a-caveat-value'],
+    ['a range bounded by an absent array element', ['Range', 1, ['Floor', ['At', 'D', 'n']]], { D: [-1, 4], n: 0 }, 'computed-from-a-caveat-value'],
     ['a large safe dividend and an irrational divisor', ['Mod', 'n', 'ExponentialE'], { n: Number.MAX_SAFE_INTEGER }, 'conditioning'],
     ['the cosine of π^4 in a Mod', COSINE, { D: [1.5, -2, 3, 0.25], n: 3, p: true }, 'precision'],
   ])('%s', (_, json, point, kind) => {

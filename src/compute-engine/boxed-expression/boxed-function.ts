@@ -512,6 +512,7 @@ import {
   codomainMarkerType,
   stripMissingFromType,
   collectionElementType,
+  unionArms,
   resolveTypeAlias,
   topTypeBesideAbsence,
   openDepthScalarArms,
@@ -746,6 +747,7 @@ import {
   freeSymbolsAdmitted,
   setOperandRefused,
   tupleOperandRefused,
+  failedArgumentCouldFit,
   readParameterAsBound,
   hasBroadcastableParameter,
   hasScalarControls,
@@ -11608,6 +11610,19 @@ export class BoxedFunction
     return operatorBroadcast;
   }
 
+  /** An operand that first revealed its whole-list restriction when evaluated
+   * supplies one guard for the result. Its condition already has its value. */
+  private _liftEvaluatedRestrictions(
+    def: BoxedOperatorDefinition,
+    values: ReadonlyArray<Expression>
+  ): PreparedAnswer | undefined {
+    if (values === this.ops || !def._mapsEveryOperand) return undefined;
+    const plan = wholeRestrictionPlan(this, def, NO_READS, values);
+    if (plan === undefined) return undefined;
+    const result = applyWholeRestrictionPlan(this, plan, plan.conditions);
+    return result === undefined ? undefined : { result, evaluate: true };
+  }
+
   /**
    * Step 2 of the evaluation, after the operands lifted into every cell are
    * evaluated: the answer of this node, or the rows of the cells to evaluate.
@@ -11625,6 +11640,8 @@ export class BoxedFunction
     const numericApproximation = options?.numericApproximation ?? false;
     const liftError = this._liftedOperandError(bops);
     if (liftError !== undefined) return { result: liftError, evaluate: false };
+    const restricted = this._liftEvaluatedRestrictions(def, bops);
+    if (restricted !== undefined) return restricted;
     // The values can show that `==` compares two whole lists where the operands
     // as written do not: `X + 1 == Y`, with `X` a parameter with no type.
     if (
@@ -11830,6 +11847,9 @@ export class BoxedFunction
           return hasAsyncOnlyApplication(exact, true) ? x : exact;
         });
     }
+
+    const restricted = this._liftEvaluatedRestrictions(def, tail);
+    if (restricted !== undefined) return restricted;
 
     // As in step 2.
     tail = listedBroadcastOperands(
@@ -15712,7 +15732,8 @@ const SETTLED_VIEW_CALLS = new WeakSet<Expression>();
 function wholeRestrictionPlan(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
-  reads: ReadonlyMap<number, Expression>
+  reads: ReadonlyMap<number, Expression>,
+  operands: ReadonlyArray<Expression> = expr.ops
 ):
   | {
       ops: ReadonlyArray<Expression>;
@@ -15730,7 +15751,7 @@ function wholeRestrictionPlan(
   // Most calls have no restriction operand: exit before any allocation.
   const isCandidate = (op: Expression, i: number): boolean =>
     reads.has(i) || (isFunction(op, 'If') && op.nops === 2);
-  if (!expr.ops.some(isCandidate)) return undefined;
+  if (!operands.some(isCandidate)) return undefined;
   const guards: number[] = [];
   const conditions: Expression[] = [];
   const indexOf = (c: Expression): number => {
@@ -15747,7 +15768,7 @@ function wholeRestrictionPlan(
   // True when the read of a name replaced the name (`namedOperand`): the
   // call is then rebuilt with the read, which is not read again.
   let readNames = false;
-  const ops = expr.ops.map((op, i) => {
+  const ops = operands.map((op, i) => {
     if (!isCandidate(op, i)) return op;
     const restriction = reads.get(i) ?? op;
     if (restriction !== op) readNames = true;
@@ -19764,7 +19785,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // Arithmetic over a tuple with a list coordinate (`Tuple(A, B) + (1, 1)`
     // with `A`, `B` lists), or a function applied to each coordinate of such
     // a tuple (`Sin(Tuple(A, B))`), always evaluates to an `incompatible-type`
-    // error: the tuple is data, not a point (`listCoordinateTupleOperandError`
+    // error: the tuple is data, not a point (`arithmeticTupleOperandError`
     // in `validate.ts`). The static type says so. The numeric-argument check
     // of an enclosing arithmetic expression lets an `error`-typed operand
     // through unchanged (`checkNumericArgs`), so the one real error surfaces
@@ -21204,20 +21225,6 @@ export function annotationRefusesOperand(
   );
 }
 
-/**
- * The arms of the type `t`: the arms of a union, with each transparent
- * alias unfolded (`resolveTypeAlias`), also an alias that is an arm of a
- * union. With `U = real | list<real>`, the arms of `U | string` are
- * `real`, `list<real>` and `string`. A cycle of aliases stops at the
- * alias it meets again, which is then one arm.
- */
-function unionArms(t: Type, seen: Set<Type> = new Set()): Type[] {
-  const r = resolveTypeAlias(t);
-  if (typeof r !== 'object' || r.kind !== 'union' || seen.has(r)) return [r];
-  seen.add(r);
-  return r.types.flatMap((arm) => unionArms(arm, seen));
-}
-
 /** True when the parameter type `p` refuses every value of the type `t`
  * (`declaredSignatureRefusesOperand`, the static check of a call), read
  * arm by arm (`unionArms`): a union, or an alias of one, is refused when
@@ -21475,12 +21482,14 @@ function declaredArgumentUndecidedAt(
   op: Expression,
   i: number
 ): boolean {
-  if (
-    !op.isValid ||
-    isAbsentScalarSymbol(op) ||
-    concreteValueOf(op) !== undefined
-  )
-    return false;
+  if (!op.isValid) {
+    const p = signatureParamAt(declared, i);
+    return p !== undefined && !unwitnessedParam(p) &&
+      (isFunction(op, 'Tuple') || isFunction(op, 'List') ||
+        isFunction(op, 'Set') || isDictionary(op)) &&
+      failedArgumentCouldFit(op, p) && !failedArgumentCouldFit(op, p, true);
+  }
+  if (isAbsentScalarSymbol(op) || concreteValueOf(op) !== undefined) return false;
   if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
   const p = signatureParamAt(declared, i);
   // A parameter that holds only collection kinds is checked too: the call

@@ -26,13 +26,13 @@ import { findUnivariateRoots } from './solve.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { _setCompile } from './stochastic-equal.js';
 
-import { failedDictionaryCouldFit, validateArguments } from './validate.js';
+import { failedArgumentCouldFit, validateArguments } from './validate.js';
 import { declaredArgumentUndecided } from './boxed-function.js';
 import { foldReplacedValue } from './replaced-formula.js';
 import {
   _setDeclaredArgumentUndecided,
   _setFoldReplacedValue,
-  _setFailedDictionaryCouldFit,
+  _setFailedArgumentCouldFit,
   _setValidateArguments,
   functionWithReachableNames,
   namesReadIn,
@@ -75,7 +75,7 @@ _setGetPolynomialDegree((expr, v) =>
 );
 _setFindUnivariateRoots(findUnivariateRoots);
 _setValidateArguments(validateArguments);
-_setFailedDictionaryCouldFit(failedDictionaryCouldFit);
+_setFailedArgumentCouldFit(failedArgumentCouldFit);
 _setDeclaredArgumentUndecided(declaredArgumentUndecided);
 _setFoldReplacedValue(foldReplacedValue);
 _setFieldAddN(add);

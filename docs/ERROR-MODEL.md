@@ -1020,19 +1020,10 @@ interpreter.
 
 | Rule | Program | Today | By the rule | Issue |
 | --- | --- | --- | --- | --- |
-| 4 | `(t => t[1])((2, err))` | not evaluated | `2` | CE-4849 |
-| 4 | `map(t => t[1], [(2, err), (1, 2)])` | `[err, 1]` | `[2, 1]` | CE-4849 |
-| 3 | `(2, err) + (1, 1)` | not evaluated | the error | CE-4849 |
-| 5 | `(2, err) == (2, 1)` | not evaluated | the error | CE-4849 |
-| 3 | `norm([3, err])`, and `dot`, `trace`, `determinant`, `inverse` | the list or the matrix | the error | CE-5491 |
 | 3 | `take([1, 2], err)`, `reverse(err)` | not evaluated | the error | CE-5493 |
 | type | `let x: list<number> = [1, err]` | refused | accepted | CE-5495 |
 | store | `let x: number = err`, then `x` | no value | the error | CE-5497 |
 | store | `let x = 1`, `x = err`, then `x` | `1` | the error | CE-5497 |
-| type | `((n: integer) => 3)(v)`, with `v` an `any` that holds `[err, 2]` | `3` | an `incompatible-type` error | CE-4945 |
-
-CE-4807 (a named function called with a dictionary by an operator) is a
-deviation from rule 4 too.
 
 ### The mechanism
 
@@ -1215,10 +1206,10 @@ The cases that do not absorb are the first three exits of `_invalidValue()`
     gives its value. `map(x => x["b"], [{a: err, b: 2}, {a: 1, b: 5}])` is
     `[2, 5]`, and `x => x["a"]` gives `[err, 1]`. `Filter`, `Reduce` and the
     other operators that call a function literal do the same. The valid
-    entries must fit the declared type of the parameter. An operator that
-    calls a named function with such a dictionary keeps the call unevaluated
-    today (CE-4807), and so does a call of any function with a tuple that has
-    a failed part (CE-4849). The predicate is `isFrozenArgument()`
+    entries must fit the declared type of the parameter, including for a
+    named function or a value captured by the callback. A tuple with a failed
+    coordinate likewise passes as one argument. Its arity and successful coordinates must fit the parameter,
+    as the successful cells of a list must. The predicate is `isFrozenArgument()`
     (`boxed-expression/error-value.ts`).
 
   A lazy operator holds its operands as written: a held `List` or `Set`
@@ -1682,7 +1673,10 @@ both routes. A user function with one clause (a function literal, a
 function held as a value, an Epsil `function` with one parameter list) now
 accepts a `NaN` argument at every parameter typed with a numeric type, at
 boxing (`acceptsNaNArgument`, `boxed-expression/validate.ts`) and when it is
-applied (`acceptNaNAtNumericParams`, `function-utils.ts`). A function with
+applied (`acceptNaNAtNumericParams`, `function-utils.ts`). The same admission
+applies when a collection operator supplies each element to the function.
+With `function f(x: real) { 7 }`, mapping `f` over `[NaN, Missing]` gives
+`[7, 7]`. A function with
 several clauses does NOT accept `NaN` at a numeric parameter (user decision
 2026-10-17, which amends this ruling): the clauses are selected by the value
 of the argument, and no clause is the correct one for `NaN` (`fib(NaN)` with

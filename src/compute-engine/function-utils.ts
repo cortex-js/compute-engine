@@ -506,17 +506,17 @@ export function _setValidateArguments(fn: ValidateArgumentsFn): void {
   _validateArguments = fn;
 }
 
-/** `failedDictionaryCouldFit()` of `boxed-expression/validate.ts`, set the
+/** `failedArgumentCouldFit()` of `boxed-expression/validate.ts`, set the
  * same way. */
-type FailedDictionaryCouldFitFn = (
-  x: Expression & DictionaryInterface,
+type FailedArgumentCouldFitFn = (
+  x: Expression,
   param: Type
 ) => boolean;
-let _failedDictionaryCouldFit: FailedDictionaryCouldFitFn | undefined;
-export function _setFailedDictionaryCouldFit(
-  fn: FailedDictionaryCouldFitFn
+let _failedArgumentCouldFit: FailedArgumentCouldFitFn | undefined;
+export function _setFailedArgumentCouldFit(
+  fn: FailedArgumentCouldFitFn
 ): void {
-  _failedDictionaryCouldFit = fn;
+  _failedArgumentCouldFit = fn;
 }
 
 // Lazy reference to `declaredArgumentUndecided` (from
@@ -3314,17 +3314,21 @@ export type ErrorArgPolicy = 'bubble' | 'bind';
 
 /**
  * The arguments `args` with an `incompatible-type` error in place of each
- * dictionary that holds an error and whose valid entries do not fit the
- * parameter of `signature`. The validation of the arguments gives back an
- * invalid argument with no check of its type, and the body of a function
- * literal runs for such a dictionary (`isFrozenArgument()`).
+ * tuple, dictionary, list or set whose successful parts do not fit the declared
+ * parameter. Other argument checks leave invalid trees alone. An inferred
+ * parameter type describes the other rows and imposes no requirement.
  */
-function checkFailedDictionaries(
+function checkFailedArguments(
   ce: ComputeEngine,
   args: ReadonlyArray<Expression>,
-  signature: Type
+  signature: Type,
+  unannotated: readonly number[]
 ): ReadonlyArray<Expression> {
-  if (args.every((x) => x.isValid || !isDictionary(x))) return args;
+  const needsCheck = (x: Expression) =>
+    !x.isValid &&
+    (isDictionary(x) || isFunction(x, 'Tuple') ||
+      isFunction(x, 'List') || isFunction(x, 'Set'));
+  if (!args.some(needsCheck)) return args;
   const paramAt = (sig: Type, i: number): Type | undefined => {
     if (typeof sig === 'string' || sig.kind !== 'signature') return undefined;
     const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
@@ -3333,9 +3337,9 @@ function checkFailedDictionaries(
   };
   const ground = readTypeVariablesAsBounds(signature);
   return args.map((x, i) => {
-    if (x.isValid || !isDictionary(x)) return x;
+    if (!needsCheck(x) || unannotated.includes(i)) return x;
     const param = paramAt(ground, i);
-    if (param === undefined || _failedDictionaryCouldFit?.(x, param) !== false)
+    if (param === undefined || _failedArgumentCouldFit?.(x, param) !== false)
       return x;
     return ce.typeError(paramAt(signature, i) ?? param, x.type, x);
   });
@@ -14808,7 +14812,11 @@ function capturedValueMismatchEntry(
       expected.isUnknown ||
       present.isUnknown ||
       present.matches(expected) ||
-      present.matches(stripNumericRanges(expected.type))
+      present.matches(stripNumericRanges(expected.type)) ||
+      (!value.isValid &&
+        (isDictionary(value) || isFunction(value, 'List') ||
+          isFunction(value, 'Tuple') || isFunction(value, 'Set')) &&
+        _failedArgumentCouldFit?.(value, expected.type) === true)
     )
       continue;
     if (derivedSignatureMatches(def, value, expected)) continue;
@@ -16090,9 +16098,7 @@ function makeLambda(
       // is a collection value (`isFrozenArgument()` is `false` for it): the
       // body runs with it, as a `Map` callback receives the inner list of
       // `[[1, "a" + 1], [3]]` and `(u) => 1` gives `1` for it. So is a
-      // `Dictionary` with a failed entry. Any other invalid argument (a
-      // `Tuple` with a failed coordinate) FREEZES the application
-      // (`docs/ERROR-MODEL.md` §3), so the body does not run for it.
+      // dictionary or a tuple with a failed part (`docs/ERROR-MODEL.md` §3).
       if (ce.strict && args.some((x) => isFrozenArgument(x))) return undefined;
     }
 
@@ -16218,7 +16224,9 @@ function makeLambda(
             // Any invalid operand: mismatch — return the inert application.
             // A `List` or `Set` with a failed cell, or a `Dictionary` with a
             // failed entry that fits its parameter, is a value (see step 2).
-            const checked = checkFailedDictionaries(ce, validated, prefixSig);
+            const checked = checkFailedArguments(
+              ce, validated, prefixSig, unannotatedParamIndexes
+            );
             if (checked.some((x) => isFrozenArgument(x)))
               return ce._fn('Apply', [fnExpr, ...checked]);
             // All valid: an operand was substituted (e.g. devolved); proceed
@@ -16441,7 +16449,9 @@ function makeLambda(
         // Any invalid operand: mismatch — return the inert application.
         // A `List` or `Set` with a failed cell, or a `Dictionary` with a
         // failed entry that fits its parameter, is a value (see step 2).
-        const checked = checkFailedDictionaries(ce, validated, signature);
+        const checked = checkFailedArguments(
+          ce, validated, signature, unannotatedParamIndexes
+        );
         if (checked.some((x) => isFrozenArgument(x)))
           return ce._fn('Apply', [fnExpr, ...checked]);
         // All valid: an operand was substituted (e.g. devolved); proceed with
@@ -16485,7 +16495,8 @@ function makeLambda(
       return relaxParamSlots(
         sig,
         params.flatMap((_, i) =>
-          oneRank.includes(i) && !unannotatedParamIndexes.includes(i) ? [] : [i]
+          (oneRank.includes(i) || evaluatedArgs[i]?.isValid === false) &&
+          !unannotatedParamIndexes.includes(i) ? [] : [i]
         )
       );
     };

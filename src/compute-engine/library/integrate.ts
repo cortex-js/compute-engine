@@ -45,6 +45,7 @@ import {
   mapFreeParts,
   rewriteWithBinders,
 } from '../boxed-expression/binders.js';
+import { bodyOf } from '../boxed-expression/named-variable.js';
 import { declineInRanges } from '../boxed-expression/named-variable-evaluation.js';
 import { negatedArgument } from '../boxed-expression/negated-argument.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
@@ -4301,6 +4302,15 @@ function quadratureOverLimit(
     Math.sign(upper - lower)
   );
   if (infinite !== undefined) return infinite;
+  // An evaluated inner integral can also give infinity times a formula in
+  // the outer variable. Quadrature cannot distinguish its infinite samples.
+  const formula = bodyOf(checked);
+  if (isFunction(formula, 'Multiply') && formula.ops.some(isInfiniteNumber)) {
+    const scaled = shield(() =>
+      integralOfInfiniteMultiple(ce, formula, variable, lowerValue, upperValue)
+    );
+    if (scaled !== undefined) return scaled === 'unevaluated' ? undefined : scaled;
+  }
 
   // A nested double integral whose integrand is singular at one
   // point of the box, `∫₀¹ ∫₀¹ ((x − a)² + (y − b)²)^(−1/2) dy dx`.
@@ -4572,8 +4582,8 @@ function integralKnownFromLimit(limit: DefiniteLimit): Expression | undefined {
     const sign = orientation();
     return sign === 1 ? infinite : sign === -1 ? infinite.neg() : inert();
   }
-  const scaled = integralOfInfiniteMultiple(limit);
-  if (scaled !== undefined) return scaled;
+  const scaled = integralOfInfiniteMultiple(ce, infinite, variable, lower, upper);
+  if (scaled !== undefined) return scaled === 'unevaluated' ? inert() : scaled;
   // A limit that names no variable, for an integrand with no parameter for it:
   // the integrand does not depend on the variable, and the integral is
   // `integrand·(upper − lower)`. Without this, the integrand was integrated
@@ -4584,32 +4594,48 @@ function integralKnownFromLimit(limit: DefiniteLimit): Expression | undefined {
   return undefined;
 }
 
-/** The integral of `±∞·g`, or `undefined`. It is infinite when `g` has one sign on
- * the interval, that is when `|∫g|` is `∫|g|` and is not 0: `∫₀² ∞·y dy` is `∞`, and
- * `∫₋₁² ∞·y dy` has no value. */
+function isInfiniteNumber(value: Expression): boolean {
+  return isNumber(value) && value.isInfinity === true;
+}
+
+/** The integral of infinity times a real factor. On the ordered interval its
+ * positive and negative parts have nonnegative integrals, possibly infinite.
+ * Both positive means the inner divergence changes sign on sets of positive
+ * measure. One positive and the other zero gives a one-sided divergence. */
 function integralOfInfiniteMultiple(
-  limit: DefiniteLimit
-): Expression | undefined {
-  const { ce, variable, lower, upper } = limit;
-  const integrand = limit.integrand.canonical;
+  ce: ComputeEngine,
+  integrand: Expression,
+  variable: string,
+  lower: Expression,
+  upper: Expression
+): Expression | 'unevaluated' | undefined {
   if (!isFunction(integrand, 'Multiply')) return undefined;
-  const isInfinite = (x: Expression) =>
-    isNumber(x) && x.isInfinity === true && decidedSign(x) !== undefined;
-  const infinite = integrand.ops.filter(isInfinite);
+  const infinite = integrand.ops.filter(isInfiniteNumber);
   if (infinite.length === 0) return undefined;
-  const rest = ce.function(
+  const factor = ce.function(
     'Multiply',
-    integrand.ops.filter((x) => !isInfinite(x))
+    integrand.ops.filter((x) => !isInfiniteNumber(x))
   );
-  if (!rest.has(variable)) return undefined;
-  const over = (g: Expression) =>
-    unevaluatedIntegral(g, variable, lower, upper).evaluate();
-  const value = over(rest);
-  const sign = decidedSign(value);
-  if (value.has('Integrate') || (sign !== 1 && sign !== -1)) return undefined;
-  const size = over(ce.function('Abs', [rest]));
-  if (decidedSign(ce.function('Subtract', [size.abs(), value.abs()])) !== 0)
-    return undefined;
+  if (!factor.has(variable)) return undefined;
+  if (!isTransitivelyPure(factor) ||
+      infinite.some((x) => x.isPositive !== true && x.isNegative !== true))
+    return 'unevaluated';
+  const direction = decidedSign(ce.function('Subtract', [upper, lower]));
+  if (direction === undefined) return 'unevaluated';
+  if (direction === 0) return ce.Zero;
+  const [lo, hi] = direction > 0 ? [lower, upper] : [upper, lower];
+  const part = (g: Expression) => {
+    const positive = ce.function('Max', [ce.Zero, g]);
+    const mass = unevaluatedIntegral(positive, variable, lo, hi).evaluate();
+    if (mass.has('Integrate')) return undefined;
+    return decidedSign(mass);
+  };
+  const pos = part(factor);
+  const neg = part(factor.neg());
+  if (pos === 1 && neg === 1) return ce.NaN;
+  if (pos === undefined || neg === undefined || pos === neg || pos < 0 || neg < 0)
+    return 'unevaluated';
+  const sign = direction * (pos - neg);
   return ce.function('Multiply', [...infinite, ce.number(sign)]).evaluate();
 }
 
@@ -5035,6 +5061,17 @@ function antiderivativeAtBounds(
 ): Expression | undefined {
   const { ce, integrand, variable, lower, upper, numeric } = limit;
   let raw = value ?? valueBetweenBounds(limit, primitive);
+  // Endpoint substitution can distribute a single divergence over a sum:
+  // (1 + y)/x gives ∞ + ∞·y. Keep its finite factor so an enclosing integral
+  // can check the sign of the original coefficient, also for negative y.
+  if (isFunction(raw, 'Add') && raw.ops.some(isInfiniteNumber)) {
+    const split = splitConstantFactor(ce, integrand, variable);
+    if (split && !split.factor.isSame(1) && split.factor.unknowns.length > 0 &&
+        isTransitivelyPure(integrand)) {
+      const integral = unevaluatedIntegral(split.rest, variable, lower, upper).evaluate();
+      if (isInfiniteNumber(integral)) raw = ce.function('Multiply', [integral, split.factor]);
+    }
+  }
   // An antiderivative with no value at a bound can evaluate to an error rather
   // than `NaN` (`cos(1/t)` at `0` is `cos(~∞)`, an incompatible-type error): it
   // is no value either, and is read as `NaN` so that the integral stays

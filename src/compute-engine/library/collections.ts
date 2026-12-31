@@ -388,6 +388,7 @@ import { contextualSlotSignature } from '../boxed-expression/generic-instantiati
 import {
   broadcastAdmitsCollectionElement,
   broadcastCallbackResultType,
+  callbackAcceptsSupply,
   callbackMapsOperatorWide,
   cannotHoldATuple,
   signatureMapsEveryPositionToCells,
@@ -3527,7 +3528,7 @@ function callbackCompatibilityError(
   // `incompatible-type` error for each row while it was admitted and typed
   // `list<integer>`. A literal with bare parameters is not judged here
   // (`widenUnannotatedLiteralParams`).
-  if (callbackIncompatibility(supplyArrow, opType) !== undefined) {
+  if (!callbackAcceptsSupply(fn, opType, supplyArrow)) {
     if (
       (!callbackMapsOperatorWide(fn) ||
         !broadcastAdmitsCollectionElement(

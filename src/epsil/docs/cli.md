@@ -101,7 +101,8 @@ pi * radius^2
 representation of a value. An imaginary number is written with `i` (`2i`), or as
 a call, `complex(0, 2)`, when the program gives `i` another meaning. In the same
 way, a call of a library function is written `max(x, y)`, or `Max(x, y)` when the
-program gives `max` another meaning.
+program gives `max` another meaning. Symbolic sums, products, integrals and
+limits print as calls you can enter again, including their variables and bounds.
 
 ```bash
 $ npx epsil --epsil -e 'Sqrt(2) * x^2'

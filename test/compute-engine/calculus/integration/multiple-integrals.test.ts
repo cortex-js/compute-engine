@@ -106,6 +106,44 @@ describe('INTEGRATE: a nested integral agrees with the multi-limit form', () => 
     expect(reversed.N().toString()).toBe('-oo');
   });
 
+  test('numerical integration keeps the sign of a divergent inner integral (CE-5411)', () => {
+    const inner = ce.expr(['Integrate', ['Divide', 'y', 'x'], ['Limits', 'x', 0, 1]]);
+    for (const [lo, hi, answer] of [[0, 1, '+oo'], [1, 0, '-oo'], [1, 1, '0'], [-1, 2, 'NaN']] as const) {
+      const e = ce.expr(['Integrate', inner, ['Limits', 'y', lo, hi]]);
+      expect(e.N().toString()).toBe(answer);
+      expect(e.evaluate().toString()).toBe(answer);
+    }
+  });
+
+  test('one-sided divergences on bounded and unbounded outer intervals', () => {
+    const bounds = (name: string, hi: number | string) => ['Limits', name, 0, hi];
+    const unbounded = 'PositiveInfinity';
+    const cases = [
+      [['Multiply', 'x', 'y'], unbounded, unbounded],
+      [['Divide', 1, ['Multiply', 'x', 'y']], 1, 1],
+      [['Divide', ['Add', 'y', 1], 'x'], 1, 1],
+    ] as const;
+    for (const [body, x, y] of cases) {
+      const inner = ce.expr(['Integrate', body, bounds('x', x)] as any);
+      const nested = ce.expr(['Integrate', inner, bounds('y', y)] as any);
+      const several = ce.expr(['Integrate', body, bounds('y', y), bounds('x', x)] as any);
+      for (const e of [nested, several]) {
+        expect(e.evaluate().toString()).toBe('+oo');
+        expect(e.N().toString()).toBe('+oo');
+      }
+    }
+  });
+
+  test('an inconclusive sign check stays symbolic on the numeric route', () => {
+    // sin(0.3y) is positive throughout this interval. Samples from the inner
+    // integral are infinite, so they cannot resolve its outer integral.
+    const inner = ['Integrate', ['Divide', ['Sin', ['Multiply', 0.3, 'y']], 'x'],
+      ['Limits', 'x', 0, 1]];
+    const e = ce.expr(['Integrate', inner, ['Limits', 'y', 0.1, 0.7]] as any);
+    const n = e.N();
+    expect(n.has('Integrate') || n.isSame(ce.PositiveInfinity)).toBe(true);
+  });
+
   test('a numeric limit that does not exist stays NaN after the retries from closer starts', () => {
     // `limit()` retries from a start 8 and 64 times closer to the target
     // when the first ladder is rejected. An oscillation has no limit at any
@@ -249,6 +287,14 @@ describe('INTEGRATE: N() of a divergent integral over several limits', () => {
         .N()
         .toString();
     expect(n(half, y02, infinite('x', 0))).toBe('NaN');
+    // The same sign change rules out an exact infinite answer (CE-5453).
+    for (const g of [half, ['Subtract', ['Power', 'y', 2], 1]]) {
+      expect(integral(ce, g, y02, infinite('x', 0)).evaluate().isNaN).toBe(true);
+      // The formal parameters of an explicit function follow the order of its limits.
+      expect(integral(ce, ['Function', g, 'y', 'x'], y02, infinite('x', 0))
+        .evaluate().isNaN).toBe(true);
+    }
+    expect(integral(ce, half, infinite('x', 0), y02).evaluate().toString()).toBe('+oo');
     expect(n(['Sin', 'y'], ['Limits', 'y', 0, 4], infinite('x', 0))).toBe(
       'NaN'
     );

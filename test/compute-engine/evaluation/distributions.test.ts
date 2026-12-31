@@ -1567,6 +1567,20 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
     );
   });
 
+  test('machine Student t quantiles past the range of a squared double', () => {
+    const machine = new ComputeEngine();
+    machine.precision = 'machine';
+    // For one degree of freedom the quantile is -cot(πp). The other
+    // reference inverts the regularized beta function at 65 decimal digits.
+    for (const [nu, p, expected] of [
+      [1, 1e-200, -3.183098861837907e199],
+      [0.001, 0.3, -1.1166011909601053e220],
+    ]) {
+      const value = machine.box(['Quantile', ['StudentTDistribution', nu], p]).N();
+      expect(value.re / expected).toBeCloseTo(1, 10);
+    }
+  });
+
   test('a quantile at machine precision and at 60 digits', () => {
     const machine = new ComputeEngine();
     machine.precision = 'machine';

@@ -1082,8 +1082,14 @@ variables, and `declaredBinders()` gives them as it gives the index of a `Sum`. 
 value would be captured: with `g(p) = Set(p * k, Element(k, Integers))`, `g(k)`
 is `Set(k * k_1, Element(k_1, Integers))`. The domain of a membership is read
 outside that scope. A `Condition` is held as written, so its names are found by
-their spelling. In the first operand of `Solve`, a set of an equation and a
-domain (`{x^2 = 4, x ∈ 1..5}`) is a set of equations and binds nothing.
+their spelling. A symbol body binds that symbol. A compound body such as
+`a·k` binds the variables for which the condition supplies a membership:
+in `{a·k | k ∈ S, k > a}`, `k` is bound and `a` is free. In the first
+operand of `Solve`, a set of an equation and a domain
+(`{x^2 = 4, x ∈ 1..5}`) is a set of equations and binds nothing. Stored
+separately, the same set-builder evaluates to `{False, True}`. Those two
+constraints have no simultaneous solution. To store the original equations
+for a later call, use a list.
 
 Some parts of an operand of a binder are outside the scope of its variables: the
 bounds of a clause (the last `k` of `Sum(k, Limits(k, 1, k))`) and the domain of a

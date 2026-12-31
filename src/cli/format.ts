@@ -1,6 +1,9 @@
 import { serializeEpsil } from '../epsil.js';
+import { namedLimitAsWritten } from '../compute-engine/boxed-expression/named-variable.js';
+import { callsProgramDefinitionOfLibraryName } from '../compute-engine/library-shadowing.js';
 import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
 import {
+  type AsciiMathOptions,
   LITERAL_CONSTANT_WORDS,
   toAsciiMath,
 } from '../compute-engine/boxed-expression/ascii-math.js';
@@ -94,7 +97,9 @@ export function formatValue(
 
 /** The functions that the value mode writes as a call, not in the notation of
  * the engine's textual form. */
-const CALL_FORM_FUNCTIONS = ['Abs', 'Norm', 'Root'] as const;
+const CALL_FORM_FUNCTIONS = [
+  'Abs', 'Norm', 'Root', 'Sum', 'Product', 'Integrate', 'Limit', 'Module', 'Apply',
+] as const;
 
 /**
  * The text of a value in the human-facing value mode: the engine's textual
@@ -180,12 +185,25 @@ export function epsilValueText(value: Expression): string {
       // A bare string is a symbol only when it is ASCII.
       symbols[name] = serializeEpsil({ sym: name }, spelling);
     }
-    // The textual form writes `Abs` as `|a|`, `Norm` as `||M||` (without its
-    // second operand) and `Root` as `root(3)(2)`, which Epsil cannot read;
-    // here each is a call with the Epsil spelling of its name.
-    const functions: Record<string, string> = {};
-    for (const name of CALL_FORM_FUNCTIONS)
-      functions[name] = serializeEpsil(name, spelling);
+    const functions: AsciiMathOptions['functions'] = {};
+    for (const name of CALL_FORM_FUNCTIONS) {
+      functions[name] = (expr, serialize) => {
+        if (!isFunction(expr)) return serializeEpsil(expr.json, spelling);
+        let args = expr.ops;
+        let head = expr.operator;
+        if (!callsProgramDefinitionOfLibraryName(expr)) {
+          if (name === 'Module') return serializeEpsil(expr.json, spelling);
+          if (name === 'Apply' && isFunction(expr.op1, 'Module')) {
+            head = serialize(expr.op1);
+            args = args.slice(1);
+          } else {
+            head = serializeEpsil(name, spelling);
+            if (name === 'Limit') args = namedLimitAsWritten(args) ?? args;
+          }
+        }
+        return `${head}(${args.map((arg) => serialize(arg)).join(', ')})`;
+      };
+    }
     return toAsciiMath(shown, {
       epsilLiterals: true,
       operators: { And: ['and', 4], Or: ['or', 3], Not: ['not ', 5] },

@@ -230,6 +230,10 @@ describe('Epsil CLI value output', () => {
     'abs(x + y*i)',
     'norm([a, b])',
     'norm([[1, 2], [3, 4]], 3)',
+    'sum(f(k), (k, 1, n))',
+    'product(f(k), (k, 1, n))',
+    'Hold(integrate(f(x), (x, 0, 1)))',
+    'limit(f(x)/g(x), x, oo)',
     'root(2, 3)',
     'sqrt(3)/2 * i',
     '-sqrt(3)/2 * i',
@@ -329,6 +333,8 @@ describe('Epsil CLI value text where the program binds the name of a constant', 
 // where the program gives that name no other meaning.
 describe('Epsil CLI value text where the program binds the name of a function', () => {
   test.each([
+    ['type Limit = tuple<lo: number, hi: number>; Limit(1, 2)', 'Limit(1, 2)'],
+    ['sum(f(k, true), (k, 1, n))', 'sum(f(k, true), Limits(k, 1, n))'],
     ['let max = 3; Max(x, y)', 'Max(x, y)'],
     ['let ln = 2; D(2^x, x)', 'Ln(2) * 2^x'],
     ['let sqrt = 3; 8^(1/2)', '2Sqrt(2)'],
@@ -350,6 +356,7 @@ describe('Epsil CLI value text where the program binds the name of a function', 
     ['let arrayFrom = 3; ArrayFrom([1, 2], "any")', 'ArrayFrom([1, 2], "any")'],
     // The program binds the MathJSON name too, or only the MathJSON name
     ['let max = 3; let Max = 4; std::max(x, y)', 'std::max(x, y)'],
+    ['let max = 3; let Max = 4; Hold(std::max(x, y))', 'Hold(std::max(x, y))'],
     ['let sqrt = 3; let Sqrt = 4; x * 8^(1/2)', '2std::sqrt(2) * x'],
     ['let Max = 4; std::max(x, y)', 'max(x, y)'],
     [

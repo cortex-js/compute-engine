@@ -37,6 +37,7 @@ import {
   tensorCellExpression,
   tensorShape,
 } from '../boxed-expression/tensor-view.js';
+import { failedCellError } from '../boxed-expression/error-value.js';
 import { computeWithCallCells } from '../boxed-expression/call-cells.js';
 import { reducedTotalDegree } from '../boxed-expression/polynomials.js';
 import {
@@ -691,7 +692,10 @@ function withCallCells(def: OperatorDefinition): OperatorDefinition {
  * value of the call. When that result is `undefined`, the call stays
  * unevaluated. The operands at other parameters are not changed.
  */
-function withRangeRowsListed(def: OperatorDefinition): OperatorDefinition {
+function withRangeRowsListed(
+  def: OperatorDefinition,
+  reads: 'whole' | 'points' | 'cells' = 'whole'
+): OperatorDefinition {
   def = withCallCells(def);
   const evaluate = def.evaluate;
   const signature =
@@ -712,17 +716,31 @@ function withRangeRowsListed(def: OperatorDefinition): OperatorDefinition {
     ...def,
     evaluate: (ops, options) => {
       let listedOps: Expression[] | undefined;
+      let failedPointOperand: Expression | undefined;
       for (let i = 0; i < ops.length; i++) {
         const param = matrixParams[i];
         if (param === undefined) continue;
         const listed = rangeRowsAsMatrix(options.engine, ops[i], param);
         if (listed === undefined) return undefined;
-        if (!listed.isValid) return listed;
+        if (!listed.isValid) {
+          if (
+            reads === 'whole' ||
+            (!isFunction(listed, 'List') && !isFunction(listed, 'Tuple'))
+          )
+            return failedCellError(listed, true);
+          if (reads === 'points') failedPointOperand ??= listed;
+        }
         if (listed !== ops[i]) {
           listedOps ??= [...ops];
           listedOps[i] = listed;
         }
       }
+      // A point list on either side makes this a point-wise operation. List
+      // the operands first so a lazy point list works in either position.
+      if (failedPointOperand !== undefined && !(listedOps ?? ops).some((op) =>
+        isFunction(op, 'List') && (isPointListValue(op) ||
+          (op.ops.some(isTuple) && op.ops.every(isPointCell)))
+      )) return failedCellError(failedPointOperand, true);
       if (listedOps === undefined) return evaluate(ops, options);
       const result = evaluate(listedOps, options);
       // An application that stays unevaluated holds the operands as they
@@ -2425,9 +2443,16 @@ function pointListDotProduct(
 
   const results: Expression[] = [];
   for (let i = 0; i < n; i++) {
-    const as = pointComponents(sides[0]?.[i] ?? ops[0]);
-    const bs = pointComponents(sides[1]?.[i] ?? ops[1]);
+    const lhs = sides[0]?.[i] ?? ops[0];
+    const rhs = sides[1]?.[i] ?? ops[1];
+    const as = pointComponents(lhs);
+    const bs = pointComponents(rhs);
     if (as === undefined || bs === undefined) return undefined;
+    const failed = failedCellError(lhs, true) ?? failedCellError(rhs, true);
+    if (failed !== undefined) {
+      results.push(failed);
+      continue;
+    }
     if (as.length !== bs.length)
       return ce.error(
         'incompatible-dimensions',
@@ -2481,7 +2506,7 @@ function pointCellsDotProduct(
   const sides: Array<ReadonlyArray<Expression> | undefined> = [];
   for (let i = 0; i < 2; i++) {
     if (cells[i] !== undefined) sides.push(cells[i]);
-    else if (isTuple(ops[i])) sides.push(undefined);
+    else if (isTuple(ops[i]) || isFunction(ops[i], 'Tuple')) sides.push(undefined);
     else if (isPointListValue(ops[i])) {
       const points = pointListPoints(ops[i]);
       if (points === undefined) return undefined;
@@ -2501,6 +2526,11 @@ function pointCellsDotProduct(
   for (let i = 0; i < n; i++) {
     const a = sides[0]?.[i] ?? ops[0];
     const b = sides[1]?.[i] ?? ops[1];
+    const failed = failedCellError(a, true) ?? failedCellError(b, true);
+    if (failed !== undefined) {
+      results.push(failed);
+      continue;
+    }
     if (isAbsentSymbol(a) || isAbsentSymbol(b)) {
       results.push(ce.Missing);
       continue;
@@ -2524,7 +2554,8 @@ function pointCellsDotProduct(
  * whose every branch is a point.
  */
 function isPointCell(x: Expression): boolean {
-  if (isAbsentSymbol(x) || isTuple(x)) return true;
+  if (isAbsentSymbol(x) || isTuple(x) || isFunction(x, 'Tuple') || isFunction(x, 'Error'))
+    return true;
   const restriction = restrictionParts(x);
   if (restriction !== undefined) return isTuple(restriction.value);
   if (isFunction(x, 'Which'))
@@ -4571,6 +4602,9 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         const op = listedLazyMatrix(ce, modular?.matrix ?? ops[0]);
         if (op === undefined) return undefined;
 
+        const failed = failedCellError(op, true);
+        if (failed !== undefined) return failed;
+
         if (modular !== undefined) {
           const reduced = modularRref(ce, op, modular.modulus);
           if (reduced === undefined || !('pivotCols' in reduced))
@@ -5291,7 +5325,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         }
         return ce.function('MatrixMultiply', lowered).evaluate();
       },
-    }),
+    }, 'points'),
 
     HadamardProduct: withRangeRowsListed({
       examples: ['HadamardProduct([[1, 2], [3, 4]], [[5, 6], [7, 8]])'],
@@ -5342,14 +5376,13 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         const B = ops[1];
 
         // Both operands must be tensors of the same shape.
-        if (!isTensorValue(A) || !isTensorValue(B)) return undefined;
-
-        const aTensor = packTensor(ce, A);
-        const bTensor = packTensor(ce, B);
+        const pack = A.isValid && B.isValid ? packTensor : packStructural;
+        const aTensor = pack(ce, A);
+        const bTensor = pack(ce, B);
         if (!aTensor || !bTensor) return undefined;
 
-        const shapeA = A.shape;
-        const shapeB = B.shape;
+        const shapeA = aTensor.shape;
+        const shapeB = bTensor.shape;
         if (
           shapeA.length !== shapeB.length ||
           shapeA.some((d, i) => d !== shapeB[i])
@@ -5359,10 +5392,20 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             `${shapeA.join('x')} vs ${shapeB.join('x')}`
           );
 
+        if (!A.isValid || !B.isValid) {
+          const products = aTensor.data.map((a, i) => {
+            const lhs = tensorCellExpression(ce, a, aTensor.holdsFloat);
+            const rhs = tensorCellExpression(ce, bTensor.data[i], bTensor.holdsFloat);
+            return failedCellError(lhs, true) ?? failedCellError(rhs, true) ??
+              ce.function('Multiply', [lhs, rhs]).evaluate();
+          });
+          return buildNestedList(ce, products, shapeA, 0);
+        }
+
         // Element-wise product (reuses the tensor field's broadcast multiply).
         return aTensor.multiply(bTensor).expression;
       },
-    }),
+    }, 'cells'),
 
     MatrixRank: withCallCells({
       examples: [
@@ -5395,6 +5438,9 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         // A lazy matrix or a `Range` row is listed (`listedLazyMatrix`).
         const op = listedLazyMatrix(ce, modular?.matrix ?? ops[0]);
         if (op === undefined) return undefined;
+
+        const failed = failedCellError(op, true);
+        if (failed !== undefined) return failed;
 
         if (modular !== undefined) {
           const reduced = modularRref(ce, op, modular.modulus);
@@ -5624,6 +5670,10 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         // collection operator); this arm is the same answer for a route that
         // reaches the handler directly. (Before, the driver stood aside beside
         // a list operand and this handler answered `[NaN, NaN, NaN]`.)
+        for (const op of ops) {
+          const failed = failedCellError(op, true);
+          if (failed !== undefined) return failed;
+        }
         if (ops.some((op) => isAbsentSymbol(op)))
           return absentScalarMarker(ce, expression);
         // A restricted point or vector whose condition is not decided moved
@@ -7002,11 +7052,16 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           isFunction(x, 'List') &&
           x.nops <= MAX_POINT_LIST_NORM &&
           x.ops.some((pt) => !isTuple(pt)) &&
-          x.ops.some((pt) => !isAbsentSymbol(pt)) &&
+          x.ops.some((pt) => !isAbsentSymbol(pt) && !isFunction(pt, 'Error')) &&
           x.ops.every(isPointCell)
         ) {
           const norms: Expression[] = [];
           for (const pt of x.ops) {
+            const failed = failedCellError(pt, true);
+            if (failed !== undefined) {
+              norms.push(failed);
+              continue;
+            }
             if (isAbsentSymbol(pt)) {
               norms.push(ce.Missing);
               continue;
@@ -7037,7 +7092,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           const norms: Expression[] = [];
           for (const pt of x.each()) {
             if (!isFunction(pt, 'Tuple')) return undefined;
-            const n = vectorNorm(pt.ops);
+            const n = failedCellError(pt, true) ?? vectorNorm(pt.ops);
             if (n === undefined) return undefined;
             norms.push(n);
           }
@@ -7311,7 +7366,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
 
         return undefined;
       },
-    }),
+    }, 'points'),
 
     // Compute the eigenvalues of a square matrix
     // For 2×2 matrices: uses characteristic polynomial (symbolic)

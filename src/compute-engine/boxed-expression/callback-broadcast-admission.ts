@@ -28,6 +28,7 @@ import { callbackIncompatibility } from '../../common/type/compatibility.js';
 import {
   collectionElementType,
   resolveTypeAlias,
+  unionArms,
 } from '../../common/type/utils.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import type {
@@ -36,7 +37,12 @@ import type {
   NamedElement,
   Type,
 } from '../../common/type/types.js';
-import { isTupleShapedType, mayCarryDimensions } from '../collection-utils.js';
+import {
+  acceptsAbsentOrNaNTypeAt,
+  isTupleShapedType,
+  mayCarryDimensions,
+} from '../collection-utils.js';
+import { callbackSymbolDefinition } from './callback-arity.js';
 import { isScalarType } from './function-literal.js';
 import { substituteDeclaredBounds } from './generic-instantiation.js';
 import {
@@ -47,6 +53,25 @@ import {
 } from '../../common/type/instantiate.js';
 import type { Expression } from '../global-types.js';
 import { isFunction, isSymbol } from './type-guards.js';
+
+/** Compare the callback with what the operator supplies. A function literal
+ * admits an absent argument by the same rule as a direct call. A function
+ * with several clauses chooses its clause from the actual argument. */
+export function callbackAcceptsSupply(
+  fn: Expression,
+  type: Type,
+  supply: FunctionSignature
+): boolean {
+  return callbackIncompatibility(supply, type, (arg, param) => {
+    if (!unionArms(arg).some((arm) => acceptsAbsentOrNaNTypeAt(arm, param)))
+      return false;
+    if (isFunction(fn, 'Function')) return true;
+    const def = callbackSymbolDefinition(fn);
+    if (def === undefined) return false;
+    if ('operator' in def) return def.operator._lambdaLiteral !== undefined;
+    return !def.value._hasValueProvider && isFunction(def.value.value, 'Function');
+  }) === undefined;
+}
 
 /**
  * Whether the callback operand `fn` is applied to a collection argument by

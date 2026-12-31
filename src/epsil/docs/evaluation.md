@@ -986,6 +986,12 @@ let z = "a" + 1
 // ➔ 5, with diagnostics for the invalid statement
 ```
 
+A tuple can hold a failed coordinate. Passing the tuple to a function preserves
+its other coordinates. For example, `(t => t[1])((2, numberFrom("bad")))` gives `2`. An
+operation that needs the failed coordinate, such as adding the tuple to
+`(1, 1)`, gives its error. A parameter type still checks the tuple's length
+and the types of its successful coordinates.
+
 A nested block or function body stops at its error instead of continuing its
 remaining statements. Cancellation stops the program; it is not an ordinary
 statement failure.

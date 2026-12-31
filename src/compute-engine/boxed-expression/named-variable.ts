@@ -169,7 +169,11 @@ export function variableParts(
   if (head === 'Limit') {
     if (isNamedLimit(ops) && isFunction(ops[0], 'Function'))
       parts.push(ops[0].op2);
-    else if (ops.length >= 3 && isRequest(ops[1])) parts.push(ops[1]);
+    else if (
+      ops.length >= 3 &&
+      (isRequest(ops[1]) || (isSymbol(ops[1]) && !isFunctionForm(head, ops)))
+    )
+      parts.push(ops[1]);
     else if (isFunction(ops[1], 'To')) parts.push(ops[1].op1);
   } else if (NUMERICAL.has(head)) {
     const clause = numericalClause(head as NumericalOperator, ops);
@@ -263,11 +267,5 @@ export function waitsForFunction(head: string, ops: Operands): boolean {
  * of the names is computed: the operator does not wait for its formula. */
 export function namesKnownVariable(head: string, ops: Operands): boolean {
   if (!HEADS.has(head) || isFunctionForm(head, ops)) return false;
-  if (head === 'Limit') {
-    if (isNamedLimit(ops)) return true;
-    if (isFunction(ops[0], 'Function')) return false;
-    if (isFunction(ops[1], 'To')) return isSymbol(ops[1].op1);
-    return ops.length >= 3 && isSymbol(ops[1]);
-  }
   return variableNamesOf(head, ops) !== undefined;
 }

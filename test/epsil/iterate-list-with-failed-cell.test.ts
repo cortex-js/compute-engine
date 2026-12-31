@@ -524,6 +524,98 @@ describe('EPSIL A MAP OVER ROWS THAT HOLD AN ERROR (CE-4821)', () => {
   const valueAsync = async (source: string) =>
     (await executeEpsilAsync(new ComputeEngine(), source)).value.toString();
 
+  // CE-4849. A tuple is one value, and passing it does not read its parts.
+  test.each([
+    ['map(t => t[1], l)', '[2,1]'],
+    ['map(t => first(t), l)', '[2,1]'],
+    ['map(t => t[2], l)', `[${BAD},2]`],
+    ['map(t => length(t), l)', '[2,2]'],
+    ['(t => t[1])(p)', '2'],
+    ['minBy(l, t => t[1])', '(1, 2)'],
+    ['filter(l, t => t[1] == 1)', '[(1, 2)]'],
+    ['reduce(l, (a, t) => a + t[1], 0)', '3'],
+    ['((t: tuple<number, number>) => 3)(p)', '3'],
+    ['p + (1, 1)', BAD],
+    ['l + (1, 1)', `[${BAD},(2, 3)]`],
+    ['(2, Error("k")) + (1, 1)', 'Error("k")'],
+    ['(2, Error("k")) == (2, 1)', 'Error("k")'],
+    ['(2, Error("k")) != (1, 1)', 'True'],
+    ['(1, 2) == [1, Error("k")]', 'False'],
+    ['[1, Error("k")] != (1, 2)', 'True'],
+    ['(1, Error("t")) == [1, Error("k")]', 'False'],
+    ['[(1, 2)] == [[1, Error("k")]]', 'False'],
+    ['[1, 2] == [1, Error("k")]', 'Error("k")'],
+    ['N(l |> map(t => 1))', '[1,1]'],
+    ['p == (2, 1)', BAD],
+    ['p == (1, 3)', 'False'],
+    ['(p[2], 1) == (0, 2)', 'False'],
+  ])('a tuple with a failed coordinate in %s', async (call, expected) => {
+    const source = 'let p: any = (2, numberFrom("bad"))\nlet l = [p, (1, 2)]\n' + call;
+    expect(value(source)).toBe(expected);
+    expect(await valueAsync(source)).toBe(expected);
+  });
+
+  test.each([
+    ['p + (1, 1)', '(2, 3)'],
+    ['p == (1, 2)', 'True'],
+  ])('a failed branch in a coordinate is read on demand by %s', (call, good) => {
+    for (const q of [1, -1]) {
+      const ce = new ComputeEngine();
+      const program = 'let p = (1, if q > 0 { 2 } else { Error("bad") })\n' + call;
+      const held = executeEpsil(ce, program).value;
+      ce.assign('q', q);
+      expect(held.evaluate().toString()).toBe(q === 1 ? good : 'Error("bad")');
+    }
+  });
+
+  test.each(['((t: tuple<number, number>) => 7)(p)',
+    'first(map((t: tuple<number, number>) => 7, [p]))'])(
+    '%s rechecks a conditional coordinate once its value is known', (call) => {
+      for (const q of [1, -1]) {
+        const ce = new ComputeEngine();
+        const program = 'let p: any = (1, if q > 0 { "s" } else { Error("bad") })\n' + call;
+        const held = executeEpsil(ce, program).value;
+        ce.assign('q', q);
+        const result = held.evaluate();
+        if (q > 0) expect(result.toString()).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+        else expect(result.json).toBe(7);
+      }
+    }
+  );
+
+  test('a failed coordinate does not turn a plain tuple into a nominal value', () => {
+    const setup = 'type P = tuple<x: integer, y: integer>\n';
+    for (const coord of ['2', 'numberFrom("bad")']) {
+      const call = `let p: any = (1, ${coord})\n((t: P) => 3)(p)`;
+      expect(value(setup + call)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+    }
+    expect(value(setup + '((t: P) => 3)(P(1, 2))')).toBe('3');
+  });
+
+  // CE-4945. A failed cell contributes no type constraint. Other cells,
+  // container kind and length are still known at the call.
+  test.each([
+    ['[numberFrom("bad"), 2]', 'integer', false],
+    ['[numberFrom("bad"), 2]', 'list<string>', false],
+    ['[numberFrom("bad"), 2]', 'vector<3>', false],
+    ['[numberFrom("bad"), 2]', 'list<number>', true],
+    ['[numberFrom("bad"), 2]', 'dictionary<number>', false],
+    ['[numberFrom("bad"), 2]', 'record{a: number}', false],
+    ['([numberFrom("bad"), 2], 1)', 'tuple<string, number>', false],
+    ['([numberFrom("bad"), 2], 1)', 'tuple<list<number>, number>', true],
+  ])('passes %s at %s only when the good parts fit', (arg, type, fits) => {
+    const call = `let p: any = ${arg}\n((t: ${type}) => 3)(p)`;
+    if (fits) expect(value(call)).toBe('3');
+    else expect(value(call)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+  });
+
+  test.each(['integer', 'tuple<string, number>', 'tuple<number>'])(
+    'the successful parts of a tuple must fit %s', (type) => {
+      const call = `let p: any = (2, numberFrom("bad"))\n((t: ${type}) => 3)(p)`;
+      expect(value(call)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+    }
+  );
+
   test('the witness: the callback reads the good entry of the row', () => {
     expect(
       value(
@@ -542,6 +634,23 @@ describe('EPSIL A MAP OVER ROWS THAT HOLD AN ERROR (CE-4821)', () => {
         'let m = [{a: numberFrom("bad"), b: "u"}, {a: 1, b: "v"}]\nm |> map(x => x["b"])'
       )
     ).toBe('["u","v"]');
+  });
+
+  // CE-4807 and CE-4943. A named callback and a captured source read the
+  // same fields as a callback that receives its row directly.
+  test.each([
+    ['map(f, l)', '[2,5]'],
+    ['reduce(l, g, 0)', '7'],
+    ['filter(l, h)', '[{"a" -> 1, "b" -> 5}]'],
+    ['((x, y) => x.b + y)(l[1])(3)', '5'],
+    ['let d = filter(l[1], e => True)\nd["b"]', '2'],
+    ['let d = filter(l[1], e => True)\nd.b', '2'],
+    ['N(l |> map(x => x["b"]))', '[2,5]'],
+    ['(1..2) |> map(i => l[i].b)', '[2,5]'],
+  ])('reads the good field in %s', async (call, expected) => {
+    const setup = L + 'function f(x) { x.b }\nfunction g(s, x) { s + x.b }\nfunction h(x) { x.b > 3 }\n';
+    expect(value(setup + call)).toBe(expected);
+    expect(await valueAsync(setup + call)).toBe(expected);
   });
 
   test('the asynchronous route gives the same values', async () => {

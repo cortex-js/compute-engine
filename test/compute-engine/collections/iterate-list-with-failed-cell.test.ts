@@ -79,7 +79,7 @@ describe('A LIST LITERAL WITH A FAILED CELL IS A COLLECTION', () => {
     // A tuple is one value (a point), not a sequence of elements.
     const t = box(['Tuple', 1, ['Divide', 1, { str: 'a' }], 3]);
     expect(t.isCollection).toBe(false);
-    expect(box(['Length', t.json]).evaluate().operator).toBe('Length');
+    expect(box(['Length', t.json]).evaluate().re).toBe(3);
   });
 });
 
@@ -308,15 +308,14 @@ describe('A CALLBACK RECEIVES A NESTED FAILED CELL', () => {
     // A bare failed cell is the error of the application (the body does not
     // run for it).
     [['Map', ['Function', 1, 'u'], BOXED_FAILURE], `[1,${TYPE_ERROR},1]`],
-    // A tuple with a failed coordinate freezes the application: the cell is
-    // its error, not the absence marker `NaN`.
+    // The function ignores the tuple's coordinates.
     [
       [
         'Map',
         ['Function', 1, 'u'],
         ['List', ['Tuple', 2, ['Divide', 1, { str: 'a' }]], ['List', 1]],
       ],
-      `[${TYPE_ERROR},1]`,
+      '[1,1]',
     ],
   ])('%j', (json, expected) => {
     expect(evaluate(json)).toBe(expected);

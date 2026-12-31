@@ -24,6 +24,7 @@ import {
   negativeBinomialMass,
   poissonMass,
 } from '../numerics/densities.js';
+import { continuousQuantile } from '../numerics/distributions.js';
 import { MAX_CHUNK_COUNT } from '../numerics/value-scaled-caps.js';
 import { apca } from '@arnog/colors';
 import {
@@ -2098,6 +2099,11 @@ export const REAL_FUNCTIONS = Object.freeze({
   // with the same operands.
   chisquarecdf: chiSquareCumulative,
   gammacdf: gammaCumulative,
+  studenttquantile: (degrees: number, p: number): number => {
+    if (p === 0) return -Infinity;
+    if (p === 1) return Infinity;
+    return continuousQuantile('StudentTDistribution', [degrees], p, 1 - p);
+  },
   // A pole is +∞ (the interpreter's `~oo`).
   digamma: (x: number): number => SYS_HELPERS.digamma(x),
   trigamma: (x: number): number => SYS_HELPERS.trigamma(x),

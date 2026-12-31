@@ -13344,6 +13344,7 @@ function lowerOnce(
           'an array as the result of the compiled code, alone or in a record or a list (the result holds no reference of the engine)'
         );
     }
+    lists.finishPrefixes(p);
     return {
       ...p,
       inputs,

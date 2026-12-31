@@ -811,8 +811,13 @@ function* namedVariableSteps(
     if (!formula.isValid) return undefined;
     const value = valueAt(formula);
     if (!value.has('Integrate')) return value;
+    // Sampling an inner integral whose value is already infinite cannot
+    // decide the sign of its coefficient over the outer interval.
     if (
-      (!numericApproximation && written.has('Integrate')) ||
+      (written.has('Integrate') &&
+        (!numericApproximation ||
+          (isFunction(formula, 'Multiply') &&
+            formula.ops.some((op) => isNumber(op) && op.isInfinity === true)))) ||
       (!formula.has(['If', 'Which', 'When']) &&
         !losesFunction(written, formula, names))
     )
