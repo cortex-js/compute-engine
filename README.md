@@ -1,11 +1,11 @@
 <div align="center">
-    <img alt="math live" src="assets/compute-engine.jpg?raw=true"/>
+    <img alt="Compute Engine. A calculation on graph paper expands 3(x + 2) + 2x to 3x + 6 + 2x and simplifies it to 5x + 6." src="assets/compute-engine.jpg?raw=true"/>
 </div>
 
 <h3><strong>Compute Engine</strong></h3>
 <h1>Symbolic manipulation and numeric evaluation of MathJSON expressions</h1>
 
-[MathJSON](https://cortexjs.io/math-json/) is a lightweight mathematical
+[MathJSON](https://epsil.dev/math-json/) is a lightweight mathematical
 notation interchange format based on JSON.
 
 The Compute Engine can parse LaTeX to MathJSON, serialize MathJSON to
@@ -225,7 +225,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for an overview of the codebase.
 ## Related Projects
 
 <dl>
-  <dt><a href="https://cortexjs.io/math-json/">MathJSON</a></dt>
+  <dt><a href="https://epsil.dev/math-json/">MathJSON</a></dt>
   <dd>A lightweight mathematical notation interchange format</dd>  
   <dt><a href="https://cortexjs.io/mathlive">MathLive</a> (on <a href="https://github.com/arnog/mathlive">GitHub</a>)</dt>
   <dd>A Web Component for math input.</dd>  

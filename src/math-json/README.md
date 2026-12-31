@@ -1,7 +1,3 @@
-<div align="center">
-    <img alt="math live" src="../../assets/math-json.jpg?raw=true">
-</div>
-
 <h3><strong>LaTeX Syntax</strong></h3>
 <h1>Parse and Serialize MathJSON</h1>
 
@@ -11,8 +7,7 @@
 | `e^{\imaginaryI \pi }+1=0` | `["Eq", ["Power", "E", ["Add", ["Multiply", "Pi", "ImaginaryI"], 1]], 0]` |
 | `\sin^{-1}\prime(x)`       | `[["Derivative", ["InverseFunction", "Sin"]], "x"]`                       |
 
-Reference documentation and guides at
-[cortexjs.io/math-json](https://cortexjs.io/math-json/).
+Reference documentation and guides at [epsil.dev/math-json](https://epsil.dev/math-json/).
 
 ## Using the LaTeX Parser/Serializer
 
@@ -34,14 +29,14 @@ console.log(ce.serialize(["Apply", ["InverseFunction", "Sin"], "x"]));
 
 # More
 
-- [MathJSON format](https://cortexjs.io/math-json/)
-- [MathJSON Dictionaries](https://cortexjs.io/compute-engine/dictionaries/)
+- [MathJSON format](https://epsil.dev/math-json/)
+- [MathJSON Standard Library](https://epsil.dev/compute-engine/standard-library/)
 
 ## Related Projects
 
 <dl>
-  <dt><a href="https://cortexjs.io/mathlive">MathLive</a> (on <a href="https://github.com/arnog/mathlive">GitHub</a>)</dt>
+  <dt><a href="https://mathlive.io/mathfield/">MathLive</a> (on <a href="https://github.com/arnog/mathlive">GitHub</a>)</dt>
   <dd>A Web Component for math input.</dd>  
-  <dt><a href="https://cortexjs.io/compute-engine">Compute Engine</a> (on <a href="https://github.com/cortex-js/compute-engine/tree/master/src/compute-engine">GitHub</a>)</dt>
+  <dt><a href="https://epsil.dev/compute-engine/">Compute Engine</a> (on <a href="https://github.com/cortex-js/compute-engine/tree/master/src/compute-engine">GitHub</a>)</dt>
   <dd>The CortexJS Compute Engine performs calculations on MathJSON expressions</dd>  
 </dl>

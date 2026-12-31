@@ -21,7 +21,7 @@ MCP server instead: `npx epsil --from latex -e '\int_0^1 x^2\,dx'` prints
 ## What the Compute Engine Is
 
 A symbolic and numeric math engine for JavaScript. It parses LaTeX into
-[MathJSON](https://cortexjs.io/math-json/), a JSON representation of math
+[MathJSON](https://epsil.dev/math-json/), a JSON representation of math
 (`["Add", "x", 1]`), and evaluates, simplifies, solves, differentiates,
 integrates and compiles expressions. It serializes back to LaTeX or MathJSON.
 
