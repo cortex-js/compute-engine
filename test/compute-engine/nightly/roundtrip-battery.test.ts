@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine, type Expression } from '../../../src/compute-engine.js';
 
 /**
  * NIGHTLY — .json round-trip battery.
@@ -117,6 +117,41 @@ describeNightly('NIGHTLY round-trip battery — structural forms', () => {
       if (!same) throw new Error(`NOT isSame — ${c.label}: ${detail}`);
       expect(same).toBe(true);
     });
+  }
+});
+
+// Two trees with identical JSON can still give different values on a branch
+// cut. Check the values after substituting for the remaining variable.
+describeNightly('Complex arithmetic across LaTeX and MathJSON', () => {
+  function checkCopies(expr: Expression): void {
+    const copies = { MathJSON: ce.expr(expr.json), LaTeX: ce.parse(expr.latex) };
+    for (const x of [0.61, 1.31]) {
+      const expected = expr.subs({ x }).N();
+      const scale = Math.max(1, Math.hypot(expected.re, expected.im));
+      for (const [format, copy] of Object.entries(copies)) {
+        const actual = copy.subs({ x }).N();
+        const error = Math.hypot(
+          actual.re - expected.re,
+          actual.im - expected.im
+        );
+        if (!(error < 1e-10 * scale))
+          throw new Error(
+            `${format} of ${expr.latex} at x=${x} gave ${actual}, expected ${expected}`
+          );
+      }
+    }
+  }
+
+  const constants = ['ImaginaryUnit', ['Complex', 1, 2], -0.5] as const;
+  for (const op of ['Power', 'Log', 'Root']) {
+    for (const base of [-0.13, -2, 0.75, 'Pi', 'ImaginaryUnit']) {
+      it(`${op} with first operand ${base}`, () => {
+        ce.precision = 'machine';
+        for (const constant of constants)
+          for (const inner of ['Add', 'Multiply', 'Divide', 'Power'])
+            checkCopies(ce.expr([op, base, [inner, constant, 'x']]));
+      });
+    }
   }
 });
 

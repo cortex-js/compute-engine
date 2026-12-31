@@ -21,6 +21,24 @@ function isNaturalLogBase(base: Expression): boolean {
   return isLibraryConstant(base, 'ExponentialE');
 }
 
+// Even a real exponent can wind a negative or complex base around zero.
+// Keep the generic-real convention when the sign is unknown.
+function canExtractPower(base: Expression): boolean {
+  return (
+    isEligibleRealRewrite(base) && onBranchCut(base.engine, 'Ln', base) !== true
+  );
+}
+
+// For real x, x^(2k/q) with odd q has the same value at x and |x|.
+function needsAbsoluteBase(exp: Expression): boolean {
+  return (
+    exp.isEven === true ||
+    (exp.isRational === true &&
+      exp.numerator.isEven === true &&
+      exp.denominator.isOdd === true)
+  );
+}
+
 /**
  * The logarithm of `arg` in the base `base`. A base of 10 is left out, as the
  * parser does for `\log_{10}` and as `ln()` does for a base of 10
@@ -531,13 +549,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         }
         // ln(x^n) -> n*ln(|x|) when n is even — sound for every real x (SYM
         // P0-2); requires a real-eligible base (bail on declared complex, D4).
-        if (
-          (exp.isEven === true ||
-            (exp.isRational === true &&
-              exp.numerator.isEven === true &&
-              exp.denominator.isOdd === true)) &&
-          isEligibleRealRewrite(base)
-        ) {
+        if (needsAbsoluteBase(exp) && isEligibleRealRewrite(base)) {
           return {
             value: exp.mul(ce._fn('Ln', [ce._fn('Abs', [base])])),
             because: 'ln(x^n) -> n*ln(|x|) when n even',
@@ -548,10 +560,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         // (D3). On the negative real axis the odd / irrational cases differ by a
         // multiple of 2πi (e.g. ln(x³) = 3ln(x) is wrong at x = -3), so a
         // provably-negative base stays symbolic; a declared-complex base bails.
-        if (
-          isEligibleRealRewrite(base) &&
-          onBranchCut(ce, 'Ln', base) !== true
-        ) {
+        if (canExtractPower(base)) {
           return {
             value: exp.mul(ce._fn('Ln', [base])),
             because: 'ln(x^n) -> n*ln(x)',
@@ -591,13 +600,15 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       }
     }
 
-    // ln(e^x / y) -> x - ln(y)
+    // Dividing by a negative real gives argument +π, while subtracting
+    // its logarithm gives −π. The denominator must be non-negative.
     if (isFunction(arg, 'Divide')) {
       if (
         arg.op1?.operator === 'Power' &&
         isFunction(arg.op1) &&
         isLibraryConstant(arg.op1.op1, 'ExponentialE') &&
-        isRealLogExponent(arg.op1.op2)
+        isRealLogExponent(arg.op1.op2) &&
+        isNonNegativeLogArgument(arg.op2)
       ) {
         return {
           value: arg.op1.op2.sub(ce._fn('Ln', [arg.op2])),
@@ -691,7 +702,8 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
     if (
       isFunction(arg, 'Power') &&
       arg.op1?.isSame(logBase) &&
-      isMergeable(logBase)
+      isMergeable(logBase) &&
+      canExtractPower(logBase)
     ) {
       return { value: arg.op2, because: 'log_c(c^x) -> x' };
     }
@@ -732,9 +744,8 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       if (powerBase && exp) {
         if (
           powerBase.isNonNegative === true ||
-          (isEligibleRealRewrite(powerBase) &&
-            (exp.isOdd === true || exp.isRational === false) &&
-            onBranchCut(ce, 'Ln', powerBase) !== true)
+          ((exp.isOdd === true || exp.isRational === false) &&
+            canExtractPower(powerBase))
         ) {
           return {
             value: exp.mul(logInBase(ce, powerBase, logBase)),
@@ -743,7 +754,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         }
         // log_c(x^n) -> n*log_c(|x|) when n is even — sound for every real x;
         // bail on a declared-complex base (D4).
-        if (exp.isEven === true && isEligibleRealRewrite(powerBase)) {
+        if (needsAbsoluteBase(exp) && isEligibleRealRewrite(powerBase)) {
           return {
             value: exp.mul(logInBase(ce, ce._fn('Abs', [powerBase]), logBase)),
             because: 'log_c(x^n) -> n*log_c(|x|) when n even',
@@ -753,28 +764,12 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         if (
           exp.isRational === true &&
           exp.isInteger === false &&
-          isEligibleRealRewrite(powerBase)
+          canExtractPower(powerBase)
         ) {
-          const j = exp.json;
-          if (Array.isArray(j) && j[0] === 'Rational') {
-            const p = j[1] as number;
-            const q = j[2] as number;
-            // q even: x >= 0 implied (even root), no |x| needed
-            // q odd, p odd: preserves sign, no |x| needed
-            // q odd, p even: x^{p/q} is non-negative, need |x|
-            if (q % 2 === 0 || p % 2 !== 0) {
-              return {
-                value: exp.mul(logInBase(ce, powerBase, logBase)),
-                because: 'log_c(x^{p/q}) -> (p/q)*log_c(x)',
-              };
-            }
-            return {
-              value: exp.mul(
-                logInBase(ce, ce._fn('Abs', [powerBase]), logBase)
-              ),
-              because: 'log_c(x^{p/q}) -> (p/q)*log_c(|x|) when p even',
-            };
-          }
+          return {
+            value: exp.mul(logInBase(ce, powerBase, logBase)),
+            because: 'log_c(x^{p/q}) -> (p/q)*log_c(x)',
+          };
         }
       }
     }
@@ -791,7 +786,8 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
           isFunction(factor, 'Power') &&
           factor.op1?.isSame(logBase) &&
           isRealLogExponent(factor.op2) &&
-          isMergeable(logBase)
+          isMergeable(logBase) &&
+          canExtractPower(logBase)
         ) {
           const exp = factor.op2;
           const otherFactors = arg.ops.filter((_, idx) => idx !== i);
@@ -814,7 +810,9 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         isFunction(arg.op1) &&
         arg.op1.op1?.isSame(logBase) &&
         isRealLogExponent(arg.op1.op2) &&
-        isMergeable(logBase)
+        isNonNegativeLogArgument(arg.op2) &&
+        isMergeable(logBase) &&
+        canExtractPower(logBase)
       ) {
         return {
           value: arg.op1.op2.sub(logInBase(ce, arg.op2, logBase)),
@@ -830,7 +828,8 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         isFunction(arg.op2) &&
         arg.op2.op1?.isSame(logBase) &&
         isRealLogExponent(arg.op2.op2) &&
-        isMergeable(logBase)
+        isMergeable(logBase) &&
+        canExtractPower(logBase)
       ) {
         return {
           value: logInBase(ce, arg.op1, logBase).sub(arg.op2.op2),

@@ -1,9 +1,9 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
 import { Expression } from '../../../../src/math-json/types.ts';
 import type { Expression as BoxedExpression } from '../../../../src/compute-engine/global-types';
-import { executeEpsil } from '../../../../src/epsil';
-import { simplify } from '../../../utils';
-import { isNumber } from '../../../../src/compute-engine/boxed-expression/type-guards';
+import { executeEpsil } from '../../../../src/epsil.js';
+import { simplify } from '../../../utils.js';
+import { isNumber } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 export const ce = new ComputeEngine();
 // `x` is a number: `x(-2)` is a product, not a call. Boxing declares
@@ -267,8 +267,8 @@ describe('Canonicalization: Operations Involving 1', () => {
 
 describe('Canonicalization: Ln', () => {
   test('ln(9)/ln(3) = 2', () => checkSimplify('\\frac{\\ln(9)}{\\ln(3)}', 2));
-  test('ln(e^x/y)-x = -ln(y)', () =>
-    checkSimplify('\\ln(e^x/y)-x', '-\\ln(y)'));
+  test('ln(e^x/y) keeps a denominator of unknown sign', () =>
+    checkSimplify('\\ln(e^x/y)', '\\ln(e^x/y)'));
   test('ln(y/e^x) = ln(y)-x', () => checkSimplify('\\ln(y/e^x)', '\\ln(y)-x'));
   test('ln(0) = -infinity', () => checkSimplify('\\ln(0)', '-\\infty'));
   // A logarithm is split or combined only when its arguments are provably
@@ -278,7 +278,8 @@ describe('Canonicalization: Ln', () => {
   test('ln(1) = 0', () => checkSimplify('\\ln(1)', 0));
   test('ln(e) = 1', () => checkSimplify('\\ln(e)', 1));
   test('ln(e^x) = x', () => checkSimplify('\\ln(e^x)', 'x'));
-  test('ln(e^x/y)+ln(y) = x', () => checkSimplify('\\ln(e^x/y)+\\ln(y)', 'x'));
+  test('ln(e^x/|y|)+ln(|y|) = x', () =>
+    checkSimplify('\\ln(e^x/|y|)+\\ln(|y|)', 'x'));
   // A constant ln(e) buried in a Divide numerator/denominator must fold the
   // same way it does inside a bare Multiply (regression: the Divide operand
   // path only ran the numeric-subexpression fold, which skipped Ln).
@@ -730,8 +731,8 @@ describe('Rules: Log', () => {
     checkSimplify('c^{\\log_c(x)/3}', 'x^{1/3}'));
   test('log_c(c^x*y) = x+log_c(y)', () =>
     checkSimplify('\\log_c(c^x*y)', 'x+\\log_c(y)'));
-  test('log_c(c^x/y) = x-log_c(y)', () =>
-    checkSimplify('\\log_c(c^x/y)', 'x-\\log_c(y)'));
+  test('log_c(c^x/|y|) = x-log_c(|y|)', () =>
+    checkSimplify('\\log_c(c^x/|y|)', 'x-\\log_c(|y|)'));
   test('log_c(y/c^x) = log_c(y)-x', () =>
     checkSimplify('\\log_c(y/c^x)', '\\log_c(y)-x'));
   test('log_c(c) = 1', () => checkSimplify('\\log_c(c)', 1));

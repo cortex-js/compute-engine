@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
 
 const ce = new ComputeEngine();
 const simplify = (latex: string) => ce.parse(latex).simplify().toString();
@@ -253,7 +253,7 @@ describe('CE-1060: the Log rules leave out a base of 10', () => {
     ['\\log(x^3)', ['Multiply', 3, ['Log', 'x']]],
     ['\\log(x^{2/3})', ['Multiply', ['Rational', 2, 3], ['Log', ['Abs', 'x']]]],
     ['\\log(10^x y)', ['Add', 'x', ['Log', 'y']]],
-    ['\\log(\\frac{10^x}{y})', ['Add', 'x', ['Negate', ['Log', 'y']]]],
+    ['\\log(\\frac{10^x}{|y|})', ['Add', 'x', ['Negate', ['Log', ['Abs', 'y']]]]],
     ['\\log(\\frac{y}{10^x})', ['Add', ['Negate', 'x'], ['Log', 'y']]],
   ])('%s simplifies to a Log with no base', (latex, expected) => {
     expect(simplified(latex)).toEqual(expected);

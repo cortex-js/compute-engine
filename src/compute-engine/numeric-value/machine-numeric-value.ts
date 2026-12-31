@@ -57,7 +57,9 @@ export class MachineNumericValue extends NumericValue {
       // A NaN imaginary part (`ce.number({ re: Infinity, im: NaN })`) makes
       // the value NaN: the real part is NaN (above), and the imaginary part
       // is `0`, as for every other NaN.
-      if (isNaN(this.im)) this.im = 0;
+      // Negating a real float also negates its zero imaginary part. Keep
+      // +0 so atan2 gives the principal argument +pi on the negative axis.
+      if (this.im === 0 || isNaN(this.im)) this.im = 0;
     }
 
     // Don't expect im to ever be NaN. If it is, it would need to be handled
@@ -137,7 +139,7 @@ export class MachineNumericValue extends NumericValue {
     // the engine has no distinct negative zero
     return floatComplexToExpression([
       numberToExpression(this.decimal + 0),
-      numberToExpression(this.im + 0),
+      numberToExpression(this.im),
     ]);
   }
 

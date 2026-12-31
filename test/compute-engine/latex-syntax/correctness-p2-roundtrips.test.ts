@@ -1,4 +1,5 @@
-import { engine as ce } from '../../utils';
+import { engine as ce } from '../../utils.js';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 
 // Regression tests for the CORRECTNESS_FINDINGS.md P2 "Round-trips" (#1-5) and
 // "Parse / serialize" (#6-10) clusters. Each block references its finding
@@ -93,6 +94,25 @@ describe('P2 round-trips: negative zero normalizes to +0 (#3)', () => {
   test('parse("-0.0") is +0', () => {
     // `-0.0` is a float: its zero is written `0.0`
     expect(ce.parse('-0.0').json).toEqual({ num: '0.0' });
+  });
+});
+
+describe('Complex powers keep their branch across LaTeX and MathJSON', () => {
+  const engine = new ComputeEngine();
+  engine.precision = 'machine';
+
+  test.each([-0.5, -2, 0.5])('base %s raised to i', (base) => {
+    const power = engine.expr(['Power', base, 'ImaginaryUnit']);
+    // |x^i| = exp(-arg x), with arg x = pi on the negative real axis.
+    const magnitude = base < 0 ? Math.exp(-Math.PI) : 1;
+    for (const expr of [
+      power,
+      engine.expr(power.json),
+      engine.parse(power.latex),
+    ]) {
+      const value = expr.N();
+      expect(Math.hypot(value.re, value.im)).toBeCloseTo(magnitude, 13);
+    }
   });
 });
 

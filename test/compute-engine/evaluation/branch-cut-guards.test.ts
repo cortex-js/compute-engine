@@ -12,7 +12,7 @@
  * inferred complex or imaginary).
  */
 
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 
 /** [re, im] pair of `expr.N()` (NaN-safe). */
 function nv(e: any): [number, number] {
@@ -196,6 +196,54 @@ describe('branch-cut-safe behaviors that must not regress', () => {
     expect(ce.parse('\\int \\cot^3(x) dx').evaluate().toString()).toContain(
       'ln(|sin(x)|)'
     );
+  });
+});
+
+describe('powers of the logarithm base preserve the principal value', () => {
+  test.each(['Ln', 'Log'])('%s with a negative denominator', (op) => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.expr(['Greater', 'b', 0]));
+    ce.assume(ce.expr(['Less', 'y', 0]));
+    const base = op === 'Ln' ? 'ExponentialE' : 'b';
+    const quotient = ce.expr(['Divide', ['Power', base, 'x'], 'y']);
+    const log =
+      op === 'Ln' ? ce.expr(['Ln', quotient]) : ce.expr(['Log', quotient, base]);
+    const value = log.simplify().subs({ b: 2, x: 3, y: -5 }).N();
+    expect(value.im).toBeCloseTo(Math.PI / (op === 'Ln' ? 1 : Math.LN2), 10);
+  });
+
+  test.each(['complex', 'negative', 'positive'])('%s base', (domain) => {
+    const ce = new ComputeEngine();
+    ce.declare('b', domain === 'complex' ? 'complex' : 'real');
+    ce.assume(ce.expr(['Greater', 'y', 0]));
+    if (domain !== 'complex') {
+      const relation = domain === 'negative' ? 'Less' : 'Greater';
+      expect(ce.assume(ce.expr([relation, 'b', 0]))).toBe('ok');
+    }
+    const b =
+      domain === 'complex'
+        ? ce.expr(['Complex', -1, 1])
+        : ce.number(domain === 'negative' ? -2 : 2);
+    const at = { b, y: 5 };
+    const exponents = [
+      2, 3, ce.expr(['Rational', 5, 2]), ce.expr(['Rational', 2, 3]),
+    ];
+    for (const n of exponents) {
+      const power = ce.expr(['Power', 'b', n]);
+      const y = ce.symbol('y');
+      for (const arg of [
+        power,
+        power.mul(y),
+        power.div(y),
+        y.div(power),
+      ]) {
+        const log = ce.expr(['Log', arg, 'b']);
+        const expected = log.subs(at).N();
+        const actual = log.simplify().subs(at).N();
+        expect(actual.re).toBeCloseTo(expected.re, 10);
+        expect(actual.im).toBeCloseTo(expected.im, 10);
+      }
+    }
   });
 });
 

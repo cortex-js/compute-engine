@@ -1730,7 +1730,9 @@ const INTEGRATION_RULES: Rule[] = [
     ],
     condition: filter,
   },
-  // \arsech(ax + b) -> (u·arsech(u) + arcsin(u)) / a
+  // With v = arsech(u), ∫v du = u·v − ∫sech(v) dv = u·v + 2 atan(exp(−v)).
+  // The last term tends to zero from both sides of u = 0. Replacing it
+  // with arcsin(u) reverses the sign of its imaginary part for u < −1.
   {
     match: ['Arsech', ['Add', ['Multiply', '_a', '_x'], '__b']],
     replace: [
@@ -1742,7 +1744,17 @@ const INTEGRATION_RULES: Rule[] = [
           ['Add', ['Multiply', '_a', '_x'], '__b'],
           ['Arsech', ['Add', ['Multiply', '_a', '_x'], '__b']],
         ],
-        ['Arcsin', ['Add', ['Multiply', '_a', '_x'], '__b']],
+        [
+          'Multiply',
+          2,
+          [
+            'Arctan',
+            [
+              'Exp',
+              ['Negate', ['Arsech', ['Add', ['Multiply', '_a', '_x'], '__b']]],
+            ],
+          ],
+        ],
       ],
       '_a',
     ],
@@ -4448,7 +4460,8 @@ function establishedAntiderivativeInRadians(
       }
     }
 
-    // Handle ∫ 1/(x·√(x²-1)) dx = arcsec(x)
+    // With u = √(x² − 1), dx/(x·u) = du/(1 + u²) on both intervals.
+    // The derivative of arcsec(x) has |x| in the denominator.
     // Canonical form: ['Divide', 1, ['Multiply', 'x', ['Sqrt', ['Add', ['Power', 'x', 2], -1]]]]
     if (
       fn.op1.isSame(1) &&
@@ -4472,7 +4485,7 @@ function establishedAntiderivativeInRadians(
           );
           const negOneTerm = innerOps.find((op) => op.isSame(-1));
           if (powerTerm && negOneTerm) {
-            return ce.expr(['Arcsec', ce.symbol(index)]);
+            return ce.function('Arctan', [sqrtTerm]);
           }
         }
       }

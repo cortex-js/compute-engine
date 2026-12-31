@@ -63,6 +63,21 @@
   power.** A nested square root of −4 now writes `(-4)^{1/2}` and reads back
   as $2i$.
 
+### Resolved Issues
+
+- **Logarithms keep their principal value.** With a negative or declared
+  complex base `b`, simplifying `log_b(b^3)` no longer gives `3`. The same
+  guard applies to powers in products and quotients. Splitting
+  `ln(e^x/y)` or `log_b(b^x/y)` now requires a known non-negative denominator.
+- **Negating a machine float keeps the argument of a negative real at π.**
+  A LaTeX round trip of `(-0.5)^i` now preserves its magnitude of `exp(-π)`.
+- **Derivatives of `FresnelS`, `FresnelC`, `SinIntegral` and `CosIntegral`**
+  use radians inside their formulas even when the angular unit is degrees,
+  gradians or turns.
+- **Calculus on the negative real axis.** The derivatives of `arcosh(x)`
+  and `arsech(x)` and the antiderivatives of `arsech(x)` and
+  `1/(x sqrt(x² − 1))` now follow the principal values for `x < −1`.
+
 ## 0.240.0 _2026-12-30_
 
 ### New Features

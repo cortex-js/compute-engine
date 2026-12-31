@@ -41,7 +41,8 @@ documented residual it tracks; see the per-suite notes below.
 | `exactness-grid.test.ts` | operator × exact/inexact/special argument classes: exact-real args stay exact/symbolic (not FLOAT), finite N/evaluate consistency, and D2 float-arg numericization | ~105 tests / ~1.8 k cells | ~1.5 s |
 | `type-soundness-grid.test.ts` | full `evaluate().type ⊑ static .type` grid (incl. Gamma/Factorial/Floor/Ceil/Round/Sign of complex/non-integer, which the committed `type-soundness.test.ts` excludes) | ~50 tests / ~5.4 k checks | ~1 s |
 | `mpmath-kernels.test.ts` | special-function values vs **static** mpmath references (≤4 ulp machine for the Wave-3 kernels; ≥13 sig-digit relative for other machine kernels; ≤2 ulp@precision for bignum) | 169 cases | ~1 s |
-| `roundtrip-battery.test.ts` | `ce.expr(x.json).isSame(x)` for numeric (radical literals, complex bignums, big integers, repetends) and structural forms, plus high-precision `.N()` round-trips | 43 tests | ~0.5 s |
+| `roundtrip-battery.test.ts` | Structural and high-precision MathJSON round trips and numeric checks of complex arithmetic through LaTeX and MathJSON | 58 tests | ~1 s |
+| `simplify-values.test.ts` | Compare substitution before and after simplification for positive, negative and complex inputs | 54 tests, 7,776 comparisons | ~4 s |
 | `comparison-matrix.test.ts` | `isSame` is an equivalence relation; `isSame`/`is`/`isEqual` symmetry; `order()` is a reflexive, antisymmetric, transitive, **total** order (incl. NaN rank) | 9 tests | ~0.7 s |
 | `assume-verify-matrix.test.ts` | the assume→verify identity `assume(P) ∈ {ok,tautology} ⇒ verify(P) = true` over a broad predicate battery (extends the 11-case core in `verify.test.ts`) | 27 tests | ~0.8 s |
 | `js-parity-fuzz.test.ts` | compiled-JS vs interpreter `.N()` over ~140 expressions × their point sets (~2.4 k points); compared where the interpreter is finite-real (the real target's domain) | 164 tests | ~1.1 s |
