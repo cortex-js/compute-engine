@@ -38,6 +38,7 @@ list literal.
 | `passes.ts`                    | `scalarize`, `fold`, `strength`, `hoist`, `inline`, `cse`, `invariants`, `dce`                    | Change the effect trace                  |
 | `outline.ts`                   | The pool loops of `runAsync()`: their accumulators, worker programs, the functions that wait      | Change the program                       |
 | `list-recursion.ts`            | The pass that makes a list-building recursion a loop ("Recursions that build a list")             | Read a source expression                 |
+| `sampled.ts`                   | The parts that depend on no sampled input ("Sampled inputs")                                      | Change the program                       |
 | `append.ts`, `prefix.ts`       | The lists of a loop that can keep one array ("Appends in a loop", "Fixed prefix updates")         | Change the program                       |
 | `print.ts`                     | The shared statement printer and the inline policy                                                | Decide anything that depends on a target |
 | `print-js.ts`, `print-glsl.ts` | A `Syntax`: spellings, types, statement forms; the stored code, `run()`                           | Analyse the program                      |
@@ -4486,6 +4487,49 @@ Float64Array, with at most 16,384 elements and 256 roots. A table spans at most
 1,024 consecutive indices. Each refresh overwrites all used slots, including
 when the host reuses the same inputs object.
 
+## Sampled inputs
+
+With the option `sampled` (`Program.sampled`), the printer writes a second text:
+the maker of a function that keeps the parts that depend on no sampled input
+(`printSampled()` of `print.ts`). `fixedInstructions()` of `sampled.ts` finds
+the fixed instructions: no effect, and no read of a sampled input, of a
+parameter of an enclosing loop or of a value that is not fixed. It visits each
+function after its callers, and a parameter is fixed when every call gives it
+one same value or one same constant.
+
+`keptGroups()` puts the fixed instructions of a region that no effect separates
+in one group, before the other instructions. A group with a loop, a call, a
+region, a list or a function of the runtime is kept. It is printed where it is,
+under a flag that the maker declares:
+
+```js
+() => {
+  let _kept0 = false, _kept0_v8;
+  return (_) => {
+    if (!_kept0) { …; _kept0_v8 = v8; _kept0 = true; }
+    return _.x + _kept0_v8;
+  };
+}
+```
+
+Nothing moves out of an arm or a loop. Code that counts `Loop` passes keeps
+nothing (`iterationBudget`), since a kept part would not count its passes again. The user functions are printed inside the maker, because they can hold
+groups. In the `bigint` mode the first failure decides the value, so no fixed
+instruction goes before another one that can fail. A list of a group is not
+updated in place by a later loop, which would change it for the next call.
+
+Three passes read `fixedInstructions()` when the program has sampled inputs:
+`fuseLoops` does not fuse a fixed loop with one that is not, and `forward` and
+`filters` do not move a fixed list into a loop that is not fixed and that reads
+all of it (`keptLists()`). They move any other one as they do without the option:
+a list read at one index, or by a loop that can stop, and one whose elements can
+fail, so `prepare()` builds no element that can fail and that `run()` does not
+read. Without the option, no pass and no text changes.
+
+`sampled-calls.ts` has the calls: the inputs of `prepare()` are checked and
+converted once, and the sampled ones at each call. A batch takes a new function
+of the maker when its columns and index axes are sampled.
+
 ## Effects
 
 Default JavaScript lowers a literal string `RuntimeError` in an `If` arm to
@@ -4957,7 +5001,8 @@ stays on the real lane, as it does in place, so `(F(t), t)` is a point on GLSL
 (CE-1588). So is the inferred complex result of a function that declares none:
 `f(u)` with `f(t: real) = sqrt(1 + t)` compiles on `interval-js`, which has no
 complex lane (CE-3760). A result declared `complex` is a complex. The result is
-a scalar, or a point (a tuple of real or integer numbers,
+a scalar, or a point (a tuple of real or integer numbers, or of complex numbers
+when it has no stated type,
 `Function(Block(PointList(x, y)), x, y)`), and the result of a call is then a
 tuple; a result that is a tuple of such elements or of real or integer scalars
 (`tuple<unknown, unknown>`, `tuple<number, unknown>`, `tuple<any, any>`) takes a

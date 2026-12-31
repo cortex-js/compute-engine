@@ -10039,6 +10039,13 @@ function lowerOnce(
           ]);
         }
       }
+      // An arm `1/0`: the value of a pole on the real lane, as the arm
+      // `1/x` gives at 0. As an operand, the constant declines (`node()`).
+      if (want && can.fullRuntime) {
+        const n = literalNumber(x);
+        if (n?.isInfinity === true && n.im !== 0)
+          return b.constant(Infinity, 'real');
+      }
       // A concrete outer list type takes precedence over the default
       // integer lane inferred for a conditional of empty arms.
       if (selected || expected !== undefined) return lowered(x);

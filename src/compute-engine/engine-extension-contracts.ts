@@ -163,14 +163,17 @@ export function assertCompilationOptionsContract(
 
   assertCompilationOptionsVars(options.vars);
 
-  if (
-    options.frameInputs !== undefined &&
-    (!Array.isArray(options.frameInputs) ||
-      !Array.from(options.frameInputs).every((x) => typeof x === 'string'))
-  )
-    throw new Error(
-      'Invalid compilation option `frameInputs`: expected an array of names'
-    );
+  for (const name of ['frameInputs', 'sampled'] as const) {
+    const names = options[name];
+    if (
+      names !== undefined &&
+      (!Array.isArray(names) ||
+        !Array.from(names).every((x) => typeof x === 'string'))
+    )
+      throw new Error(
+        `Invalid compilation option \`${name}\`: expected an array of names`
+      );
+  }
 
   if (options.fallback !== undefined && typeof options.fallback !== 'boolean') {
     throw new Error(

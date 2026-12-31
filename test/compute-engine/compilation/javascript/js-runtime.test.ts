@@ -299,12 +299,12 @@ describe('the entry point has no engine in it', () => {
       /^src\/compute-engine\/numerics\/[\w-]+\.ts$/,
       /^src\/big-decimal\/[\w-]+\.ts$/,
       // `broadcast.ts` is the batch loop of `loadBroadcast()`: it imports
-      // types only.
+      // types only. So does `sampled-calls.ts`, the calls of `loadPrepared()`.
       // `bigint-runtime.ts` holds the helpers of `mode: 'bigint'`,
       // `matrix-runtime.ts` the matrix kernels and `text-runtime.ts` the
       // text helpers: their value imports are numerics only, and the two
       // string modules below, which import nothing.
-      /^src\/compute-engine\/compilation\/(javascript-runtime|broadcast|bigint-runtime|matrix-runtime|text-runtime)\.ts$/,
+      /^src\/compute-engine\/compilation\/(javascript-runtime|broadcast|sampled-calls|bigint-runtime|matrix-runtime|text-runtime)\.ts$/,
       /^src\/common\/(grapheme-splitter|well-formed-string)\.ts$/,
       // The kernel pool of `loadBroadcastAsync()` and `createKernelPool()`
       // (ROADMAP CE-436). Its value imports are `broadcast.ts`, the two

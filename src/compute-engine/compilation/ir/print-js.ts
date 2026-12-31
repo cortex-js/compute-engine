@@ -48,6 +48,7 @@ import {
   createSysRuntime,
   engineRuntimeSource,
   makeSysHelpers,
+  sampledMaker,
   twoStageRunner,
   type SysHelpers,
 } from '../javascript-runtime.js';
@@ -111,6 +112,7 @@ import {
   LOGIC,
   expressionOf,
   printProgram,
+  printSampled,
   spellingOf,
   type Printed,
   type RegionSpelling,
@@ -1564,6 +1566,12 @@ export type JavaScriptResult = {
    *  `run-async.ts`) over `preambleOnce`, which gives the promise of the
    *  value. */
   readonly asyncCode?: string;
+  /** The code of the option `sampled` (`printSampled()`), over
+   *  `preambleOnce`, and the functions that it gives. */
+  readonly sampled?: {
+    readonly code: string;
+    readonly make: () => (vars: unknown) => unknown;
+  };
 };
 
 /** The runtime `_SYS` of the code: over the engine `ce` (its draws, its
@@ -3081,8 +3089,7 @@ export function printJavaScript(
           `(${previous}_boxed ? ${fallback} : (+${previous}))`,
       },
     };
-  const printed = printProgram(
-    p,
+  const counted: Syntax =
     budget === undefined
       ? syntax
       : {
@@ -3099,10 +3106,8 @@ export function printJavaScript(
             ),
             ...(passes ? [`  _SYS.countLoopPass(${budget});`] : []),
           ],
-        },
-    rows,
-    once
-  );
+        };
+  const printed = printProgram(p, counted, rows, once);
   // The asynchronous text: the `async` copies of the functions that wait,
   // and the entry, each of which restores the caller's state when it ends.
   let asyncCode: string | undefined;
@@ -3146,6 +3151,18 @@ export function printJavaScript(
     ...(syntax.entry?.(printed.body) ?? printed.body),
   ].join('\n');
   const literal = entry.literal === true;
+  // A kept part would not count its passes again, so nothing is kept.
+  const sampledCode =
+    lazy || counts
+      ? undefined
+      : printSampled(
+          p,
+          counted,
+          syntax.entry === undefined ? rows : bigintRows(rows),
+          once,
+          (lines) => syntax.entry?.(lines) ?? lines,
+          syntax.entry !== undefined
+        );
   const expression =
     !literal && !counts && syntax.entry === undefined
       ? expressionOf(printed.body)
@@ -3221,5 +3238,13 @@ export function printJavaScript(
     run,
     printed,
     ...(asyncCode === undefined ? {} : { asyncCode }),
+    ...(sampledCode === undefined
+      ? {}
+      : {
+          sampled: {
+            code: sampledCode,
+            make: sampledMaker(runtimeOf(ce), preambleOnce, sampledCode),
+          },
+        }),
   };
 }

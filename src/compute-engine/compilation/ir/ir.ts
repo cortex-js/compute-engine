@@ -589,6 +589,9 @@ export type Program = {
     string,
     { readonly type: Type; readonly declared: boolean }
   >;
+  /** The option `sampled` of `compile()`: the names of the inputs that
+   *  change at each call (`sampled.ts`). */
+  readonly sampled?: ReadonlySet<string>;
   /** The value kind types that the program reads or makes (the interval
    *  mode: `['enclosure']`, `lower-enclosure.ts`). */
   readonly valueKinds?: readonly string[];

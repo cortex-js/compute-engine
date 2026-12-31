@@ -19,6 +19,22 @@
   `"semicolon"`, `openIntervalStyle: "reversed-brackets"` and
   `decimalSeparator: "{,}"`, the interval from 0.5 to 1 without 1 is written
   `\lbrack0{,}5; 1\lbrack` (#740).
+- **The compile option `sampled` names the inputs that change at each call**, and
+  the result has `prepare(inputs)` for the others. A part that depends on no
+  sampled input, such as a long sum over a slider or the mean of a list, is
+  computed once instead of at each call:
+
+  ```ts
+  const f = compile(ce.parse('y - \\sum_{k=1}^{s} \\sin(k)'), {
+    sampled: ['y'],
+  });
+  const at = f.prepare({ s: 300 }); // again when `s` changes
+  for (const y of ys) at({ y });
+  ```
+
+  It works on `javascript` and `interval-js`, in `broadcast()` and
+  `broadcastAsync()`, and for stored code with `loadPrepared()`. `run()` is
+  unchanged.
 - **`KnuthUpArrow(a, k, b)`** is Knuth's notation with `k` arrows between `a`
   and `b`. One arrow is a power, two are a tower of powers. In LaTeX, write
   `2\uparrow\uparrow 4` or `2\uparrow^{2}4`. `\uparrow` was an unexpected
@@ -64,6 +80,12 @@
 
 ### Resolved Issues
 
+- **A branch `1/0` compiles to JavaScript.** `Which(x = 0, 1/0, True, x)` gives
+  `Infinity` at 0, as a compiled `1/x` does. It declined before, and `run()` used
+  the interpreter. `x + 1/0` still declines (CE-5506).
+- **In the mode `complex`, a user function can return a point with a complex
+  coordinate**, such as `A(p) = (1, arccos(2 p.z - 1))`. It declined when the
+  function had no stated result type (CE-5506).
 - **A surplus operand is an error for `Expand`, `ExpandAll`,
   `PiecewiseExpand`, `Together`, `Distribute`, `Factor`, `Simplify`, `Pipe`,
   `Hold` and `Declare`** (CE-5538). The operand was marked as an error in the

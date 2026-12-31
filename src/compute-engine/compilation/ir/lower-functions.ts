@@ -3840,7 +3840,11 @@ export function functionLowering(
             (open && !listed && !recordList && t.shape.length > 0)) &&
           (cx.tuples.get(body) !== 0 ||
             t.shape.length !== 1 ||
-            (t.lane !== 'real' && t.lane !== 'integer') ||
+            // A point of an open result has the lane of its body, which can
+            // be complex (`(1, arccos(x))` in the complex mode).
+            (t.lane !== 'real' &&
+              t.lane !== 'integer' &&
+              !(points === undefined && t.lane === 'complex')) ||
             (points !== undefined && t.shape[0] !== points))
         )
           decline(

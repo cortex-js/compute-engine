@@ -16,6 +16,7 @@ import { JS } from './print-js.js';
 import {
   expressionOf,
   printProgram,
+  printSampled,
   type Printed,
   type RegionSpelling,
   type Syntax,
@@ -577,7 +578,9 @@ function computedOnce(
   return { once, rank, late };
 }
 
-export type IntervalPrinted = StoredIntervalJavaScript & {
+export type IntervalPrinted = Omit<StoredIntervalJavaScript, 'sampled'> & {
+  /** The code of the option `sampled` (`printSampled()`). */
+  readonly sampled?: { readonly code: string };
   readonly code: string;
   readonly preambleOnce: string;
   /** Present when a value computed once can throw or run a loop: its
@@ -618,12 +621,8 @@ export function printInterval(
   const pow = `_IA.powReal($0, $1, ${realPowerReconstructionDigits(precision)})`;
   const q = subtractions(absenceTests(p));
   const plan = computedOnce(q, rows);
-  const printed = printProgram(
-    q,
-    { ...syntax, ops: { ...syntax.ops, pow }, loopOpen: open },
-    rows,
-    plan.once
-  );
+  const own = { ...syntax, ops: { ...syntax.ops, pow }, loopOpen: open };
+  const printed = printProgram(q, own, rows, plan.once);
   const once = [...printed.once].sort(
     ([a], [b]) => plan.rank.get(a)! - plan.rank.get(b)!
   );
@@ -662,15 +661,22 @@ export function printInterval(
   const code = literal
     ? `(${params}) => {\n${body}\n}`
     : (expressionOf(printed.body) ?? `(() => {\n${body}\n})()`);
+  const before = late.length > 0 ? perCall : reset;
+  // A kept part would not count its passes again, so nothing is kept.
+  const sampledCode =
+    reset === undefined
+      ? printSampled(q, own, rows, plan.once, (lines) => [
+          ...(before === undefined ? [] : [before]),
+          ...lines,
+        ])
+      : undefined;
   const stored = {
     runtimeVersion: INTERVAL_RUNTIME_VERSION,
     code,
     preambleOnce: [...printed.helpers, ...printed.functions, ...computed].join(
       '\n'
     ),
-    ...(late.length > 0 || reset
-      ? { preamblePerCall: late.length > 0 ? perCall : reset }
-      : {}),
+    ...(before === undefined ? {} : { preamblePerCall: before }),
     calling: literal ? ('lambda' as const) : ('expression' as const),
   };
   let run: IntervalPrinted['run'];
@@ -684,5 +690,10 @@ export function printInterval(
       `slice: the interval printer made code that does not parse (${String(e)}):\n${stored.preambleOnce}\n${code}`
     );
   }
-  return { ...stored, run, printed };
+  return {
+    ...stored,
+    ...(sampledCode === undefined ? {} : { sampled: { code: sampledCode } }),
+    run,
+    printed,
+  };
 }

@@ -11,7 +11,14 @@
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
 import { appendPlan, type AppendStep } from './append.js';
 import { prefixPlan, type PrefixUpdate } from './prefix.js';
-import { effects, type Effects, type TraceEntry } from './effects.js';
+import { keptGroups, type KeptGroup } from './sampled.js';
+import {
+  effects,
+  effectTrace,
+  sameTrace,
+  type Effects,
+  type TraceEntry,
+} from './effects.js';
 import { rowOfOp, type OperatorRow } from './operators.js';
 import {
   argsOf,
@@ -248,7 +255,66 @@ export type Printed = {
   /** The name and the text of each value of `once`, in the order of the
    *  program (the entry first). */
   readonly once: Map<V, readonly [string, string]>;
+  /** The variables of the kept groups (`keptGroups()` of `sampled.ts`), to
+   *  declare around the entry and the functions. */
+  readonly kept: string[];
 };
+
+/**
+ * The code of the option `sampled` (`sampled.ts`): the text of a function of
+ * no argument that gives the function of the inputs object. Each function
+ * that it gives keeps the parts that depend on no sampled input from its
+ * first call that computes them, so it is made again for each set of values
+ * of the other inputs. The text reads the helpers and the values of `once`
+ * that the code of `p` defines; `entry` gives the statements of the
+ * function from those of the entry. `undefined` where there is nothing to
+ * keep, and for a program that reads or writes values of the engine.
+ */
+export function printSampled(
+  p: Program,
+  syntax: Syntax,
+  rows: readonly OperatorRow[],
+  once: ReadonlySet<V> | undefined,
+  entry: (body: string[]) => string[],
+  ordered = false
+): string | undefined {
+  if (
+    p.sampled === undefined ||
+    entryOf(p).literal === true ||
+    p.arrays !== undefined ||
+    p.record !== undefined ||
+    (p.hosts?.length ?? 0) > 0 ||
+    (p.assigns?.length ?? 0) > 0
+  )
+    return undefined;
+  const { program, groups } = keptGroups(
+    p,
+    effects(p, rows),
+    (i) =>
+      i.k === 'call' ||
+      i.k === 'loop' ||
+      i.k === 'region' ||
+      (i.k === 'op' &&
+        (p.types[i.out].shape.length > 0 ||
+          /\w\(/.test(spellingOf(syntax, i.op)?.text ?? ''))),
+    ordered
+  );
+  if (groups.size === 0) return undefined;
+  const printed = printProgram(program, syntax, rows, once, undefined, groups);
+  if (!sameTrace(printed.order, effectTrace(program, rows, new Map())))
+    throw new Error(
+      'slice printer: the order of the effectful instructions (sampled)'
+    );
+  return [
+    '() => {',
+    `let ${printed.kept.join(', ')};`,
+    ...printed.functions,
+    'return (_) => {',
+    ...entry(printed.body),
+    '};',
+    '}',
+  ].join('\n');
+}
 
 export function spellingOf(
   syntax: Syntax,
@@ -383,12 +449,27 @@ export function printProgram(
   syntax: Syntax,
   rows: readonly OperatorRow[],
   once?: ReadonlySet<V>,
-  wait?: Wait
+  wait?: Wait,
+  groups?: ReadonlyMap<Instr, KeptGroup>
 ): Printed {
   const index = useIndex(p);
   const fx = effects(p, rows);
   const inlined = inlinedValues(p, syntax, rows, fx, index);
   once?.forEach((v) => inlined.delete(v));
+  // A value of a kept group that is read outside the group has a name.
+  groups?.forEach(({ body }) => {
+    const own = new Map<V, number>();
+    body.forEach((i) =>
+      argsOf(i).forEach((v) => own.set(v, (own.get(v) ?? 0) + 1))
+    );
+    for (const i of body)
+      if (i.k !== 'const')
+        for (const v of outsOf(i))
+          if (own.get(v) !== index.uses.get(v)) inlined.delete(v);
+  });
+  const kept: string[] = [];
+  /** The values of the kept groups printed so far. */
+  const keptValues = new Set<V>();
   let output: ReturnType<typeof scanOutput>;
   const scratch =
     syntax.cells && !wait
@@ -894,12 +975,14 @@ export function printProgram(
       : undefined;
   };
 
-  /** `waiting`: the asynchronous text (`wait`), at a waiting position. */
+  /** `waiting`: the asynchronous text (`wait`), at a waiting position.
+   *  `open`: the first instruction of the kept group whose body is `r`. */
   const body = (
     r: Region,
     depth: number,
     waiting = false,
-    returnedCall?: Instr
+    returnedCall?: Instr,
+    open?: Instr
   ): string[] => {
     const lines: string[] = [];
     // The indentation stops at 16 levels: the text of a nest of depth d
@@ -952,7 +1035,33 @@ export function printProgram(
           );
       };
     };
+    // The instructions of a kept group, which `group()` prints.
+    let skip = 0;
     for (const i of r.body) {
+      if (skip > 0) {
+        skip -= 1;
+        continue;
+      }
+      const group = open === i ? undefined : groups?.get(i);
+      if (group !== undefined) {
+        skip = group.body.length - 1;
+        const flag = `_kept${group.id}`;
+        kept.push(`${flag} = false`);
+        line(`if (!${flag}) {`);
+        const inner: Region = { params: [], body: [...group.body], yields: [] };
+        lines.push(...body(inner, depth + 1, waiting, undefined, i));
+        for (const v of group.body.flatMap(outsOf)) {
+          if (inlined.has(v) || once?.has(v)) continue;
+          const own = `${flag}_v${v}`;
+          line(`${own} = ${name(v)};`, depth + 1);
+          names.set(v, own);
+          keptValues.add(v);
+          kept.push(own);
+        }
+        line(`${flag} = true;`, depth + 1);
+        line('}');
+        continue;
+      }
       if (
         fx.of(i) === 'effectful' &&
         (i.k === 'op' || i.k === 'call' || i.k === 'region')
@@ -1075,6 +1184,7 @@ export function printProgram(
           return (
             index.uses.get(v) === 1 &&
             !once?.has(v) &&
+            !keptValues.has(v) &&
             initial !== undefined &&
             r.body.includes(initial) &&
             (initial.k === 'list' ||
@@ -1375,6 +1485,7 @@ export function printProgram(
       f.name === p.entry &&
       f.literal !== true &&
       !waiting &&
+      groups === undefined &&
       last?.k === 'call' &&
       last.outs.length === 1 &&
       ys[0] === last.outs[0] &&
@@ -1426,5 +1537,6 @@ export function printProgram(
     helpers: [...helpers],
     order,
     once: onceText,
+    kept,
   };
 }

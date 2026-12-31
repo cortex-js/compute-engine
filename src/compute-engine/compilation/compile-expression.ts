@@ -62,6 +62,7 @@ import {
   withReferenceDefinitions,
   type LocalReference,
 } from './references.js';
+import { mergedRunner } from './sampled-calls.js';
 import { readAssigned } from './ir/print-js.js';
 import { colorHelpers } from './javascript-runtime.js';
 import { withShieldedValues } from '../boxed-expression/constraint-subject.js';
@@ -134,6 +135,7 @@ export type CompileExpressionOptions<T extends string = string> = {
   cse?: boolean;
   constantFold?: boolean;
   frameInputs?: readonly string[];
+  sampled?: readonly MathJsonSymbol[];
   storage?: Readonly<Record<MathJsonSymbol, StorageHint>>;
   /** Accepted for the hosts that set it: every compilation uses the
    *  profile `ir`. */
@@ -277,9 +279,21 @@ export function compile<
   // A user function named `Program` is a user call.
   if (isFunction(expr, 'Program') && isLibraryLowering(expr))
     expr = markProgramBlock(ce._fn('Block', expr.ops));
-  return options?.references === true
-    ? compileWithReferences<T, R>(expr, options)
-    : compileExpression<T, R>(expr, options);
+  const result =
+    options?.references === true
+      ? compileWithReferences<T, R>(expr, options)
+      : compileExpression<T, R>(expr, options);
+  // The option `sampled`: code that keeps no part, and the interpreter after
+  // a decline, have a `prepare()` too, over `run()`.
+  const run = result.run as ((vars: unknown) => unknown) | undefined;
+  if (
+    options?.sampled !== undefined &&
+    run !== undefined &&
+    result.calling === 'expression' &&
+    result.prepare === undefined
+  )
+    result.prepare = mergedRunner(options.sampled, run) as never;
+  return result;
 }
 
 /**
@@ -675,6 +689,8 @@ function withReferences<T extends string, R>(
     willUsePool: _willUsePool,
     batch: _batch,
     entryPlan: _entryPlan,
+    sampled: _sampled,
+    prepare: _prepare,
     ...kept
   } = result;
   return {
