@@ -1,7 +1,7 @@
-import type { Expression } from '../../../../src/compute-engine/global-types';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
-import { engine } from '../../../utils';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+import { engine } from '../../../utils.js';
 
 function parse(expr: string): Expression {
   return engine.parse(expr)!;
@@ -282,15 +282,32 @@ describe('Hyperbolic function derivatives', () => {
 });
 
 describe('Inverse hyperbolic derivatives', () => {
+  // Follow the principal value along the real axis on each side of ±1.
+  for (const name of ['arcosh', 'arsech']) {
+    it(`d/dx ${name}(x) agrees with both parts of a central difference`, () => {
+      const latex = `\\${name}(x)`;
+      const value = parse(latex);
+      const derivative = D(latex, 'x').evaluate();
+      const h = 1e-5;
+      for (const x of [-2.5, -0.7, 0.7, 2.5]) {
+        const a = value.subs({ x: x - h }).N();
+        const b = value.subs({ x: x + h }).N();
+        const actual = derivative.subs({ x }).N();
+        expect(actual.re).toBeCloseTo((b.re - a.re) / (2 * h), 7);
+        expect(actual.im).toBeCloseTo((b.im - a.im) / (2 * h), 7);
+      }
+    });
+  }
+
   it('d/dx arsinh(x) = 1/sqrt(x^2+1)', () => {
     expect(D('\\arsinh(x)', 'x').evaluate().toString()).toMatchInlineSnapshot(
       `1 / sqrt(x^2 + 1)`
     );
   });
 
-  it('d/dx arcosh(x) = 1/sqrt(x^2-1)', () => {
+  it('d/dx arcosh(x) keeps the two principal roots separate', () => {
     expect(D('\\arcosh(x)', 'x').evaluate().toString()).toMatchInlineSnapshot(
-      `1 / sqrt(x^2 - 1)`
+      `1 / (sqrt(x - 1) * sqrt(x + 1))`
     );
   });
 
@@ -312,9 +329,9 @@ describe('Inverse hyperbolic derivatives', () => {
     expect(result.subs({ x: 2 }).N().re).toBeCloseTo(-1 / 3, 8);
   });
 
-  it('d/dx arsech(x) = -1/(x*sqrt(1-x^2))', () => {
+  it('d/dx arsech(x) applies the chain rule to arcosh(1/x)', () => {
     expect(D('\\arsech(x)', 'x').evaluate().toString()).toMatchInlineSnapshot(
-      `-1 / (x * sqrt(1 - x^2))`
+      `-1 / (x^2 * sqrt(1 / x - 1) * sqrt(1 / x + 1))`
     );
   });
 

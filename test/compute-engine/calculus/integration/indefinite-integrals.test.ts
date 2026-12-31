@@ -156,10 +156,15 @@ describe('INDEFINITE INTEGRATION', () => {
       `ln(x + sqrt(x^2 - 1))`
     ));
 
-  test('1/(x*sqrt(x^2-1)) -> arcsec', () =>
-    expect(
-      evaluate('\\int \\frac{1}{x\\sqrt{x^2-1}} dx')
-    ).toMatchInlineSnapshot(`arcsec(x)`));
+  test('1/(x*sqrt(x^2-1)) on both real intervals', () => {
+    const F = engine.parse('\\int \\frac{1}{x\\sqrt{x^2-1}} dx').evaluate();
+    expect(F.has('Integrate')).toBe(false);
+    const dF = engine.expr(['D', F, 'x']).evaluate();
+    for (const x of [2, -2]) {
+      const expected = 1 / (x * Math.sqrt(x * x - 1));
+      expect(dF.subs({ x }).N().re).toBeCloseTo(expected, 10);
+    }
+  });
 
   // Trigonometric substitution tests
   test('sqrt(1-x^2) (trig substitution)', () =>
@@ -1108,7 +1113,7 @@ describe('INTEGRATE: the elementary rule table, verified by differentiation', ()
   }
 });
 
-describe('INTEGRATE: arcosh where its value is not real', () => {
+describe('INTEGRATE: inverse hyperbolic functions with complex values', () => {
   // For u < −1 the derivative of the principal arcosh is −1/√(u² − 1), so
   // u·arcosh(u) − √(u² − 1) has the wrong slope there; the answer uses
   // √(u − 1)·√(u + 1). A finite difference compares the real and the
@@ -1117,6 +1122,8 @@ describe('INTEGRATE: arcosh where its value is not real', () => {
   const cases: Array<[latex: string, points: number[]]> = [
     ['\\operatorname{arcosh}(x)', [-3, -2, -0.5, 2]],
     ['\\operatorname{arcosh}(2x+1)', [-3, -1.5, 1]],
+    ['\\arcsech x', [-2.5, -0.5, 0.5, 2.5]],
+    ['\\arcsech(2x+1)', [-2, -0.75, -0.25, 1]],
   ];
   for (const [latex, points] of cases) {
     test(`d/dx ∫ ${latex} dx = ${latex}`, () => {

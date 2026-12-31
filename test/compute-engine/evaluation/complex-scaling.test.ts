@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { complexQuotientRows } from '../fixtures/complex-scaling';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { complexQuotientRows } from '../fixtures/complex-scaling.js';
 
 const EPS = Number.EPSILON; // 2⁻⁵²
 
@@ -15,6 +15,14 @@ describe('boxed complex logarithm and modulus', () => {
   // `Complex.log()`.
   const ce = new ComputeEngine();
   ce.precision = 'machine';
+
+  test('negating a real float keeps the principal logarithm', () => {
+    // log_i(-1/2) = (ln(1/2) + i pi) / (i pi/2).
+    const negative = ce.number(0.5).neg();
+    const result = ce.expr(['Log', negative, 'ImaginaryUnit']).N();
+    expect(result.re).toBeCloseTo(2, 14);
+    expect(result.im).toBeCloseTo(0.4412712003053032, 14);
+  });
 
   test('ln of a complex value with tiny parts', () => {
     const r = ce.box(['Ln', ['Complex', 1e-200, 1e-200]]).N();

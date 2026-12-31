@@ -623,7 +623,27 @@ function simplifyDerivative(expr: Expression): Expression {
 // https://www.math.stonybrook.edu/~bishop/classes/math126.F20/CRC_integrals.pdf
 //
 
-const DERIVATIVES_TABLE = {
+/** A special function uses radians in every angular unit. Convert just
+ * the angle in its derivative to the unit that Sin, Cos and Cot read. */
+function fromRadians(
+  ce: Expression['engine'],
+  angle: ExpressionInput
+): ExpressionInput {
+  if (ce.angularUnit === 'rad') return angle;
+  noteLibraryNameUse(ce, 'Pi');
+  return ['Divide', angle, angularChainFactor(ce)];
+}
+
+/** The two principal roots have a negative product for x < -1.
+ * Combining them into sqrt(x² - 1) would lose that sign. */
+function arcoshDenominator(x: ExpressionInput): ExpressionInput {
+  return ['Multiply', ['Sqrt', ['Subtract', x, 1]], ['Sqrt', ['Add', x, 1]]];
+}
+
+const DERIVATIVES_TABLE: Record<
+  string,
+  ExpressionInput | ((ce: Expression['engine']) => ExpressionInput)
+> = {
   Sin: ['Cos', '_'],
   Cos: ['Negate', ['Sin', '_']],
   Tan: ['Power', ['Sec', '_'], 2],
@@ -661,16 +681,13 @@ const DERIVATIVES_TABLE = {
   Csch: ['Negate', ['Multiply', ['Coth', '_'], ['Csch', '_']]],
   Coth: ['Negate', ['Power', ['Csch', '_'], 2]],
   Arsinh: ['Power', ['Add', ['Power', '_', 2], 1], ['Negate', 'Half']],
-  Arcosh: ['Power', ['Subtract', ['Power', '_', 2], 1], ['Negate', 'Half']],
+  Arcosh: ['Divide', 1, arcoshDenominator('_')],
   Artanh: ['Power', ['Subtract', 1, ['Power', '_', 2]], -1],
-  // d/dx arsech(x) = -1 / (x * sqrt(1 - x^2))
+  // arsech(x) = arcosh(1/x)
   Arsech: [
-    'Negate',
-    [
-      'Divide',
-      1,
-      ['Multiply', '_', ['Sqrt', ['Subtract', 1, ['Power', '_', 2]]]],
-    ],
+    'Divide',
+    -1,
+    ['Multiply', ['Square', '_'], arcoshDenominator(['Divide', 1, '_'])],
   ],
   // d/dx arcsch(x) = -1 / (|x| * sqrt(1 + x^2))
   Arcsch: [
@@ -732,15 +749,21 @@ const DERIVATIVES_TABLE = {
     ['Multiply', '_', ['Add', 1, ['LambertW', '_']]],
   ],
   // d/dx S(x) = sin(πx²/2) where S is the Fresnel sine integral
-  FresnelS: ['Sin', ['Multiply', ['Divide', 'Pi', 2], ['Square', '_']]],
+  FresnelS: (ce) => [
+    'Sin',
+    fromRadians(ce, ['Multiply', ['Divide', 'Pi', 2], ['Square', '_']]),
+  ],
   // d/dx C(x) = cos(πx²/2) where C is the Fresnel cosine integral
-  FresnelC: ['Cos', ['Multiply', ['Divide', 'Pi', 2], ['Square', '_']]],
+  FresnelC: (ce) => [
+    'Cos',
+    fromRadians(ce, ['Multiply', ['Divide', 'Pi', 2], ['Square', '_']]),
+  ],
   // d/dx erfi(x) = (2/√π)·e^(x²) where erfi is the imaginary error function
   Erfi: ['Multiply', ['Divide', 2, ['Sqrt', 'Pi']], ['Exp', ['Square', '_']]],
   // d/dx Si(x) = sin(x)/x where Si is the sine integral
-  SinIntegral: ['Divide', ['Sin', '_'], '_'],
+  SinIntegral: (ce) => ['Divide', ['Sin', fromRadians(ce, '_')], '_'],
   // d/dx Ci(x) = cos(x)/x where Ci is the cosine integral
-  CosIntegral: ['Divide', ['Cos', '_'], '_'],
+  CosIntegral: (ce) => ['Divide', ['Cos', fromRadians(ce, '_')], '_'],
   // d/dx Shi(x) = sinh(x)/x where Shi is the hyperbolic sine integral
   SinhIntegral: ['Divide', ['Sinh', '_'], '_'],
   // d/dx Chi(x) = cosh(x)/x where Chi is the hyperbolic cosine integral
@@ -935,10 +958,7 @@ const SPECIAL_FUNCTION_PARTIALS: Record<
     if (order === 1) {
       // `θ` is in radians whatever the angular unit; `Cot` reads its
       // argument in that unit, so the half angle is converted to it.
-      const half: ExpressionInput =
-        ce.angularUnit === 'rad'
-          ? ['Divide', theta, 2]
-          : ['Divide', ['Divide', theta, 2], angularChainFactor(ce)];
+      const half = fromRadians(ce, ['Divide', theta, 2]);
       return [
         undefined,
         libraryExpr(ce, ['Negate', ['Divide', ['Cot', half], 2]]),
@@ -1121,9 +1141,9 @@ function derivativeTableEntry(
   ce: Expression['engine'],
   operator: string
 ): ExpressionInput | undefined {
-  const formula = DERIVATIVES_TABLE[
-    operator as keyof typeof DERIVATIVES_TABLE
-  ] as ExpressionInput | undefined;
+  if (!Object.hasOwn(DERIVATIVES_TABLE, operator)) return undefined;
+  const entry = DERIVATIVES_TABLE[operator];
+  const formula = typeof entry === 'function' ? entry(ce) : entry;
   return usesReplacedName(ce, formula)
     ? (SINE_COSINE_DERIVATIVES.get(operator) ?? formula)
     : formula;
@@ -1147,11 +1167,11 @@ export function unaryDerivativeFormula(
   operator: string,
   arg: Expression
 ): Expression | undefined {
-  const h = derivativeTableEntry(ce, operator);
-  if (h === undefined) return undefined;
-  return withoutReplacedOperators(ce, () =>
-    scaleForAngularUnit(tableFormula(ce, h, arg), operator)
-  );
+  return withoutReplacedOperators(ce, () => {
+    const h = derivativeTableEntry(ce, operator);
+    if (h === undefined) return undefined;
+    return scaleForAngularUnit(tableFormula(ce, h, arg), operator);
+  });
 }
 
 /**
