@@ -157,7 +157,7 @@ actually happens → write instead:**
 | `and` / `or` / `not` | Work as in Python | `and`, `or`, `not` |
 | `x**0.5` habits: `x^1/2` | Parses as `(x^1)/2` — precedence, not a root | `sqrt(x)` or `x^(1/2)` |
 | `math.floor`, `np.mean` | No namespaces; the library needs no import | Everything is global: `floor`, `mean`, `sin`, … |
-| `for` loop building a value | Loops are for **effect**; their value is `nothing` | Accumulate into a `let`, or use `map`/`filter`/`reduce` |
+| `for` loop building a value | Loops are for **effect**; their value is `nothing` | Use a comprehension such as `[x^2 for x in xs]` or a pipeline |
 | f-strings / template literals | Backtick is the verbatim-symbol quote; `${}` invalid | `"x is {x}"` works in any string |
 
 Comfortable habits that **do** transfer: `**` is an accepted alias of `^`
@@ -169,9 +169,9 @@ work; `2 in [1, 2, 3]` works; lowercase `true`/`false` are accepted
 
 ## Order of Preference
 
-Prefer a library function, then broadcasting, then a pipeline, and write a loop
-last. Search the library (`epsil doc <keywords>`, or your host's lookup) before
-you write a loop: `nthPrime`, `primeFactors`, `gcd`, `mandelbrot` and `julia` are library
+Prefer a library function, then broadcasting, then a pipeline or comprehension.
+Before writing a loop, search the library with `epsil doc <keywords>` or
+your host’s lookup. For example, `nthPrime`, `primeFactors`, `gcd`, `mandelbrot` and `julia` are library
 functions, and a hand-written loop for one of them is longer and slower.
 
 1. **A library function**: `gcd(1071, 462)`, `nthPrime(100)`,
@@ -198,7 +198,10 @@ functions, and a hand-written loop for one of them is longer and slower.
    operator-written stage (`_^2`, `_ + 1`) `_` is the parameter of that
    function literal; in a call stage (`take(_, 10)`, `length(_)`) `_` is the whole piped
    value.
-4. **A loop**, for an effect (a `print`, a write to an array) or for a state
+4. **A comprehension** for a formula with named indices or a condition.
+   A list comprehension can be lazy. Limit an unbounded input before
+   collecting it, as in `[n^2 for n in 1..oo] |> take(_, 5) |> listFrom`.
+5. **A loop**, for an effect (a `print`, a write to an array) or for a state
    whose next value depends on the previous one and whose number of turns is
    not known in advance.
 
@@ -328,25 +331,24 @@ xs[[1, 2]] = xs[[2, 1]]
 // ➔ ([4, 0, 1, 0], [1, 0], [4, 1])
 ```
 
-Use `reduce` for a custom accumulation.
+Use `reduce` when the next value depends on the running result.
+Here each digit shifts the preceding digits one place to the left.
 
 ```epsil
-reduce([1, 2, 3, 4], (acc, x) => acc + x, 0) + sum(1..100)
-// ➔ 5060
+[1, 2, 3, 4] |> reduce(_, (acc, digit) => 10 * acc + digit, 0)
+// ➔ 1234
 ```
 
-A loop is the right form when each turn depends on the previous one and the
-number of turns is not known in advance. It evaluates to `nothing`, so
-accumulate into a variable declared outside. To build a list in a loop, spread
-the old list into a new literal (each literal snapshots the current value);
-never `join(xs, [k])` on every turn, which nests a lazy recipe per turn and
-takes seconds by a thousand elements. The Collatz path of 6:
+Use a loop when the next step depends on the previous one and the
+number of steps is unknown. For example, the Collatz path of 6 ends
+when it reaches 1. Spreading the path copies it at each step, which
+is practical for a short path.
 
 ```epsil
 let n = 6
 let path = [n]
 while n != 1 {
-  n = n / 2 if n % 2 == 0 else 3 * n + 1
+  n = n / 2 if n % 2 == 0 else 3n + 1
   path = [...path, n]
 }
 path

@@ -186,9 +186,8 @@ describe('the repair is limited to single-letter library operators', () => {
   });
 
   test('a bare library operator in callback position stays the operator', () => {
-    // `D(x^2)`: an expression with no named variable is read as a function.
     expect(
-      ce.parse('x^2 \\rhd \\operatorname{D}').evaluate().toString()
+      ce.parse('(x \\mapsto x^2) \\rhd \\operatorname{D}').evaluate().toString()
     ).toEqual('(x) => 2x');
   });
 

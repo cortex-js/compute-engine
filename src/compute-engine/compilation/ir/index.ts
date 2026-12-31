@@ -32,7 +32,7 @@ import {
   TEXT_LIST_MAKERS,
   TEXT_LIST_READS,
 } from './lower-strings.js';
-import { readsVarsObject } from '../vars-inputs.js';
+import { readsVarsObject, sampledKeys } from '../vars-inputs.js';
 import { passChecksOn, SliceInternalError, verify } from './verify.js';
 import {
   ALL_PASSES,
@@ -900,6 +900,9 @@ export type SliceOptions = {
    *  functions included, over it throw a `CancellationError` with the cause
    *  `iteration-limit-exceeded`. GLSL counts no `Loop` pass. */
   readonly iterationBudget?: number;
+  /** `compile()`'s option: the names of the inputs that change at each
+   *  call (`sampled.ts`). */
+  readonly sampled?: readonly string[];
   /** A name read as the host's text, in the scope of the entry, at each
    *  use (an effectful operation): `compile()`'s `vars`. The text has no
    *  `$` or `$#` followed by a digit (a placeholder of a spelling). */
@@ -1432,6 +1435,13 @@ export function sliceProgram(
     unroll = sums = false;
     p = lower(expr, rows, { ...lowering, unrollSums: 0, unrollBuilds: 0 });
   }
+  // The names of `sampled`, and the keys that the texts of `vars` read. A
+  // text that is not such a read can read any input, so nothing is kept.
+  const keys =
+    options.sampled && options.target === 'javascript' && !entryOf(p).literal
+      ? sampledKeys(options.sampled, options.vars ?? {})
+      : undefined;
+  if (keys !== undefined) p = { ...p, sampled: new Set(keys) };
   // The rows of the functions of the host that the program calls.
   if (p.hosts !== undefined) ({ rows, syntax } = tables(options, p));
   // The checks of the lowering and of each pass (`setPassChecks()`); the
@@ -1462,6 +1472,10 @@ export function sliceProgram(
         passes.fold === true &&
         (options.storage?.length ?? 0) === 0,
       shaderIndices: options.target === 'glsl' && passes.fold === true,
+      listRecursion:
+        options.target === 'javascript' &&
+        !interval &&
+        options.passes !== false,
       shaderRecurrences: options.target === 'glsl',
       fuseLoops: passes.fuseLoops && !interval,
       ...(bigint

@@ -404,7 +404,9 @@ describe('ORDER OF THE LIMITS OF A MULTIPLE INTEGRAL', () => {
       ['Limits', 'y', 0, 1],
       ['Limits', 'x', 0, 3],
     ]);
-    expect(expr.toString()).toBe('int_(0)^(1)_(0)^(3)(x * y dx  dy)');
+    expect(expr.toString()).toBe(
+      'int_(0)^(1)_(0)^(3)(Apply((x, y) => x * y, y, x) dx  dy)'
+    );
     // A non-canonical integral whose limits are bare variables
     const raw = ce.box(
       ['Integrate', ['Function', ['Multiply', 'x', 'y'], 'x', 'y'], 'y', 'x'],

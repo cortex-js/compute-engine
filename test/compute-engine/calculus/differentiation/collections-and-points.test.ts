@@ -888,7 +888,7 @@ describe('The derivative of a symbol of numbers (CE-3848)', () => {
     }
   );
 
-  test('a function next to a variable that is not its parameter is an error', () => {
+  test('a vector function is applied at the named variable', () => {
     const ce = new ComputeEngine();
     ce.declare('u', 'real');
     const d = ce.box([
@@ -896,9 +896,7 @@ describe('The derivative of a symbol of numbers (CE-3848)', () => {
       ['Function', ['List', 't', ['Square', 't']], 't'],
       'u',
     ]);
-    expect(d.evaluate().toString()).toBe(
-      'Error("unexpected-argument", "the operand is a function: write its value, as in `f(u)`, and name `u`")'
-    );
+    expect(d.evaluate().toString()).toBe('[1,2u]');
   });
 
   test('a number or a point: the derivative declines', () => {

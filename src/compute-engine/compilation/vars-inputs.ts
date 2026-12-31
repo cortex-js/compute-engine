@@ -189,6 +189,27 @@ export function readsVarsObject(text: unknown): boolean {
 }
 
 /**
+ * The names of the option `sampled` as keys of the inputs object: the names
+ * and the keys that the texts of `vars` read, whose value the code reads
+ * again at each call. `undefined` when a text is not a read of one key.
+ */
+export function sampledKeys(
+  names: readonly string[],
+  vars: Readonly<Record<string, unknown>>
+): string[] | undefined {
+  const keys = new Set(names);
+  for (const text of Object.values(vars)) {
+    const m =
+      /^_(?:\.([A-Za-z_$][\w$]*)|\[(?:"([^"\\]*)"|'([^'\\]*)')\])$/.exec(
+        String(text)
+      );
+    if (m === null) return undefined;
+    keys.add(m[1] ?? m[2] ?? m[3]);
+  }
+  return [...keys];
+}
+
+/**
  * Run `fn` (one compilation) with the stored value of every DECLARED symbol
  * named in `vars` hidden, and restore the values when `fn` returns or throws.
  *

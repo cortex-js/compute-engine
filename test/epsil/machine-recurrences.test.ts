@@ -19,7 +19,7 @@ const jac = declarations('jacEq', 'jac');
 const mersenne = declarations('mersenne', 'mersenneRhs');
 
 test.each([
-  [binet, '[simplify(evaluateAt(binetRhs, k)) for k in 0..15]', 1, 1, 15],
+  [binet, '[simplify(replaceAll(evaluate(binetRhs), Rule(n, k))) for k in 0..15]', 1, 1, 15],
   [jac, '[replaceAll(evaluate(jac), Rule(n, k)) for k in 0..20]', 1, 2, 20],
   [mersenne, '[replaceAll(evaluate(mersenneRhs), Rule(n, k)) for k in 0..12]', 3, -2, 12],
 ] as const)('prepares a projected solution of %s', (decl, use, a, b, end) => {
@@ -47,7 +47,7 @@ test.each([
 
 test('independent points share one solution', () => {
   const result = compileEpsil(
-    binet + '\n[evaluateAt(binetRhs, 0), round(N(evaluateAt(binetRhs, 50)))]',
+    binet + '\n[replaceAll(evaluate(binetRhs), Rule(n, 0)), round(N(replaceAll(evaluate(binetRhs), Rule(n, 50))))]',
     { structured: true }
   );
   if (result.kind !== 'compiled') throw Error(result.message);
@@ -58,11 +58,12 @@ test.each([
   'binetEq',
   'binetRhs',
   'replaceAll(evaluate(binetRhs), Rule(m, 1))',
-  'evaluateAt(binetRhs, 1.5)',
-  'evaluateAt(binetRhs, 65)',
+  'replaceAll(evaluate(binetRhs), Rule(n, 1.5))',
+  'replaceAll(evaluate(binetRhs), Rule(n, 65))',
+  'evaluateAt(binetRhs, 3)',
   'evaluateAt(binetRhs, 1, 3)',
-  '[evaluateAt(binetRhs, k) for k in 0..200]',
-  'binetRhs = 7\nevaluateAt(binetRhs, 3)',
+  '[replaceAll(evaluate(binetRhs), Rule(n, k)) for k in 0..200]',
+  'binetRhs = 7\nreplaceAll(evaluate(binetRhs), Rule(n, 3))',
 ])('declines an unverified use %s', (use) => {
   expect(compileEpsil(binet + '\n' + use, { structured: true }).kind).toBe('declined');
 });
@@ -73,12 +74,12 @@ test.each([
   'a(n + offset)',
   'other(n + 2)',
 ])('rejects an unproven shift or sequence %s', (lhs) => {
-  const source = binet.replace('a(n + 2)', lhs) + '\nevaluateAt(binetRhs, 2)';
+  const source = binet.replace('a(n + 2)', lhs) + '\nreplaceAll(evaluate(binetRhs), Rule(n, 2))';
   expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
 });
 
 test('the solution index can regain its value after solving', () => {
-  const source = binet + '\nevaluateAt(binetRhs, 3)';
+  const source = binet + '\nreplaceAll(evaluate(binetRhs), Rule(n, 3))';
   const shadowed = 'let n = 5\n' + source;
   const ce = new ComputeEngine({ precision: 'machine' });
   ce.jit = 'off';

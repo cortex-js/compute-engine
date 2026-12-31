@@ -32,7 +32,7 @@ import {
   type BroadcastAsyncSpec,
 } from '../../kernel-pool.js';
 import { createIntervalRuntime } from '../interval-runtime.js';
-import { readsVarsObject } from '../vars-inputs.js';
+import { readsVarsObject, sampledKeys } from '../vars-inputs.js';
 import { withIntegralClosedFormBudgets } from '../interval-quadrature.js';
 import { declaredTypeText, isBooleanBindingType } from '../type-facts.js';
 import { compileSlice } from './index.js';
@@ -283,6 +283,16 @@ function compileInterval(
       profile: 'ir',
     };
     if (literal) return result;
+    // The option `sampled`. `compile()` adds the `prepare()` of a result
+    // that keeps no part, and of one whose inputs have a check of the kind.
+    const keys = options?.sampled && sampledKeys(options.sampled, vars);
+    if (options?.sampled)
+      result.sampled = {
+        ...(keys && s.sampled),
+        names: keys ?? [...options.sampled],
+      };
+    if (result.sampled?.code !== undefined && kinds === undefined)
+      result.prepare = createIntervalRuntime().loadPrepared(result);
     // The batch members, built by `createIntervalRuntime()` over the stored
     // result at their first call, so each cell is the value of `run()`.
     const runtime = createIntervalRuntime();

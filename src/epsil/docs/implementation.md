@@ -114,20 +114,15 @@ binderSitesOf(ce, call, source);
 
 Here `k` is bound and `n` is read. The result is `[]` for a library operator
 that binds nothing in the call (`max(pi, pi)`), and `undefined` for a call of
-a name that is not a library operator. The function does not see the
-bindings of the program: call it only for a call whose callee the program
-does not define. A `limit`, `nLimit`, `nd` or `nIntegrate` that does not
-write its variable binds the parameter of the function, in its first
-operand only: `limit(sin(h)/h, 0)` gives `[{ name: "h", operands: [0] }]`.
-The parameter is the one name written in that operand, with or without a
-value; a constant and a function are not parameters. With another number of
-names the call is an error, and the result is `[]`. A host that knows the
-names the program binds at the call gives them as a fifth argument,
-`binderSitesOf(ce, call, source, undefined, (name) => …)`, and a sixth
-argument, a function that returns a `ProgramDeclaration` for such a name, or
-`undefined`: `{ constant, value }`, for a `let` or `const` that no other
-statement of the program writes. `constant` is `true` for a `const`, and
-`value` is the raw initializer.
+a name that is not a library operator. If the program can bind the callee,
+supply `isBound` as the fifth argument to `binderSitesOf(ce, call, source,
+undefined, isBound)`. It tells the engine which names are already bound at
+the call. The optional sixth argument, formerly used to infer parameters,
+is ignored.
+
+A call names its own variable in `limit(sin(h)/h, h, 0)`. The result is
+`[{ name: "h", operands: "all" }]`. In `limit(h => sin(h)/h, 0)` the
+function literal owns `h`, so the outer call gives `[]`.
 
 ### Sites of the names of a program
 

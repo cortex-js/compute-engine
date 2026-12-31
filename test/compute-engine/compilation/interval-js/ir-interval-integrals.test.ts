@@ -605,7 +605,7 @@ describe('the interval mode, integrals: declines', () => {
       ['Integrate', ['Function', ['Multiply', x, 'q'], x, 'q'], ['Limits', x, 0, 1], ['Limits', 'q', 0, 1]],
       /an integral that is not of one variable and two bounds/,
     ],
-    [['Integrate', ['Function', ['Add', 'q', 't'], 't', 'q'], ['Limits', 't', 0, 1]], /an integrand that is not a function of one variable/],
+    [['Integrate', ['Function', ['Add', 'q', 't'], 't', 'q'], ['Limits', 't', 0, 1]], /`Apply` of a value that is not a function literal of one parameter per argument/],
   ])('%j', (json, cause) => {
     expect(() => mode(json)).toThrow(cause);
   });

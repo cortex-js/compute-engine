@@ -28,13 +28,55 @@ describe('JacobianMatrix', () => {
     );
   });
 
-  test('the variable list may be omitted (lexicographic order)', () => {
+  test('a formula needs an explicit variable list', () => {
     const ce = new ComputeEngine();
-    expect(J(ce, L(ce, 'x^2 y', 'x+z')).toString()).toBe(
-      '[[2x * y,x^2,0],[1,0,1]]'
+    expect(J(ce, L(ce, 'x^2 y', 'x+z')).operator).toBe('Error');
+    expect(J(ce, ce.parse('a b + c')).operator).toBe('Error');
+    expect(J(ce, ce.parse('a b + c'), S(ce, 'c', 'b', 'a')).toString()).toBe(
+      '[1,a,b]'
     );
-    expect(J(ce, ce.parse('a b + c')).toString()).toBe('[b,a,1]');
   });
+
+  test('a call can supply a function and its column order', async () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'make',
+      ce.box([
+        'Function',
+        ['Function', ['Multiply', 'k', 'x', 'y'], 'y', 'x'],
+        'k',
+      ])
+    );
+    const call = ce.box(['JacobianMatrix', ['make', 2]]);
+    expect(call.evaluate().toString()).toBe('[2x,2y]');
+    expect((await call.evaluateAsync()).toString()).toBe('[2x,2y]');
+  });
+
+  test.each(['sync', 'async'])(
+    'a symbolic Jacobian keeps the supplied function (%s)',
+    async (mode) => {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      // A matrix-valued function leaves the Jacobian symbolic.
+      const f = ce.box(['Function', ['List', ['List', 'x']], 'x']);
+      ce.declare('make', {
+        signature: '() -> function',
+        pure: false,
+        evaluate: () => {
+          calls++;
+          return f;
+        },
+      });
+      const call = ce.box(['JacobianMatrix', ['make']]);
+      const result =
+        mode === 'sync' ? call.evaluate() : await call.evaluateAsync();
+      expect(result.operator).toBe('JacobianMatrix');
+      if (mode === 'sync') result.evaluate();
+      else await result.evaluateAsync();
+      expect(calls).toBe(1);
+      expect(result.json).toEqual(['JacobianMatrix', f.json]);
+    }
+  );
 
   test('a square system composes with Determinant', () => {
     const ce = new ComputeEngine();
@@ -183,23 +225,20 @@ describe('JacobianMatrix: system detection is semantic', () => {
     expect(result.value?.toString()).toBe('[[y,x],[1,1]]');
   });
 
-  test('a pipe supplies the system value with or without a slot', () => {
-    for (const stage of ['jacobianMatrix', 'jacobianMatrix(_, [x,y])']) {
-      const result = executeEpsil(
-        new ComputeEngine(),
-        'let g = [x*y,x+y]; g |> ' + stage
-      );
-      expect(result.value?.toString()).toBe('[[y,x],[1,1]]');
-    }
+  test('a piped list of formulas needs explicit columns', () => {
+    const run = (stage: string) =>
+      executeEpsil(new ComputeEngine(), 'let g = [x*y,x+y]; g |> ' + stage);
+    expect(run('jacobianMatrix').value?.operator).toBe('Error');
+    expect(run('jacobianMatrix(_, [x,y])').value?.toString()).toBe(
+      '[[y,x],[1,1]]'
+    );
   });
 
-  // With no variable, each name is one, and the matrix is taken at their values.
-  test('a name with a value is an implicit column', async () => {
+  test('a coefficient stays a coefficient when x is named', async () => {
     const ce = new ComputeEngine();
     ce.assign('a', 5);
     const literal = ce.box(['JacobianMatrix', ['Multiply', 'a', 'x']]);
-    // The names are the parameters of a function: their values are not read.
-    expect(literal.evaluate().toString()).toBe('[x,a]');
+    expect(literal.evaluate().operator).toBe('Error');
     const parsed = ce.parse(
       '\\operatorname{JacobianMatrix}(\\operatorname{Evaluate}(a)x,x)'
     );
@@ -502,6 +541,19 @@ describe('JacobianMatrix of a list of bare functions', () => {
         .evaluate()
         .toString()
     ).toBe('[[2x * y,x^2],[1,1]]');
+  });
+
+  test('a stored or piped list supplies the same functions', () => {
+    const ce = new ComputeEngine();
+    ab(ce);
+    ce.assign('rows', S(ce, 'a', 'b'));
+    const expected = '[[2x * y,x^2],[1,1]]';
+    expect(ce.box(['JacobianMatrix', 'rows']).evaluate().toString()).toBe(
+      expected
+    );
+    expect(ce.box(['Pipe', 'rows', 'JacobianMatrix']).evaluate().toString()).toBe(
+      expected
+    );
   });
 
   test('box route and pre-boxed route agree', () => {

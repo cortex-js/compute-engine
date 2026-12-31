@@ -212,6 +212,7 @@ function defaultSerializeOptions(
     absoluteValueStyle: () => 'left-right' as const,
     differentialSpaceStyle: () => 'thin-space' as const,
     openIntervalStyle: () => 'parentheses' as const,
+    intervalSeparatorStyle: () => 'comma' as const,
     inequalityStyle: () => 'le' as const,
     emptySetStyle: () => 'emptyset' as const,
     impliesStyle: () => 'implies' as const,

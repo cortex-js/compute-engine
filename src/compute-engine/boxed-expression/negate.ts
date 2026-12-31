@@ -226,59 +226,22 @@ export function negateProduct(
     return negate(factor);
   }
 
-  let result: Expression[] = [];
+  // Prefer a written negation, then an integer, then another number.
+  let index = args.findIndex(
+    (x) => isFunction(x, 'Negate') && !callsLibraryReplacement(x, 'Negate')
+  );
+  if (index < 0) index = args.findIndex((x) => isNumber(x) && x.isInteger);
+  if (index < 0) index = args.findIndex((x) => isNumber(x) && x.isNumber);
+  const factors = [...args];
+  if (index < 0)
+    return libraryFn(ce, 'Negate', [
+      libraryFn(ce, 'Multiply', sortProductOperands(factors)),
+    ]);
 
-  // Look for an argument that can be negated. We do multiple passes to
-  // give priority as follow:
-  // 1/ Negate
-  // 2/ Literal integers
-  // 3/ Literal numbers
-
-  let done = false;
-  // If there is `Negate` as one of the args, remove it. A call of a user
-  // function `Negate` is a value, not a negation.
-  for (const arg of args) {
-    if (
-      !done &&
-      isFunction(arg, 'Negate') &&
-      !callsLibraryReplacement(arg, 'Negate')
-    ) {
-      done = true;
-      if (!arg.op1.isSame(1)) result.push(arg.op1);
-    } else result.push(arg);
-  }
-
-  // else If there is a literal integer, negate it
-  if (!done) {
-    result = [];
-    for (const arg of args) {
-      // Skip anything that isn't an integer literal, so a non-integer number
-      // is left for the next pass. (The condition was `!isNumber && !isInteger`,
-      // which matched non-integer numbers here and left pass 3 dead.)
-      if (done || !(isNumber(arg) && arg.isInteger)) result.push(arg);
-      else {
-        done = true;
-        if (!arg.isSame(-1)) result.push(arg.neg());
-      }
-    }
-  }
-  if (done) return libraryFn(ce, 'Multiply', sortProductOperands(result));
-
-  // else If there is a literal number, negate it
-  if (!done) {
-    result = [];
-    for (const arg of args) {
-      if (done || !isNumber(arg) || !arg.isNumber) result.push(arg);
-      else {
-        done = true;
-        if (!arg.isSame(-1)) result.push(arg.neg());
-      }
-    }
-  }
-
-  if (done) return libraryFn(ce, 'Multiply', sortProductOperands(result));
-
-  return libraryFn(ce, 'Negate', [
-    libraryFn(ce, 'Multiply', sortProductOperands([...args])),
-  ]);
+  const factor = args[index];
+  const opposite = isFunction(factor, 'Negate') ? factor.op1 : factor.neg();
+  if (opposite.isSame(1)) factors.splice(index, 1);
+  else factors[index] = opposite;
+  if (factors.length === 1 && !isSpread(factors[0])) return factors[0];
+  return libraryFn(ce, 'Multiply', sortProductOperands(factors));
 }

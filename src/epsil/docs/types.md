@@ -142,7 +142,7 @@ size([1, 2, 3])   // 3
 function w(v) { let u = v; mean(u) }
 w([1, 2, 3])      // 2
 
-function double(x: broadcastable<real>) { 2 * x }
+function double(x: broadcastable<real>) { 2x }
 double([1, 2, 3]) // [2,4,6]
 double((1, 2))    // incompatible-type
 
@@ -615,7 +615,7 @@ body still returns the payload:
 
 ```epsil-live
 type pt = tuple<x: real, y: real>
-function pt(r: real) -> pt { (r, 2 * r) }
+function pt(r: real) -> pt { (r, 2r) }
 pt(3)
 // ➔ pt(3, 6)
 ```
@@ -1247,8 +1247,8 @@ it. A default that names a variable (`(k = n) => k`), or a symbol that is not
 declared and that no `symbol<…>` parameter type lists, is a static error:
 write a constant, or pass the argument.
 
-Read the absent value before you compute. In the interpreter, any other
-operator over `missing` gives `missing` (`missing + 1` is `missing`), and a
+Read the absent value before you compute. In the interpreter, addition
+over `missing` gives `missing` (`missing + 1` is `missing`), and a
 comparison gives `False` (`missing > 0` is `False`), but compiled code
 promises only the readers above and the
 accessors that move a value without computing on it (`xs[i]`, `first`,
@@ -1265,7 +1265,9 @@ it gives `missing` when `i` is past the end. A declaration accepts that
 value where its type accepts a present value: `let y: string = xs[i]` gives
 `missing` past the end, with no diagnostic, and so do `let s: string =
 missing`, a later `s := missing`, and `let xs: list<string> = ["a",
-missing]`. A value of another type is still refused: `let s: string = 5` is
+missing]`. A user function parameter follows the same rule. The body runs
+with `missing` and can [supply a fallback](/epsil/operators/#absence-coalescing). A value
+of another type is still refused: `let s: string = 5` is
 an error. `NaN` is not absorbed this way: a `number` declaration admits it
 (`let n: number = NaN`, `let n: number = zs[i]` for `zs: list<number>`), but
 the types `real`, `integer` and `complex` hold finite values only, so `let r:

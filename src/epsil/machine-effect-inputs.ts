@@ -192,9 +192,7 @@ export function effectInputs({
       : undefined;
   }
 
-  function received(
-    index: number
-  ): { node: Node }[] | undefined {
+  function received(index: number): { node: Node }[] | undefined {
     let param: Node | undefined;
     let fn: Node | undefined;
     for (const name of facts.matched(index)) {

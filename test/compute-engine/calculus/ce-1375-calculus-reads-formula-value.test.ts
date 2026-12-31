@@ -1,5 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { implicitVariableCandidates } from '../../../src/compute-engine/boxed-expression/implicit-variable-rule';
+import { isImplicitVariableCandidate } from '../../../src/compute-engine/boxed-expression/implicit-variable-rule';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
@@ -133,13 +133,13 @@ describe('A symbol that holds a formula in the variable', () => {
     // A constant is never the variable: `Pi` is the point.
     expect(
       ce
-        .box(['Limit', ['Divide', 1, 'x'], 'Pi', 1])
+        .box(['Limit', ['Function', ['Divide', 1, 'x'], 'x'], 'Pi', 1])
         .evaluate()
         .toString()
     ).toBe('1 / pi');
     expect(
       ce
-        .box(['Limit', ['Divide', 'Pi', 'x'], 'Pi', 1])
+        .box(['Limit', ['Function', ['Divide', 'Pi', 'x'], 'x'], 'Pi', 1])
         .evaluate()
         .toString()
     ).toBe('1');
@@ -802,11 +802,11 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
     ['ND(2c, x, 1)', 2],
     ['NLimit(c*x, x, 2)', 6],
     ['NLimit(c, x, 2)', 3],
-    ['NIntegrate(Evaluate(c)*x, 1, 3)', 38 / 3],
+    ['NIntegrate(Evaluate(c)*x, (x, 1, 3))', 38 / 3],
     ['NIntegrate(D(c^2, x), (x, 1, 3))', 12],
     ['NIntegrate(sum(c*i, (i, 1, 3)), (x, 1, 3))', 36],
     // The index `c` of the sum is not the constant.
-    ['NIntegrate(sum(c*x, (c, 1, 3)), 0, 1)', 3],
+    ['NIntegrate(x => sum(c*x, (c, 1, 3)), 0, 1)', 3],
   ])('%s', (body, expected) => {
     expectNumbers(run(`const c = x + 1\n${body}`), [expected]);
     expectNumbers(run(`let c = x + 1\n${body}`), [expected]);
@@ -820,14 +820,15 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
     expectNumbers(run(program), [24]);
   });
 
-  // A function does not have the `x` of `c` as its parameter, and the expression
-  // `c*x` is a function of `x`.
-  test('an expression with a constant is a function', () => {
-    for (const operand of ['c*x', 'x => c*x']) {
-      const program = `const c = x + 1\nNIntegrate(${operand}, 1, 3)`;
-      const { value } = executeEpsil(new ComputeEngine(), program);
-      expect(value!.operator).toBe('NIntegrate');
-    }
+  test('a constant cannot turn a formula into a function', () => {
+    const run = (operand: string) =>
+      executeEpsil(
+        new ComputeEngine(),
+        `const c = x + 1\nNIntegrate(${operand}, 1, 3)`
+      ).value;
+    expect(run('c*x').operator).toBe('Error');
+    // The function parameter leaves the x of c free.
+    expect(run('x => c*x').operator).toBe('NIntegrate');
   });
 
   // The `x` of the formula is the variable of the inner operator.
@@ -842,7 +843,7 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
     }
   });
 
-  test('the choice of the variable does not call a value function', () => {
+  test('checking a variable name does not call a value function', () => {
     const ce = new ComputeEngine();
     let calls = 0;
     const value = (engine: ComputeEngine) => {
@@ -850,11 +851,11 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
       return engine.number(2);
     };
     ce.declare('c', { isConstant: true, type: 'number', value });
-    const body = ce.box(['Multiply', 'c', 'x'], { form: 'raw' });
     // The change of precision drops the stored value.
     ce.precision = 50;
     calls = 0;
-    expect(implicitVariableCandidates(body)).toEqual(['x']);
+    expect(isImplicitVariableCandidate(ce, 'c', false)).toBe(false);
+    expect(isImplicitVariableCandidate(ce, 'x', true)).toBe(true);
     expect(calls).toBe(0);
   });
 
@@ -886,9 +887,9 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
 
   test('a constant that is a number is not a variable', () => {
     const program =
-      'const c = 3\n[NIntegrate(c*x, 0, 1), NIntegrate(c, (x, 0, 1))]';
+      'const c = 3\n[NIntegrate(x => c*x, 0, 1), NIntegrate(c, (x, 0, 1))]';
     expectNumbers(run(program), [1.5, 3]);
-    expectNumbers(run('NIntegrate(pi*x, 0, 1)'), [Math.PI / 2]);
+    expectNumbers(run('NIntegrate(x => pi*x, 0, 1)'), [Math.PI / 2]);
   });
 
   test('a function keeps the constant that a later program declares again', () => {
@@ -920,7 +921,10 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
     const ce = new ComputeEngine();
     ce.declare('c', { isConstant: true, value: ce.parse('x+1') });
     for (const form of ['raw', 'canonical'] as const) {
-      const e = ce.box(['NIntegrate', ['Multiply', 'c', 'y'], 0, 1], { form });
+      const e = ce.box(
+        ['NIntegrate', ['Function', ['Multiply', 'c', 'y'], 'y'], 0, 1],
+        { form }
+      );
       expect(e.references).not.toContain('c');
     }
   });

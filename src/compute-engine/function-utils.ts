@@ -64,6 +64,7 @@ import {
 import { cmp, sameSyntactic } from './boxed-expression/compare.js';
 import {
   bindingInContext,
+  isBlockLocalBinding,
   callableBindingInContext,
   unresolvedFreeHome,
   evaluateInOwnBindings,
@@ -128,7 +129,6 @@ import {
   isDictionary,
   isString,
   isNumber,
-  isAbsentSymbol,
   isExpression,
   sym,
   isFreeName,
@@ -161,6 +161,7 @@ import {
   mapToValues,
   nearestBindCall,
 } from './boxed-expression/pending-values.js';
+import { storedValue } from './boxed-expression/stored-value-hook.js';
 import { hasListingEffect } from './boxed-expression/listed-element.js';
 import {
   isAssignedLocal,
@@ -230,11 +231,7 @@ import {
 } from './boxed-expression/ambient-chain.js';
 import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
 import { assignedNamesOf } from './boxed-expression/type-test-narrowing.js';
-import {
-  acceptsAbsentOrNaNValueAt,
-  hasComponentArm,
-  pointArity,
-} from './collection-utils.js';
+import { acceptsAbsentOrNaNValueAt } from './collection-utils.js';
 import {
   GENERIC_DEFAULT_MESSAGE,
   NESTED_DEFAULT_MESSAGE,
@@ -3473,7 +3470,7 @@ export function isQualifiedProtocolMember(e: Expression): boolean {
  * `Map(InverseFunction(Sin), xs)` was read as a shorthand literal with no
  * parameter and refused. (CE-129)
  */
-function isRawFunctionValuedApplication(e: Expression): boolean {
+export function isRawFunctionValuedApplication(e: Expression): boolean {
   return (
     isFunction(e) &&
     (e.operator === 'InverseFunction' ||
@@ -5460,23 +5457,6 @@ export function snapshotRunVariables(
     codeNodes ??= functionNodesOf(code);
     return codeNodes.has(e);
   };
-  // The binding that a name of `code` with no definition reads. A value that has a
-  // raw name of the caller cannot take the place of a parameter: a later
-  // assignment, and the end of the call (`bindingKeyedSubs()`), read a raw name
-  // by name, and would put a variable of this call in the argument. A `Rule` needs
-  // its values now, in every case.
-  const innermostBinding = (name: string): BoxedDefinition | undefined => {
-    const binding = ce.lookupDefinition(name);
-    if (
-      value !== code &&
-      binding !== undefined &&
-      'value' in binding &&
-      binding.value.storedValue !== undefined &&
-      hasRawName(binding.value.storedValue)
-    )
-      return bindingInContext(ce, name, undefined);
-    return binding;
-  };
   // The function literals that are the formula of a calculus operator.
   const formulaLiterals = new Set<Expression>();
   const current = (
@@ -5502,7 +5482,7 @@ export function snapshotRunVariables(
     const binding = isFreeName(s)
       ? freeBinding(s)
       : inCode && definition === undefined
-        ? innermostBinding(s.symbol)
+        ? ce.lookupDefinition(s.symbol)
         : bindingInContext(ce, s.symbol, definition);
     // An occurrence bound to a constant reads the value of its own
     // definition, whatever binding of the same name the scope chain holds
@@ -6154,7 +6134,13 @@ export function snapshotRunVariables(
         ? 'structural'
         : 'raw';
     const selected = selectionOverValues(e, next, shadowed);
-    const result =
+    // A user function in a replacement keeps the rule creator's binding.
+    // Its arguments still wait for the match.
+    const callable =
+      isRule && !e.isCanonical && !shadowed?.has(e.operator)
+        ? ce.lookupDefinition(e.operator)
+        : undefined;
+    let result =
       selected ??
       (isCalculus ? atPointValues(e, next, shadowed) : undefined) ??
       (head !== undefined && head.type.matches('function')
@@ -6170,18 +6156,33 @@ export function snapshotRunVariables(
             ],
             { form }
           )
-        : next.every((op, i) => op === ops[i])
-          ? e
-          : // Where a variable was the domain of an `Element` clause, its
-            // value is read by its elements, not as a written range
-            // (`substituteElement()`).
-            (readDomainsByElements(e, next, isSubstitutedPairList) ??
-            // The rebuilt application keeps the callable its head was bound
-            // to: rebuilt in the current scope, `h(b)` would resolve `h` to a
-            // different, inner `h` (`withCallableBinding`).
-            withCallableBinding(e, () =>
-              ce.function(e.operator, next, { form, scope: e.localScope })
-            )));
+        : callable && 'operator' in callable && !isLibraryOperator(e)
+          ? ce._fn(e.operator, next)
+          : next.every((op, i) => op === ops[i])
+            ? e
+            : // Where a variable was the domain of an `Element` clause, its
+              // value is read by its elements, not as a written range
+              // (`substituteElement()`).
+              (readDomainsByElements(e, next, isSubstitutedPairList) ??
+              // The rebuilt application keeps the callable its head was bound
+              // to: rebuilt in the current scope, `h(b)` would resolve `h` to a
+              // different, inner `h` (`withCallableBinding`).
+              withCallableBinding(e, () =>
+                ce.function(e.operator, next, { form, scope: e.localScope })
+              )));
+    // The point where a derivative or antiderivative is read belongs
+    // to the rule creator too. A wildcard supplies its point at the match.
+    if (isRule && isCalculus && !e.isCanonical) {
+      const names = resultVariableNames(e);
+      if (names && ![...names].some((name) => shadowed?.has(name))) {
+        const saved = new Map<string, Expression>();
+        for (const name of names) {
+          const symbol = ce.symbol(name);
+          saved.set(name, isSymbol(symbol) ? current(symbol, over) : symbol);
+        }
+        result = overSavedVariables(result.canonical, saved);
+      }
+    }
     if (result !== e && selected === undefined) preserveConstruction(e, result);
     // A collection of the call keeps its activation while it still reads it.
     if (
@@ -6246,17 +6247,68 @@ function functionNodesOf(code: Expression): ReadonlySet<Expression> {
   return nodes;
 }
 
-/** True when `value` has a raw symbol. */
-function hasRawName(value: Expression): boolean {
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): boolean => {
-    if (isSymbol(e)) return !e.isCanonical;
-    if (seen.has(e)) return false;
-    seen.add(e);
-    if (isDictionary(e)) return e.values.some(visit);
-    return isFunction(e) && e._numericStore === undefined && e.ops.some(visit);
-  };
-  return visit(value);
+/** Bind the reads of held syntax while its author is still in scope.
+ * A later parameter substitution can combine leaves of two calls in
+ * one expression. The enclosing expression then has no single scope. */
+export function bindDeferredReads(value: Expression): Expression {
+  if (!isFunction(value)) return value;
+  return rewriteWithBinders(
+    value,
+    (s, shadowed) =>
+      s.isCanonical || shadowed?.has(s.symbol) ? s : s.canonical,
+    undefined,
+    false,
+    undefined,
+    (node, ops, shadowed) => {
+      if (!isLibraryOperator(node, 'ReplaceAll') || !isFunction(ops[0]))
+        return undefined;
+      // Match the written name first. An unmatched name still needs the
+      // value of a local after the call has returned.
+      const target = rewriteWithBinders(
+        ops[0],
+        (s, hidden) => {
+          if (s.isCanonical || hidden?.has(s.symbol)) return s;
+          const binding = s.engine.lookupDefinition(s.symbol);
+          if (
+            binding &&
+            'value' in binding &&
+            (isBlockLocalBinding(binding) ||
+              isFunctionLiteralParameter(binding.value) ||
+              isBinderVariable(binding.value))
+          ) {
+            const held = binding.value.storedValue;
+            if (held !== undefined) return closedSymbol(s.symbol, held);
+          }
+          return s;
+        },
+        shadowed,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        parameterSubBinds([]),
+        { capture: true }
+      );
+      if (target === ops[0]) return undefined;
+      return node.engine.function(node.operator, [target, ...ops.slice(1)], {
+        form: node.isCanonical ? 'canonical' : 'raw',
+      });
+    },
+    undefined,
+    parameterSubBinds([]),
+    {
+      capture: true,
+      keep: (node) =>
+        isFunction(node) &&
+        (node._numericStore !== undefined ||
+          node._isValueData() ||
+          node.operator === 'Function' ||
+          node.isLazyCollection ||
+          isConstructedQuotation(node) ||
+          isConstructedRule(node) ||
+          (!readsUnboundNames(node) && !isQuotationPosition(node, 0))),
+    }
+  );
 }
 
 /** True for a lazy collection that was not evaluated: it keeps no activation, or
@@ -6281,6 +6333,8 @@ const TRANSFORMING_OPERATORS: ReadonlySet<string> = new Set([
   'ExpandAll',
   'Factor',
   'PartialFraction',
+  'ReplaceAll',
+  'Rule',
   'Table',
   'Tabulate',
   'Together',
@@ -6289,13 +6343,20 @@ const TRANSFORMING_OPERATORS: ReadonlySet<string> = new Set([
   'TrigToExp',
 ]);
 
-/** The operators whose second operand is a variable that is not evaluated:
- * `Factor(x^2 - 1, x)`. */
-const POLYNOMIAL_OPERATORS: ReadonlySet<string> = new Set([
-  'Apart',
-  'Cancel',
-  'Factor',
-  'PartialFraction',
+/** Position of the variable kept as written in a polynomial operation. */
+const POLYNOMIAL_OPERATORS = new Map<string, number>([
+  ['Apart', 1],
+  ['Cancel', 1],
+  ['Factor', 1],
+  ['PartialFraction', 1],
+  ['CoefficientList', 1],
+  ['Discriminant', 1],
+  ['PolynomialDegree', 1],
+  ['PolynomialRoots', 1],
+  ['PolynomialGCD', 2],
+  ['PolynomialQuotient', 2],
+  ['PolynomialRemainder', 2],
+  ['Resultant', 2],
 ]);
 
 /** The heads of an iterator of `Table`, as `iteratorSpecOperands()` and
@@ -6318,7 +6379,8 @@ function writtenVariables(
   const add = (variable: Expression | undefined): void => {
     if (isSymbol(variable) && !variable.isCanonical) names.add(variable.symbol);
   };
-  if (POLYNOMIAL_OPERATORS.has(e.operator)) add(e.ops[1]);
+  const position = POLYNOMIAL_OPERATORS.get(e.operator);
+  if (position !== undefined && isLibraryOperator(e)) add(e.ops[position]);
   else if (e.operator === 'Table')
     for (const op of e.ops.slice(1)) {
       // The iterators `(i, n)` and `i in xs`. Another operand is a size.
@@ -6335,7 +6397,9 @@ function readsUnboundNames(e: Expression & FunctionInterface): boolean {
   if (
     EVALUATING_OPERATORS.has(e.operator) ||
     NUMERICAL_CALCULUS.has(e.operator) ||
-    TRANSFORMING_OPERATORS.has(e.operator)
+    TRANSFORMING_OPERATORS.has(e.operator) ||
+    POLYNOMIAL_OPERATORS.has(e.operator) ||
+    isFormulaHead(e.operator)
   )
     return true;
   let def = e.operatorDefinition;
@@ -8104,9 +8168,13 @@ function readsName(
 }
 
 /** A symbol `name` with the value `value`, in a scope of its own. */
-function closedSymbol(name: string, value: Expression): Expression {
+export function closedSymbol(
+  name: string,
+  value: Expression,
+  type = value.type
+): Expression {
   const ce = value.engine;
-  const def = new _BoxedValueDefinition(ce, name, { type: value.type, value });
+  const def = new _BoxedValueDefinition(ce, name, { type, value });
   markClosedDefinition(def);
   return ce._moduleSymbol(name, {
     parent: null,
@@ -8491,8 +8559,8 @@ const MAX_SAVED_VIEW_DEPTH = 4;
  *   random numbers is not one of these;
  * - an object or an array, in a source or in a value, is a reference, so a
  *   later write of its content is seen;
- * - a function defined with `function` is not inspected by the assignment.
- *   It makes the result incomplete only when it reads a variable;
+ * - a named function stays a call. When it reads a variable, its result
+ *   depends on the time of the call, so the saved view is incomplete;
  * - a variable that has no value, except one of `uninitialized`;
  * - a substitution that would let a binder capture a name of a value.
  *
@@ -8950,11 +9018,41 @@ function readsDefinition(
   return visit(value);
 }
 
+/** A named callback can read a variable in any of its clauses. Share the
+ * visited literals across calls so recursive definitions terminate. */
+export function operatorReadsVariable(
+  ce: ComputeEngine,
+  operator: BoxedOperatorDefinition,
+  assignedOnly: boolean,
+  visited?: Set<Expression>
+): boolean {
+  // multi-clause.ts imports this module, so read its marker as in appliesLiteral.
+  const clauses = (
+    operator as {
+      _multiClauseFunction?: {
+        clauses: ReadonlyArray<{ literal: Expression }>;
+      };
+    }
+  )._multiClauseFunction?.clauses;
+  if (clauses) {
+    const seen = visited ?? new Set<Expression>();
+    return clauses.some(({ literal }) =>
+      readsVariableValue(ce, literal, assignedOnly, seen)
+    );
+  }
+  const literal = operator._lambdaLiteral;
+  return (
+    literal !== undefined &&
+    readsVariableValue(ce, literal, assignedOnly, visited)
+  );
+}
+
 /** Whether the function literal `literal` reads a variable, with a value or not,
  * or an object or an array, directly or in a function that it calls. */
 function readsVariableValue(
   ce: ComputeEngine,
   literal: Expression,
+  assignedOnly = false,
   visited: Set<Expression> = new Set()
 ): boolean {
   const bound = new Set<object>();
@@ -8979,17 +9077,20 @@ function readsVariableValue(
           ? freeBinding(e)
           : bindingInContext(ce, name, own);
       if (binding !== undefined && 'value' in binding) {
-        // A variable with no value counts: a later statement can give it one.
-        if (!binding.value.isConstant) return true;
+        // A later statement can supply a value. When deciding whether
+        // to list a named callback now, only an existing value can be
+        // saved. The binding can itself be the list being initialized.
+        if (
+          !binding.value.isConstant &&
+          (!assignedOnly || binding.value.storedValue !== undefined)
+        )
+          return true;
       } else if (
         binding !== undefined &&
         !isLibraryDefinition(ce, name, binding) &&
-        binding.operator.lambda !== undefined
-      ) {
-        const callee = binding.operator._lambdaLiteral;
-        if (callee === undefined || readsVariableValue(ce, callee, visited))
-          return true;
-      }
+        operatorReadsVariable(ce, binding.operator, assignedOnly, visited)
+      )
+        return true;
     }
     return call && e.ops.some(visit);
   };
@@ -9364,6 +9465,8 @@ function parameterSubBinds(
       return added.length === 0 ? names : [...names, ...added];
     }
     if (isFunction(node, 'Function')) return names;
+    if (isFunction(node) && POLYNOMIAL_OPERATORS.has(node.operator))
+      return [...names, ...writtenVariables(node)];
     const held = !node.isCanonical && node.localScope === undefined;
     const locals = held ? heldBoundNames(node) : blockLocalNames(node);
     const kept = names.filter(
@@ -14545,7 +14648,7 @@ function heldArgumentValue(
     HELD_STORE_ERRORS.add(error);
     return error;
   }
-  return inlineFrameLocals(ce, canonical, captured);
+  return bindDeferredReads(inlineFrameLocals(ce, canonical, captured));
 }
 
 /** The errors that `heldArgumentValue()` gives for a held argument, each the
@@ -15201,85 +15304,16 @@ function makeLambda(
   const hasAuthorAnnotation =
     validateApplication && unannotatedParamIndexes.length < params.length;
 
-  // The parameters annotated with a NUMERIC type (`x: number`, `n: integer`,
-  // `t: real`). Two values that are not members of such a type are accepted
-  // there:
-  //
-  // - The absent value `Missing`. A call with `Missing` at such a parameter
-  //   is `Missing`, as an operator over `Missing` gives `Missing`, whatever
-  //   the body: `f(x: number) = x + 1` and `(x: integer) ↦ [x]` answer
-  //   `Missing` for `Missing` (`docs/ERROR-MODEL.md`, "`Missing` is a result
-  //   only — user decision of 2026-11-02", which replaces the reading of
-  //   2026-09-30 that `Missing` is bound as `NaN` there). A partial
-  //   application binds it, and the validation is told to skip it
-  //   (`acceptNaNAtNumericParams`).
-  // - `NaN`, whatever the numeric type: it is what a numeric computation
-  //   answers when it has no value (a restricted number whose condition
-  //   fails, a read past the end of a list of numbers), and `f(n: integer)`
-  //   must not refuse it where `f(n: number)` runs. `nan` is not a member
-  //   of `integer` or `real` in the type lattice, so the validation is told
-  //   to skip it (`acceptNaNAtNumericParams`). A number that is not `NaN` is
-  //   still checked: `f(n: integer)` refuses `1.5`.
-  //
-  // At a parameter annotated as a point (a tuple of numbers, `pointArity()`)
-  // a call with `Missing` is `Missing` too (`absentResultParamIndexes`).
-  // A `NaN` point (a tuple whose coordinates are all `NaN`, the value of a
-  // read past the end of a list of points) is accepted there, as `NaN` is
-  // at a numeric parameter, and the body runs with it: with
-  // `f = (p: tuple<real, real>) ↦ PointX(p)`, `f(At([(1, 2)], 5))` is
-  // `NaN`. The scalar `NaN` is still refused there: it is not a point.
-  // At a parameter annotated
-  // with any other type (a list, a string) the absent value stays as it is,
-  // and the validation refuses it with `incompatible-type` unless the
-  // annotation has a `missing` member.
-  //
-  // The indexes are positions in `params`, which pair one to one with the
-  // leading arguments and with the argument slots of the literal's
-  // signature (`args`, then `optArgs`). A rest parameter takes no annotation, so it is never in the
-  // list, and it is the last parameter, so it does not shift the others.
-  // A parameter declared `broadcastable<T>` binds a value that is not a
-  // collection as a `T`, so `NaN` and `Missing` are read at `T`.
-  // The types are read once here, not at each call: reading one parses the
-  // annotation of the parameter.
+  // A present value must fit its annotation. Missing binds as written,
+  // also when a default exists, and NaN can bind at numeric positions.
   const slotTypes: ReadonlyArray<Type | undefined> = params.map((p) => {
     const t = functionLiteralParameterType(p);
     return typeof t === 'object' && t.kind === 'broadcastable' ? t.elements : t;
   });
-  const numericParamIndexes = slotTypes.reduce<number[]>((acc, t, i) => {
-    if (t !== undefined && isSubtype(t, 'number')) acc.push(i);
-    return acc;
-  }, []);
-  /** Whether a parameter is annotated as a record, a tuple or a dictionary,
-   * or as a union with such an arm (`hasComponentArm()`). A `NaN` point of
-   * the arity of a point arm is accepted there (`acceptsNaNPointAt()`): at
-   * `tuple<real, real> | string`, the point `(NaN, NaN)` is accepted. So is
-   * a record or a tuple with a `NaN` or absent component at a numeric
-   * component of the annotation (`acceptsAbsentOrNaNTypeAt()`): at
-   * `record{a: real}` and at `dictionary<real>`, the record `{a: NaN}` is
-   * accepted. */
-  const hasComponentParam = slotTypes.some(
-    (t) => t !== undefined && hasComponentArm(t)
-  );
-  /** The parameters where `Missing` makes the call `Missing`: the numeric
-   * parameters and the parameters annotated as a point. */
-  const absentResultParamIndexes = slotTypes.reduce<number[]>((acc, t, i) => {
-    if (
-      t !== undefined &&
-      (isSubtype(t, 'number') || pointArity(t) !== undefined)
-    )
-      acc.push(i);
-    return acc;
-  }, []);
-  /** `t` with the slot of each numeric parameter whose argument in `values`
-   * is `NaN` or `Missing`, of each point parameter whose argument is a
-   * `NaN` point, and of each record or tuple parameter whose argument has a
-   * `NaN` or absent component that the annotation accepts, widened to
-   * `any`, so that the validation accepts that value. */
   const acceptNaNAtNumericParams = (
     t: Type,
     values: ReadonlyArray<Expression>
   ): Type => {
-    if (numericParamIndexes.length === 0 && !hasComponentParam) return t;
     if (typeof t === 'string' || t.kind !== 'signature') return t;
     // Slot `i` of `optArgs` (the parameters with a default value) is the
     // parameter at position `args.length + i`.
@@ -15998,7 +16032,12 @@ function makeLambda(
     const argValue = (a: Expression, i: number): Expression => {
       if (holdsArgumentAt(options, i, restIndex))
         return heldArgumentValue(ce, a, capturedScope);
-      return a.evaluate();
+      const value = a.evaluate();
+      // A lazy argument reads the caller's values before the body can
+      // assign to them, just as if the caller had saved the list first.
+      return !isSymbol(value) && value.isLazyCollection
+        ? storedValue(ce, value, a)
+        : value;
     };
     const argumentValues = (): Expression[] =>
       mapToValues(ce, args, argValue, (i) =>
@@ -16360,15 +16399,7 @@ function makeLambda(
         restIndex
       );
 
-    // An absent value at a numeric or a point parameter makes the call
-    // `Missing` (see `absentResultParamIndexes`). An error argument outranks
-    // it (above).
-    if (absentResultParamIndexes.some((k) => isAbsentSymbol(evaluatedArgs[k])))
-      return ce.Missing;
-
-    // The rest collapse announced in step 2b: the evaluated trailing
-    // arguments become ONE `List` argument, so the binding below is an
-    // ordinary `params.length`-ary one.
+    // Keep the original slots for a delayed application.
     const uncollapsedArgs = evaluatedArgs;
     if (restIndex >= 0)
       evaluatedArgs = [

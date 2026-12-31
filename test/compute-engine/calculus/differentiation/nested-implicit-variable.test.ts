@@ -7,7 +7,7 @@ function run(source: string): string {
   return String(value);
 }
 
-describe('an implicit variable in a nested derivative', () => {
+describe('The variable of a nested derivative', () => {
   test.each([
     ['g(2)', '36'],
     ['g(z)', '18z'],
@@ -51,36 +51,18 @@ describe('an implicit variable in a nested derivative', () => {
     expect(value.N().re).toBe(36);
   });
 
-  test('an inner derivative with two names is an error, whether or not one has a value', () => {
+  test('a formula passed to the inner derivative needs a variable', () => {
     const ce = new ComputeEngine();
     const d = ce.box(['D', ['D', ['Multiply', 'y', ['Power', 't', 3]]], 't']);
-    const isArityError = () =>
-      expect(String(d.evaluate())).toContain('ErrorCode("callback-arity"');
-    isArityError();
+    expect(String(d.evaluate())).toContain('incompatible-type');
     ce.assign('y', 3);
-    isArityError();
-    ce.forget('y');
-    isArityError();
+    expect(String(d.evaluate())).toContain('incompatible-type');
   });
 
   test.each([
-    'let y = 3; let z = 4; D(D(y*z*t^3), t)',
-    'let y = 3; D(y*t^3)',
-    'let y = 3; D(D(y*t^3), t, t)',
-    'let x = 3; D(D(x*t^3), t)',
-  ])('names are counted whether or not they have a value: %s', (source) => {
-    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
-    expect(diagnostics.map((x) => x.code)).toContain('callback-arity');
-    expect(String(value)).toContain('ErrorCode("callback-arity"');
-  });
-
-  test.each([
-    // The inner derivative is a function, and the outer one names a variable.
-    [
-      'let g = (t, s) => D(D(evaluate(s)*t^3), t); g(2, 3)',
-      'Error("unexpected-argument", "the operand is a function: write its value, as in `f(t)`, and name `t`")',
-    ],
-    ['let g = (t, s) => D(D(evaluate(s)*t^3))(t); g(2, 3)', '36'],
+    // The inner derivative supplies a function of the named variable.
+    ['let g = (t, s) => D(D(t => s*t^3), t); g(2, 3)', '36'],
+    ['let g = (t, s) => D(D(u => s*u^3))(t); g(2, 3)', '36'],
     ['let y = 3; D(D(y*t^3, y), t)', '3t^2'],
   ])('%s', (source, expected) => {
     expect(run(source)).toBe(expected);

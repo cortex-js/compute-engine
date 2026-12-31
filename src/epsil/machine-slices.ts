@@ -93,8 +93,7 @@ export function numericalSlice(
     if (rewrite) {
       if (op === 'N' || (!approximate && symbolicUnary.has(op))) refuse();
       // A variable denominator may cancel before substitution.
-      if (op === 'Divide' && !(approximate && finiteLiteral(args[1])))
-        refuse();
+      if (op === 'Divide' && !(approximate && finiteLiteral(args[1]))) refuse();
       // Rounding can make even the last bit observable.
       if (op === 'Floor' || op === 'Ceil') approximate = false;
     }
@@ -242,7 +241,11 @@ export function numericalSlice(
     function box(n: Node): Expression {
       const op = operator(n);
       if (!op) return ce.box(n);
-      return ce.function(op, operands(n).map(box), point ? {} : { form: 'raw' });
+      return ce.function(
+        op,
+        operands(n).map(box),
+        point ? {} : { form: 'raw' }
+      );
     }
     ce.pushScope();
     try {

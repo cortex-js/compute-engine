@@ -396,15 +396,21 @@ export function reducedRational(r: Rational): Rational {
   const g = bigGcd(r[0], r[1]);
 
   //  If the gcd is 0, return the rational unchanged
-  const [n, d] = g <= 1 ? r : [r[0] / g, r[1] / g];
+  return smallestStorage(g <= 1 ? r : [r[0] / g, r[1] / g]);
+}
 
+/** `r`, with two machine integers when both parts are safe integers. This is
+ * the stored form that `reducedRational()` gives. */
+export function smallestStorage(r: Rational): Rational {
+  if (isMachineRational(r)) return r;
+  const [n, d] = r;
   if (
     n <= Number.MAX_SAFE_INTEGER &&
     n >= Number.MIN_SAFE_INTEGER &&
     d <= Number.MAX_SAFE_INTEGER
   )
     return [Number(n), Number(d)];
-  return [n, d];
+  return r;
 }
 
 /**

@@ -36,7 +36,7 @@ checkout before review, except when §2 permits reuse of a delegated result.
 ## §2 Worker limits and the box lock
 
 Jest defaults to one local worker for each 5 GB of memory, at most 12
-(`config/jest.config.cjs`): 12 on the 64 GB machine, 6 on univac. Set a smaller
+(`config/jest.config.cjs`): 12 on the 64 GB machine, 2 in the 12 GB WSL of univac. Set a smaller
 limit for targeted runs. For exact files, `npm run test:files -- <paths>`
 applies the limits below, takes and releases the lock for several files,
 and verifies the selection. Run it outside any existing lock. For direct
@@ -85,11 +85,13 @@ It tests this tree as it is (HEAD, the uncommitted changes and the untracked
 files) in the WSL Linux of univac, the user's other machine, and prints the
 summary of `run-summarized.mjs`. Its header gives the options. Two runs use
 univac at a time; a third waits there. A run of one file takes about 3 s; the
-full suite (`--workers 12 --timeout-min 30 -- --silent`) about 9 minutes, slower
-than here, so use it when the box lock has a queue. At 12 workers two timing
-tests can fail from load (`ir-interval-contract` "a chain of 1,000 Ifs",
-`ce-1102-provisional-registry-weak-references`); run a failing file again alone
-before you read it as a defect. The local lock rules above still apply to every
+full suite (`--timeout-min 30 -- --silent`) is slower than here, so use it when
+the box lock has a queue. Leave out `--workers`: the script sets the number from
+the memory of the WSL (2 at 12 GB), so that two runs fit. With more workers, WSL
+kills some of them and the run gives no result. It also runs from a linked
+worktree. Under load, two timing tests can fail (`ir-interval-contract` "a chain
+of 1,000 Ifs", `ce-1102-provisional-registry-weak-references`); run a failing
+file again alone before you read it as a defect. The local lock rules above still apply to every
 run on this machine.
 
 Exception: a local release (`npm run release`, or `npm publish`) takes no lock

@@ -112,11 +112,16 @@ describe('Apply with a callee of unknown type (issue #426)', () => {
     ).toEqual(['List', ['f', 1], ['f', 2]]);
   });
 
-  test('a declared function with a known result type keeps the shorthand', () => {
+  test('a numeric result cannot serve as a callback', () => {
     ce.declare('f', '(number) -> number');
-    expect(
-      ce.box(['ListFrom', ['Map', ['f', 'x'], ['List', 1, 2]]]).evaluate().json
-    ).toEqual(['List', ['f', 1], ['f', 2]]);
+    const list = ce.box(['List', 1, 2]);
+    const call = ce.box(['Map', ['f', 'x'], list]);
+    expect(call.evaluate().toString()).toContain('"incompatible-type", "function"');
+    expect(ce.box(['ListFrom', ['Map', 'f', list]]).evaluate().json).toEqual([
+      'List',
+      ['f', 1],
+      ['f', 2],
+    ]);
   });
 
   test('a callback of unknown type is held per element', () => {
@@ -161,23 +166,22 @@ describe('Apply with a callee of unknown type (issue #426)', () => {
     ]);
   });
 
-  test('an explicit Block body is a literal body, never a callee', () => {
+  test('a block supplies its last expression as the callee', () => {
     expect(
       ce
         .box(['ListFrom', ['Map', ['Block', ['h', 'x']], ['List', 1, 2]]])
         .evaluate().json
-    ).toEqual(['List', ['h', 1], ['h', 2]]);
+    ).toEqual(['List', ['Apply', ['h', 'x'], 1], ['Apply', ['h', 'x'], 2]]);
   });
 
   test('a held transformer reads the type of its held operand', () => {
-    // `Simplify` holds its operand, whose descriptor reads `unknown`; the
-    // type comes from the operand's structure, so `Simplify(sin(x)/x)` keeps
-    // the shorthand and `Simplify(h(x))` is held like `h(x)`.
+    // The structure of the operand held by Simplify distinguishes a
+    // formula from an unknown callee.
     expect(
       ce
         .box(['Limit', ['Simplify', ['Divide', ['Sin', 'x'], 'x']], 0])
-        .evaluate().json
-    ).toEqual(1);
+        .evaluate().operator
+    ).toBe('Error');
     expect(
       ce
         .box(['ListFrom', ['Map', ['Simplify', ['h', 'x']], ['List', 1, 2]]])

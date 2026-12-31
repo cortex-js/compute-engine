@@ -1393,10 +1393,11 @@ function mulLaurent(
   // Completeness: power p is complete iff every needed a_i (i ≤ p − val(b)) is
   // known (p ≤ a.hi + val(b)) and every needed b_j is known (p ≤ b.hi + val(a)).
   // A lower bound of a valuation gives a lower `hi`, which is safe.
-  const la = lowestPossibleVal(a);
-  const lb = lowestPossibleVal(b);
-  const hi =
-    la === null || lb === null ? Wn : Math.min(a.hi + lb, b.hi + la, Wn);
+  // An operand whose stored coefficients are all proved 0 (`sin t − t` in a
+  // window of 2) can start right after its last complete power.
+  const la = Math.min(lowestPossibleVal(a) ?? Infinity, a.hi + 1);
+  const lb = Math.min(lowestPossibleVal(b) ?? Infinity, b.hi + 1);
+  const hi = Math.min(a.hi + lb, b.hi + la, Wn);
   return { v, d: D, c, hi };
 }
 
@@ -2519,6 +2520,34 @@ export function laurentData(
   }
 
   return { v, hi: L.hi, coeff: (p: number) => coeffAt(ce, L, p) };
+}
+
+/**
+ * The leading term `c·(x − x0)^p` of `f` as `x → x0` from above, or
+ * `undefined`. `p` is a fraction for a Puiseux series (`1/2` for `√x + x`).
+ * The window is widened only when every complete coefficient is proved 0, not
+ * when there is no series.
+ *
+ * `undefined` for a step, `|·|` or a branch cut at `x0`: the series reads it at
+ * the point itself, which need not be its value beside the point.
+ */
+export function leadingTermAbove(
+  f: Expression,
+  x: string,
+  x0: Expression,
+  ce: ComputeEngine
+): { p: number; c: Expression } | undefined {
+  if (!isSmoothAt(f, x, x0) || crossesCutAt(f, x, x0)) return undefined;
+  for (let W = 3; W <= 18; W = 2 * W + 2) {
+    const L = expandLaurent(f, x, x0, ce, W);
+    if (!L) return undefined;
+    const low = lowestPossibleVal(L);
+    if (low === null || low > L.hi) continue;
+    const c = coeffAt(ce, L, low);
+    if (zeroVerdict(c) !== false || c.has(x)) return undefined;
+    return { p: low / L.d, c };
+  }
+  return undefined;
 }
 
 /**

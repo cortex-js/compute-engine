@@ -64,11 +64,9 @@ describe('CE-4007: a numerical operator over a formula of a named formula', () =
     ['t^3', 'nIntegrate(nIntegrate(D(F, t), (t, 0, 1))*x, (x, 0, 1))', 0.5],
     ['3', 'nIntegrate(D(F, t), (t, 0, 1))', 0],
     ['s^2', 'nIntegrate(integrate(F, (s, 0, t)), (t, 0, 1))', 1 / 12],
-    // With no named variable, the one name in the expression is the parameter, and
-    // `evaluate` is replaced by its value first.
-    ['t^3', 'nIntegrate(D(t^3, t), 0, 1)', 1],
-    ['t^3', 'nIntegrate(evaluate(D(F, t)), 0, 1)', 1],
-    ['t^3', 'nIntegrate(2F, 0, 1)', 1],
+    ['t^3', 'nIntegrate(D(t^3, t), (t, 0, 1))', 1],
+    ['t^3', 'nIntegrate(evaluate(D(F, t)), (t, 0, 1))', 1],
+    ['t^3', 'nIntegrate(F => 2F, 0, 1)', 1],
     // A symbolic operator in a function names the `t` of `F`.
     ['t^3', 'nIntegrate((t) => D(F, t), 0, 1)', 1],
     ['t^3', 'nIntegrate((F) => D(F, t), 0, 1)', 0],
@@ -78,9 +76,9 @@ describe('CE-4007: a numerical operator over a formula of a named formula', () =
   });
 
   test.each([
-    ['nIntegrate(D(F, t), 0, 1)', 'callback-arity'],
-    ['nLimit(D(F, t), 1)', 'callback-arity'],
-    ['nd(D(F, t), 1)', 'callback-arity'],
+    ['nIntegrate(D(F, t), 0, 1)', 'incompatible-type'],
+    ['nLimit(D(F, t), 1)', 'incompatible-type'],
+    ['nd(D(F, t), 1)', 'incompatible-type'],
     ['nIntegrate(F, 0, 1)', 'incompatible-type'],
   ])('Epsil: %s names no variable, and is an error', (call, code) => {
     const { value } = executeEpsil(new ComputeEngine(), `let F = t^3\n${call}`);
@@ -88,10 +86,10 @@ describe('CE-4007: a numerical operator over a formula of a named formula', () =
   });
 
   test.each([
-    ['nIntegrate(integrate(y, (x, 0, 1)), 0, 1)', 0.5],
-    ['nIntegrate(integrate(y, (x, 0, y)), 0, 1)', 1 / 3],
-    ['nIntegrate(limit(y, x, 1), 0, 1)', 0.5],
-    ['nLimit(integrate(y, (x, 0, 1)), 1)', 1],
+    ['nIntegrate(y => integrate(y, (x, 0, 1)), 0, 1)', 0.5],
+    ['nIntegrate(y => integrate(y, (x, 0, y)), 0, 1)', 1 / 3],
+    ['nIntegrate(y => limit(y, x, 1), 0, 1)', 0.5],
+    ['nLimit(y => integrate(y, (x, 0, 1)), 1)', 1],
   ])('Epsil: %s, where an inner operator binds the other name', (call, v) => {
     expect(withF('t^3', call)).toBeCloseTo(v, 7);
   });
@@ -159,9 +157,8 @@ print([nIntegrate(D(F, t), (t, 0, c)) for c in 1..3])`)
     // The value of a local with the name of the variable is not read.
     ['let t = 5; nIntegrate(p*t, (t, 0, 1))', 'g(t^2)', 0.25],
     ['nIntegrate(p, (t, 0, 1))', 'g(5)', 5],
-    // An expression that names no variable is a function of `p`, also when the
-    // parameter `p` has a value.
-    ['nIntegrate(p^2, 0, 1)', 'g(5)', 1 / 3],
+    // A function's parameter is local, even when the caller has a value for p.
+    ['nIntegrate((p) => p^2, 0, 1)', 'g(5)', 1 / 3],
     ['nIntegrate((p) => p^2, 0, 1)', 'g(t^3)', 1 / 3],
   ])('CE-4042: %s of a parameter, in %s', (body, call, expected) => {
     const lines = printed(`function g(p) { ${body} }\nprint(${call})`);
@@ -202,7 +199,7 @@ print(g((t, t^2)))`);
     ['[nIntegrate(a*x, (x, 0, 1)) for a in 1..2]', [0.5, 1]],
     ['[nd(a*x^2, x, 1) for a in 1..2]', [2, 4]],
     ['map(a => nIntegrate(a*x, (x, 0, 1)), [1, 2])', [0.5, 1]],
-    ['sum(nIntegrate(k^2, 0, 1), (k, 1, 2))', [2 / 3]],
+    ['sum(nIntegrate(k => k^2, 0, 1), (k, 1, 2))', [2 / 3]],
     // The bound and the point are ordinary arguments, and read the index.
     ['[nIntegrate(x^2*y, (x, 0, x)) for x in 1..2]', [5 / 3, 40 / 3]],
     ['[nd(x^2*y, x, x) for x in 1..2]', [10, 20]],
@@ -277,12 +274,12 @@ print(h(t^3))`)
         }
     const ce = new ComputeEngine();
     const js = (json: MathJsonExpression) => run(ce.box(json), 'javascript');
-    expect(js(['NIntegrate', ['D', T3, 't'], 0, 1])).toBeCloseTo(1, 10);
+    expect(js(['NIntegrate', ['Function', ['D', T3, 't'], 't'], 0, 1])).toBeCloseTo(1, 10);
     expect(js(['NIntegrate', ['D', T3, 't'], T01])).toBeCloseTo(1, 10);
     expect(
       js([
         'NIntegrate',
-        ['Integrate', ['Multiply', 'x', 'y'], ['Limits', 'x', 0, 1]],
+        ['Function', ['Integrate', ['Multiply', 'x', 'y'], ['Limits', 'x', 0, 1]], 'y'],
         0,
         1,
       ])

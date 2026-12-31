@@ -12,7 +12,7 @@ date: Last Modified
 ---
 # Number theory
 
-The 81 definitions of the number theory library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
+The 84 definitions of the number theory library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
 
 Each definition is listed under its Epsil spelling (the MathJSON name when
 it has none), with its signature in the engine's type syntax. The
@@ -20,6 +20,25 @@ it has none), with its signature in the engine's type syntax. The
 category.
 
 ## Definitions
+
+### ackermann
+
+MathJSON `Ackermann` · `(broadcastable<integer>, broadcastable<integer>) -> integer`
+
+- argument 1 — The nonnegative row index m. Sample: `3`.
+- argument 2 — The nonnegative column index n. Sample: `3`.
+
+Return the Ackermann–Péter function of two nonnegative integers. `A(0,n) = n+1`, `A(m+1,0) = A(m,1)`, and `A(m+1,n+1) = A(m,A(m+1,n))`. Beyond a million digits, row 3 gives a symbolic power and the rows above it give Knuth up-arrows.
+
+```epsil
+ackermann(3, 3)
+// ➔ 61
+```
+
+```epsil
+ackermann(4, 1)
+// ➔ 65533
+```
 
 ### algebraicNumberNorm
 
@@ -346,6 +365,19 @@ continuedFraction(43/19)
 ```epsil
 continuedFraction(sqrt(2))
 // ➔ [1,[2]]
+```
+
+### conwayChain
+
+MathJSON `ConwayChain` · `(broadcastable<integer>+) -> integer`
+
+- arguments 1, … — The positive entries in chain order. Sample: `2`.
+
+A Conway chain of positive integers. Two entries give a power and three give `ConwayChain(a, b, k) = knuthUpArrow(a, k, b)`. Longer chains stay symbolic unless a 1 ends the chain or the first two entries are both 2.
+
+```epsil
+conwayChain(2, 4, 2)
+// ➔ 65536
 ```
 
 ### digitCount
@@ -805,6 +837,21 @@ The Jacobi symbol (a/n) for an odd `n > 0`. Returns -1, 0, or 1. Undefined when 
 ```epsil
 jacobiSymbol(5, 21)
 // ➔ 1
+```
+
+### knuthUpArrow
+
+MathJSON `KnuthUpArrow` · `(broadcastable<integer>, broadcastable<integer>, broadcastable<integer>) -> integer`
+
+- argument 1 — The integer base, positive when there are two arrows or more. Sample: `2`.
+- argument 2 — The positive number of arrows. Sample: `2`.
+- argument 3 — The nonnegative right operand. Sample: `6`.
+
+Knuth up-arrow notation. `knuthUpArrow(a, k, b)` puts `k` arrows between `a` and `b`. One arrow denotes exponentiation, two denote tetration. Towers beyond the exact size limit stay symbolic.
+
+```epsil
+knuthUpArrow(2, 2, 4)
+// ➔ 65536
 ```
 
 ### legendreSymbol

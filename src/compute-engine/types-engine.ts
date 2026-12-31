@@ -830,7 +830,8 @@ export interface IComputeEngine {
    * check runs (it reads its own declarations, and puts back the
    * definitions it wrote without moving every version a cache keys on), or
    * the trial of an overload arm is in progress (a read takes the entry of
-   * the trial environment first, `EngineBoxingState.withTrial()`). A cache
+   * the trial environment first, `EngineBoxingState.withTrial()`). The search
+   * of a closed form (`withSearch()`) is not such a trial. A cache
    * does not store a result then, except a cache keyed on
    * {@link IComputeEngine._staticCheckEpoch}, which may store one in the
    * check (not in a trial).

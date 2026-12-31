@@ -290,7 +290,6 @@ core	ApplyWhole	name:applyWhole	eager	unlisted	untested	(name: any, arguments: a
 core	ArbitraryConstant	name:arbitraryConstant	eager	unlisted	untested	(integer) -> number
 core	ArbitraryInteger	name:arbitraryInteger	eager	unlisted	untested	(integer) -> integer
 core	Arc	name:arc	eager	unlisted	untested	(any+) -> number
-core	AsFunction	internal	lazy	unlisted	untested	(any, string, list<integer>, boolean) -> function
 core	AssertPresent	operator:?!	lazy	service	untested	(any) -> unknown
 core	Assign	operator::=	lazy	unlisted	untested	(expression | symbol, any) scope -> any
 core	Assume	name:assume	lazy	unlisted	untested	(any) scope -> string
@@ -480,6 +479,7 @@ logic	ToCNF	name:toCNF	eager	service	untested	(boolean) -> boolean
 logic	ToDNF	name:toDNF	eager	service	untested	(boolean) -> boolean
 logic	TruthTable	name:truthTable	eager	service	untested	(boolean) -> list
 logic	Xor	name:xor	eager	service	untested	(boolean+) -> boolean
+number-theory	Ackermann	name:ackermann	eager	unlisted	untested	(integer, integer) -> integer
 number-theory	AlgebraicNumberNorm	name:algebraicNumberNorm	roles	unlisted	untested	(number) -> number
 number-theory	AlgebraicNumberTrace	name:algebraicNumberTrace	roles	unlisted	untested	(number) -> number
 number-theory	BernoulliB	name:bernoulliB	eager	unlisted	untested	(integer) -> rational
@@ -498,6 +498,7 @@ number-theory	CarmichaelLambda	name:carmichaelLambda	eager	unlisted	untested	(in
 number-theory	CatalanNumber	name:catalanNumber	eager	unlisted	untested	(real) -> number
 number-theory	ChineseRemainder	name:chineseRemainder	eager	unlisted	untested	(residues: collection<integer>, moduli: collection<integer>, lower: integer?) -> integer
 number-theory	ContinuedFraction	name:continuedFraction	eager	unlisted	untested	(x: broadcastable<real>, count: integer?) -> list<integer | list<integer>>
+number-theory	ConwayChain	name:conwayChain	eager	unlisted	untested	(integer+) -> integer
 number-theory	DigitCount	name:digitCount	eager	unlisted	untested	(n: broadcastable<integer>, base: integer?, digit: broadcastable<integer>?, length: integer?) -> integer | list<integer>
 number-theory	DigitSum	name:digitSum	eager	unlisted	untested	(n: broadcastable<integer>, base: integer?, count: broadcastable<integer>?) -> integer
 number-theory	DirichletCharacter	name:dirichletCharacter	eager	unlisted	untested	(k: integer, j: integer, n: broadcastable<integer>) -> number
@@ -525,6 +526,7 @@ number-theory	IsSquare	name:isSquare	eager	unlisted	untested	(integer) -> boolea
 number-theory	IsSquareFree	name:isSquareFree	eager	unlisted	untested	(rational) -> boolean
 number-theory	IsTriangular	name:isTriangular	eager	unlisted	untested	(integer) -> boolean
 number-theory	JacobiSymbol	name:jacobiSymbol	eager	unlisted	untested	(a: integer, n: integer) -> integer
+number-theory	KnuthUpArrow	name:knuthUpArrow	eager	unlisted	untested	(integer, integer, integer) -> integer
 number-theory	LegendreSymbol	name:legendreSymbol	eager	unlisted	untested	(a: integer, p: integer) -> integer
 number-theory	Lucas	name:lucas	eager	unlisted	untested	(integer) -> integer
 number-theory	LucasL	name:lucasL	eager	unlisted	untested	(integer) -> integer

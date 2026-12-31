@@ -8,6 +8,7 @@ import {
 import {
   MAX_DERIVATIVE_ORDER,
   formulaOrder,
+  formulaVariableNames,
   hasQuotationRequests,
   callOfFormulaName,
 } from '../boxed-expression/quotation.js';
@@ -79,10 +80,7 @@ import {
   isFreeName,
   resolvedValueDefinition,
 } from '../boxed-expression/type-guards.js';
-import {
-  ANONYMOUS_SLOT_NAMES,
-  functionLiteralParameterName,
-} from '../boxed-expression/function-literal.js';
+import { functionLiteralParameterName } from '../boxed-expression/function-literal.js';
 import { errorValueWhere } from '../boxed-expression/error-value.js';
 import { isPureComputedEffects } from '../../common/type/effects.js';
 import {
@@ -220,6 +218,7 @@ import {
 } from './utils.js';
 import { isLibraryConstantName } from '../symbolic/solver-utils.js';
 import { accurateLimit } from './accurate-limit.js';
+import { withSmallOpenValues } from '../boxed-expression/open-values.js';
 import { limitWithJumps } from './jump-limit.js';
 import {
   listElements,
@@ -235,6 +234,7 @@ import {
   withLibraryBindings,
 } from '../library-shadowing.js';
 import {
+  bodyOf,
   isNamedLimit,
   namedLimit,
   writtenVariable,
@@ -242,7 +242,7 @@ import {
   type NumericalOperator,
 } from '../boxed-expression/named-variable.js';
 import {
-  implicitFunction,
+  callbackOperand,
   notAFunction,
   functionOperatorHandlers,
 } from '../boxed-expression/implicit-function.js';
@@ -571,13 +571,13 @@ function nIntegratePoleVerdict(
       ce
     );
     if (verdict !== undefined) return verdict;
-    let evaluated: Expression;
+    let evaluated: Expression | undefined;
     try {
-      evaluated = call.evaluate();
+      evaluated = withSmallOpenValues([variable], () => call.evaluate());
     } catch {
       return undefined;
     }
-    if (evaluated.isSame(call)) return undefined;
+    if (!evaluated || evaluated.isSame(call)) return undefined;
     return check(
       withAssignedValues(ce, evaluated, [variable]),
       variable,
@@ -1870,8 +1870,6 @@ function runnerForShadowedFunction(
   };
 }
 
-const ONE_VARIABLE = { counts: [1], takesNumbers: true };
-
 /** The bounds of the clause `limits` of an integral that names no variable. */
 function boundsWithNoVariable(limits: Expression): Expression[] | undefined {
   if (!isFunction(limits, 'Limits') || !isSymbol(limits.op1, 'Nothing'))
@@ -1882,28 +1880,36 @@ function boundsWithNoVariable(limits: Expression): Expression[] | undefined {
 
 /** The canonical operand of `operator` that is a function of one number, for a
  * call that names no variable. */
-function functionOperand(
-  ce: ComputeEngine,
-  operator: string,
-  f: Expression | undefined
-): Expression | undefined {
+function functionOperand(f: Expression | undefined): Expression | undefined {
   f = withoutParentheses(f);
   if (f === undefined) return undefined;
-  // `AsFunction` gives a function, and a slot alone stands for the function that takes
-  // its place.
-  if (
-    isFunction(f, 'AsFunction') ||
-    (isSymbol(f) && ANONYMOUS_SLOT_NAMES.has(f.symbol))
-  )
-    return f.canonical;
-  const fn =
-    implicitFunction(f, { ...ONE_VARIABLE, operator }) ??
-    canonicalFunctionLiteral(f, { liftedBody: true });
-  // The name is bound now: read by name at the evaluation, a constant would be the one
-  // of a later program, and a local of a call that has ended would have no value.
-  if (isSymbol(fn)) return fn.canonical;
+  const fn = callbackOperand(f, true);
   if (isFunction(fn, 'Function')) recordScalarBinderParameters(fn, f);
   return fn;
+}
+
+/**
+ * The formula of a function written next to its variables. When its parameters
+ * already name those variables in order, the literal is the canonical wrapper
+ * of that formula. Otherwise write the call explicitly so that a round trip
+ * keeps both the local parameters and the variables.
+ */
+function atNamedVariables(
+  f: Expression,
+  variables: readonly Expression[]
+): Expression {
+  const literal = withoutParentheses(f);
+  if (!isFunction(literal, 'Function') || variables.length === 0) return f;
+  const body = bodyOf(literal);
+  if (
+    literal.nops === variables.length + 1 &&
+    variables.every(
+      (v, i) => sym(v) === functionLiteralParameterName(literal.ops[i + 1])
+    ) &&
+    !denotesFunction(f.engine, body)
+  )
+    return f;
+  return f.engine.function('Apply', [literal, ...variables], { form: 'raw' });
 }
 
 /** The operand roles of `operator`: a named variable is a binder, as in `Integrate`. The
@@ -1926,10 +1932,10 @@ function withVariableNamed(
   ops: ReadonlyArray<Expression>,
   scope: Scope | undefined
 ): Expression | undefined {
-  const [e] = ops;
   const clause = numericalClause(operator, ops);
   if (clause === undefined) return undefined;
   const [x, ...points] = clause;
+  const e = isSymbol(x) ? atNamedVariables(ops[0], [x]) : ops[0];
   const f =
     isSymbol(x) && !isFunction(e, 'Function')
       ? canonicalFunctionLiteralArguments(ce, [e, x], { liftedBody: true })
@@ -1951,12 +1957,13 @@ function withVariableNamed(
 
 /**
  * Whether the operand described by `d` holds a request (`Evaluate(V)`,
- * `ReleaseHold(h)`) outside a function literal: the type handler of `ND`
+ * `ReleaseHold(h)`) in the sampled body. The type handler of `ND`
  * reads it, because such an operand gives its formula only at evaluation
  * (`canonicalNumericalOperand()`).
  */
 function descriptorHoldsRequest(d: OperandDescriptor): boolean {
-  const structure = d.structureOf?.();
+  const root = d.structureOf?.();
+  const structure = root?.kind === 'function-literal' ? root.body : root;
   if (structure?.kind === 'list-literal' || structure?.kind === 'tuple')
     return structure.elements.some(descriptorHoldsRequest);
   if (structure?.kind !== 'application') return false;
@@ -3081,8 +3088,9 @@ volumes
         'Differentiate a formula with respect to one or more variables.',
         'D(e, x) is the derivative of the expression e with respect to x. The',
         'formulas that e reads are formulas in x; the other names have their',
-        'values. D(f) is the derivative of a function, and is a function:',
-        'D(x^2) reads x^2 as x => x^2.',
+        'values. For a function f, D(f, x) means D(f(x), x).',
+        'D(f) returns the derivative as a function.',
+        'D(x => x^2)(3) gives 6.',
       ],
       keywords: [
         'differentiate',
@@ -3263,44 +3271,33 @@ volumes
         if (ops.slice(1).some((v) => isFunction(v, 'Subscript')))
           ops = [ops[0], ...ops.slice(1).map(subscriptVariableAsSymbol)];
 
-        // A function literal of the differentiation variable, `D(x ↦ body, x)`,
-        // is the derivative of its body: `evaluate` differentiates the body
-        // and ignores the parameter, so `D(Function(Block(a+b), x), x)` and
-        // `D(a+b, x)` have the same value. Both are written
-        // `\frac{\mathrm{d}(a+b)}{\mathrm{d}x}`, which parses back as the
-        // second, so the first is rewritten to it here, and the round trip
-        // keeps the tree (Tycho ledger row 391). A body of one statement is
-        // that statement; a block with locals stays a `Block`.
-        if (
-          ops.length >= 2 &&
-          isFunction(ops[0], 'Function') &&
-          ops[0].nops === 2 &&
-          isSymbol(ops[0].op2) &&
-          isSymbol(ops[1]) &&
-          ops[0].op2.symbol === ops[1].symbol
-        ) {
-          let body = ops[0].op1;
-          if (
-            isFunction(body, 'Block') &&
-            body.nops === 1 &&
-            body.op1.operator !== 'Declare' &&
-            body.op1.operator !== 'Assign'
-          )
-            body = body.op1;
-          // A body that is itself a function literal (a curried function)
-          // is a function value: unwrapping the outer literal would let the
-          // inner parameter out of its binder when `evaluate` unwraps the
-          // inner one.
-          if (!isFunction(body, 'Function')) ops = [body, ...ops.slice(1)];
+        // Each distinct variable supplies one argument, also for higher
+        // derivatives. With the same parameter, D holds just the formula
+        // that the Leibniz spelling writes in its numerator.
+        const literal = withoutParentheses(ops[0]);
+        if (ops.length > 1 && isFunction(literal, 'Function')) {
+          const vars = [...formulaVariableNames('D', ops)].map((name) =>
+            ce.symbol(name, { canonical: false })
+          );
+          let formula = atNamedVariables(literal, vars);
+          if (formula === literal && vars.length > 0) {
+            const body = literal.op1;
+            if (
+              isFunction(body, 'Block') &&
+              body.nops === 1 &&
+              body.op1.operator !== 'Declare' &&
+              body.op1.operator !== 'Assign'
+            )
+              formula = body.op1;
+            else formula = body;
+          }
+          ops = [formula, ...ops.slice(1)];
         }
 
-        // With no variable, the operand is a function (`implicitFunction()`).
+        // Without a named variable the operand must give a function.
         if (ops.length === 1) {
-          const f = implicitFunction(ops[0], {
-            ...ONE_VARIABLE,
-            operator: 'D',
-          });
-          return ce._fn('D', [f ?? ops[0].canonical], { scope });
+          const f = callbackOperand(ops[0], true);
+          return ce._fn('D', [f], { scope });
         }
 
         // A function symbol is a symbol with an operator definition
@@ -3465,19 +3462,18 @@ volumes
     ND: {
       description: [
         'Numerical derivative evaluated at a point.',
-        'The function is an expression (ND(Sin(x), 1)), a function literal or',
-        'the name of a function (ND(Sin, 1)): each gives cos(1).',
+        'Supply a function, as in ND(x => Sin(x), 1) or ND(Sin, 1).',
         'ND(e, x, a) names the variable: the formulas that e reads are formulas',
         'in x.',
       ],
-      examples: ['ND(Sin(x), 1)', 'ND(x => x^3, 2)'],
+      examples: ['ND(Sin, 1)', 'ND(x => x^3, 2)'],
       lazy: true,
       operands: numericalRoles('ND'),
       signature: '(function, at:number) -> number | tuple | list<number>',
       parameters: [
         {
           description:
-            'The function to differentiate: an expression in one variable, a function literal or the name of a function.',
+            'The function to differentiate, given as a function value.',
           sample: 'x => x^3',
         },
         {
@@ -3522,7 +3518,7 @@ volumes
         if (returnError) return returnError;
         const named = withVariableNamed(engine, 'ND', ops, scope);
         if (named) return named;
-        const fn = functionOperand(engine, 'ND', ops[0]);
+        const fn = functionOperand(ops[0]);
         if (!fn) return null;
         const x = checkOperandType(engine, ops[1]?.canonical, 'number');
         return engine._fn('ND', [fn, x]);
@@ -3582,8 +3578,9 @@ volumes
         '`fs` is a list of expressions, or an expression whose value is a',
         'list. Any other expression is the gradient case: the result is the',
         'flat vector [∂f/∂x₁, …, ∂f/∂xₙ].',
-        '`variables` is a list of symbols and may be omitted, in which case the',
-        'names written in `fs` are used, in alphabetical order.',
+        'For a formula, give `variables` as a list of symbols. A function',
+        'supplies its own parameters in declaration order. A list of functions',
+        'can omit the variables when all share the same parameter names and order.',
         'Use `Evaluate(vs)` for a stored list of columns or `[x, Evaluate(v)]`',
         'for a computed column.',
       ],
@@ -3607,7 +3604,7 @@ volumes
         },
         variables: {
           description:
-            'The list of the variables, one column each; by default, the parameters of a function `fs`, or else the names written in `fs`, in alphabetical order.',
+            'One variable per column. Omit this list to use the parameters of a function `fs`.',
           sample: '[x, y]',
         },
       },
@@ -3694,13 +3691,15 @@ volumes
           return ce._fn('JacobianMatrix', checkArity(ce, ops, 1));
         if (ops.length > 2)
           return ce._fn('JacobianMatrix', checkArity(ce, ops, 2));
-        // With no variables, a formula or a list of formulas is a function. A list of
-        // names of functions gives the parameters of these functions.
-        const f =
-          ops.length === 1 && !bareFunctionSystem(ops[0].canonical)
-            ? implicitFunction(ops[0], { operator: 'JacobianMatrix' })
-            : undefined;
-        if (f) return withWrittenScope(ce._fn('JacobianMatrix', [f]), scope);
+        // A list of functions supplies one row per function. Check their
+        // shared parameters once the operand has its value.
+        if (ops.length === 1) {
+          const arg = ops[0].canonical;
+          const f = arg.type.matches('list<function>')
+            ? arg
+            : callbackOperand(ops[0], true);
+          return withWrittenScope(ce._fn('JacobianMatrix', [f]), scope);
+        }
         const fs = bindHeldNames(ce, ops[0]);
         if (fs === undefined)
           return withWrittenScope(ce._fn('JacobianMatrix', ops), scope);
@@ -3733,7 +3732,8 @@ volumes
           if (system) {
             target = ce._fn('List', system.bodies);
             paramDefault = system.params;
-          }
+          } else if (ops.length === 1 && isFunction(target, 'List'))
+            return ce.typeError('function', target.type, target);
         }
 
         // Inline a call that returns a system before choosing the row
@@ -3763,7 +3763,7 @@ volumes
         }
 
         // Variables: the explicit list; else a bare function's parameters (in
-        // declared order); else the free variables of `fs`, lexicographically.
+        // declared order).
         let names: string[];
         const varsOp = ops[1];
         if (varsOp !== undefined) {
@@ -4058,8 +4058,8 @@ volumes
         'Integrate a formula with respect to the named variable.',
         'Integrate(e, (x, a, b)) integrates the expression e over x. The formulas',
         'that e reads are formulas in x; the other names have their values.',
-        'Integrate(f, a, b) integrates a function: Integrate(x^2, 0, 1) reads',
-        'x^2 as x => x^2. Integrate(f) is an antiderivative, and is a function.',
+        'Integrate(f, a, b) integrates a function, as in Integrate(x => x^2, 0, 1).',
+        'Integrate(f) returns an antiderivative as a function.',
       ],
       keywords: [
         'antiderivative',
@@ -4227,16 +4227,10 @@ volumes
         // A function alone, or with its bounds, is an ordinary argument
         // (`withFunctionForms()`). With no variable, the integrand is a function.
         const ofFunction = (bounds: Expression[]): Expression => {
-          const f = implicitFunction(ops[0], {
-            ...ONE_VARIABLE,
-            operator: 'Integrate',
-          });
+          const f = callbackOperand(ops[0], true);
           if (isFunction(f, 'Function'))
             recordScalarBinderParameters(f, ops[0]);
-          return ce._fn('Integrate', [
-            f ?? ops[0].canonical,
-            ...bounds.map((x) => x.canonical),
-          ]);
+          return ce._fn('Integrate', [f, ...bounds.map((x) => x.canonical)]);
         };
         if (ops.length === 1 || isFunctionForm('Integrate', ops))
           return ofFunction(ops.slice(1));
@@ -4246,14 +4240,10 @@ volumes
         const bounds = limits.map(boundsWithNoVariable);
         if (bounds.length === 1 && bounds[0]) return ofFunction(bounds[0]);
         if (bounds.every((x) => x !== undefined)) {
-          const f = implicitFunction(ops[0], {
-            counts: [bounds.length],
-            takesNumbers: true,
-            operator: 'Integrate',
-          });
+          const f = callbackOperand(ops[0], true);
           if (isFunction(f, 'Function'))
             return ce.function('Integrate', [f, ...ops.slice(1)]);
-          if (f) return ce._fn('Integrate', [f, ...limits]);
+          return ce._fn('Integrate', [f, ...limits]);
         }
 
         // Bind only the integration variable(s) from the limits, not every
@@ -4291,7 +4281,7 @@ volumes
         // the body of the function literal: `canonicalFunctionLiteral` reads
         // a `Delimiter` of several expressions as a `Block` of statements,
         // whose value is the last expression only.
-        let integrand = ops[0];
+        let integrand = atNamedVariables(ops[0], vars);
         if (
           isFunction(integrand, 'Delimiter') &&
           isFunction(integrand.op1, 'Sequence') &&
@@ -4356,9 +4346,8 @@ volumes
     NIntegrate: {
       description: [
         'Numerical approximation of a definite integral.',
-        'NIntegrate(f, a, b) integrates a function: NIntegrate(x^2, 0, 1) reads',
-        'x^2 as x => x^2. NIntegrate(e, (x, a, b)) names the variable of the',
-        'expression e.',
+        'NIntegrate(f, a, b) integrates a function, as in NIntegrate(x => x^2, 0, 1).',
+        'NIntegrate(e, (x, a, b)) names the variable of the expression e.',
       ],
       // Its Monte-Carlo fallback samples through a derived sub-stream, so it
       // READS the ambient `WithRandomSeed` frame while consuming none of its
@@ -4370,11 +4359,10 @@ volumes
       lazy: true,
       operands: numericalRoles('NIntegrate'),
       signature: '(function, lower:number, upper:number) -> number',
-      examples: ['NIntegrate(Exp(-x^2), 0, 1)'],
+      examples: ['NIntegrate(x => Exp(-x^2), 0, 1)'],
       parameters: [
         {
-          description:
-            'The integrand: an expression in one variable, a function literal or the name of a function.',
+          description: 'The integrand, given as a function value.',
           sample: 'x => x^2',
         },
         {
@@ -4398,7 +4386,7 @@ volumes
         const named = withVariableNamed(engine, 'NIntegrate', ops, scope);
         if (named) return named;
         const [body, lower, upper] = ops;
-        const fn = functionOperand(engine, 'NIntegrate', body);
+        const fn = functionOperand(body);
         if (!fn) return null;
         // The two bounds are numbers. A `Tuple` of bounds
         // (`NIntegrate(f, (0, 2))`) or a missing bound is an error operand,
@@ -4823,8 +4811,8 @@ volumes
         'Limit of a function.',
         'Limit(e, x, a) is the limit of the expression e as x approaches a. The',
         'formulas that e reads are formulas in x; the other names have their',
-        'values. Limit(f, a) is the limit of a function: Limit(x^2, 3) reads x^2',
-        'as x => x^2, and an expression with several names is an error.',
+        'values. Limit(f, a) takes a function,',
+        'as in Limit(x => x^2, 3).',
         'The point and direction are values in the enclosing scope.',
         'The variable is bound: it never takes the value assigned to a',
         'symbol of the same name.',
@@ -4834,9 +4822,9 @@ volumes
         'under N().',
       ],
       examples: [
-        'Limit(Sqrt(x), 3)',
+        'Limit(Sqrt, 3)',
         'Limit(Sin(x)/x, x, 0)',
-        'Limit(1/x, 0, -1)',
+        'Limit(x => 1/x, 0, -1)',
       ],
       complexity: 5000,
 
@@ -4846,8 +4834,7 @@ volumes
       // variable and the slot `direction` the point.
       parameters: [
         {
-          description:
-            'The expression, function literal or function name whose limit is taken.',
+          description: 'A function, or a formula with an explicit variable.',
           sample: 'x => sin(x) / x',
         },
         {
@@ -4899,25 +4886,19 @@ volumes
         const [f, name, dir] = ops;
         // `symbol("x")` writes the name of the variable as a string.
         const x = ops.length >= 3 ? writtenVariable(name) : name;
-        // Wolfram-style form `Limit(expr, var, point[, direction])`: when the
-        // middle operand is a symbol, bind it explicitly as the expansion
-        // variable and treat the third operand as the point. This
-        // canonicalizes to the same internal representation as the 2-arg form
-        // `Limit(expr, point)` (which infers the variable). A first operand
-        // that is already a `Function` literal is NOT this form: its variable
-        // is bound in the literal, so a symbol in second position is a
-        // (symbolic) limit point — e.g. `Limit(Function(1/(x-a), x), a, 1)`
-        // from `\lim_{x \to a^+}` — not the expansion variable.
+        // A formula names its variable, even when the name is also a
+        // constant. For a function, the constant is the point instead,
+        // as in `Limit(Cos, Pi, 1)`. A literal supplies its own parameter.
         if (
           (ops.length === 3 || ops.length === 4) &&
           f &&
           isSymbol(x) &&
-          // A constant (`Pi`, `ExponentialE`) is never a variable:
-          // `Limit(1/x, Pi, 1)` is the limit at the point π from above.
-          !x.canonical.isConstant &&
-          !isFunction(f, 'Function')
+          !isFunctionForm('Limit', ops)
         ) {
-          const fn = canonicalFunctionLiteralArguments(engine, [f, x], {
+          const formula = isFunction(f, 'Function')
+            ? engine.function('Apply', [f, x], { form: 'raw' })
+            : f;
+          const fn = canonicalFunctionLiteralArguments(engine, [formula, x], {
             liftedBody: true,
           });
           if (!fn) return null;
@@ -4926,7 +4907,7 @@ volumes
           recordScalarBinderParameters(fn, f);
           return namedLimit(fn, ops[2].canonical, ops[3]?.canonical);
         }
-        const fn = functionOperand(engine, 'Limit', f);
+        const fn = functionOperand(f);
         if (!fn || !x) return null;
         if (dir === undefined) return engine._fn('Limit', [fn, x.canonical]);
         return engine._fn('Limit', [fn, x.canonical, dir.canonical]);
@@ -5079,10 +5060,13 @@ volumes
     NLimit: {
       description: [
         'Numerical approximation of the limit of a function.',
-        'NLimit(f, a) is the limit of a function at a: NLimit(x^2, 3) reads x^2',
-        'as x => x^2. NLimit(e, x, a) names the variable of the expression e.',
+        'NLimit(f, a) is the limit of a function at a, as in NLimit(x => x^2, 3).',
+        'NLimit(e, x, a) names the variable of the expression e.',
       ],
-      examples: ['NLimit((1 + 1/x)^x, Infinity)', 'NLimit(Abs(x)/x, 0, -1)'],
+      examples: [
+        'NLimit(x => (1 + 1/x)^x, Infinity)',
+        'NLimit(x => Abs(x)/x, 0, -1)',
+      ],
       complexity: 5000,
 
       lazy: true,
@@ -5112,7 +5096,7 @@ volumes
         const named = withVariableNamed(engine, 'NLimit', ops, scope);
         if (named) return named;
         const [f, x, dir] = ops;
-        const fn = functionOperand(engine, 'NLimit', f);
+        const fn = functionOperand(f);
         if (!fn || !x) return null;
         if (dir === undefined) return engine._fn('NLimit', [fn, x.canonical]);
         return engine._fn('NLimit', [fn, x.canonical, dir.canonical]);
@@ -5209,21 +5193,18 @@ volumes
       canonical: (ops, { engine: ce, scope }) => {
         const x = ops[1];
         if (!ops[0]) return null;
-        // With no variable, the operand is a function (`implicitFunction()`).
+        // Without a named variable the operand must give a function.
         if (x === undefined) {
-          const f = implicitFunction(ops[0], {
-            ...ONE_VARIABLE,
-            operator: 'Series',
-          });
-          return ce._fn('Series', [f ?? ops[0].canonical], { scope });
+          const f = callbackOperand(ops[0], true);
+          return ce._fn('Series', [f], { scope });
         }
         // The name of a function is the formula `f(x)`, as in `D(f, x)`.
         const formula =
           isSymbol(ops[0]) && ops[0].canonical.type.matches('function')
             ? callOfFormulaName('Series', ops)
             : undefined;
-        const f = (formula ?? ops[0]).canonical;
         if (!isSymbol(x)) return null;
+        const f = (formula ?? atNamedVariables(ops[0], [x])).canonical;
         // Only the formula is in the scope of the expansion variable.
         const [x0, n] = ce._inScope(scope?.parent ?? undefined, () => [
           ops[2]?.canonical ?? ce.Zero,

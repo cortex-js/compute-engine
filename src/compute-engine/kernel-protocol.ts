@@ -43,7 +43,7 @@
 
 import type { FitScanProblemOf } from './fit-scan.js';
 import type { FrameSource } from './compilation/broadcast.js';
-import type { StoredBatchBody } from './compilation/types.js';
+import type { StoredBatchBody, StoredSampled } from './compilation/types.js';
 
 export type KernelKind = 'javascript' | 'interval-js';
 
@@ -73,6 +73,9 @@ export interface StoredKernel {
   /** The free variables declared `boolean` of an `interval-js` result
    * (`CompilationResult.booleanInputs`). */
   booleanInputs?: string[];
+  /** The option `sampled` of the compilation (`CompilationResult.sampled`):
+   * each task computes the parts that depend on no sampled input once. */
+  sampled?: StoredSampled;
   /** A `javascript` lambda with `preambleOnce`: `code` without the
    * once-only definitions (`CompilationResult.callCode`). */
   callCode?: string;

@@ -779,9 +779,9 @@ const BINDER_SOURCE = [
   'let k = 2', //            0  ← the outer k, never read
   'sum(k^2, k, 1, 3)', //    1  ← the k of the sum, chars 4 and 9
   'let h = 5', //            2  ← the outer h, never read
-  'limit(sin(h)/h, 0)', //   3  ← the implicit h of the limit, chars 10, 13
-  'limit(sin(x)/x + y, 0)', // 4  ← binds x (first in sorted order), reads y
-  'limit(limit(K/(K + M), 0), 0)', // 5 ← the inner limit binds K, the outer M
+  'limit(sin(h)/h, h, 0)', // 3  ← the h of the limit, chars 10, 13 and 16
+  'limit(sin(x)/x + y, x, 0)', // 4  ← binds x; y is free
+  'limit(limit(K^2/K, K, M) + M, M, 0)', // 5 ← the inner binds K, the outer M
 ].join('\n');
 
 await scenario('binder calls', undefined, async (c) => {
@@ -851,24 +851,24 @@ await scenario('binder calls', undefined, async (c) => {
     context: { includeDeclaration: true },
   });
   check(
-    'the implicit variable of a limit has its two occurrences in the call',
-    limitH?.length === 2 &&
-      limitH.map((r) => r.range.start.character).join(',') === '10,13',
+    'the variable of a limit has its three occurrences in the call',
+    limitH?.length === 3 &&
+      limitH.map((r) => r.range.start.character).join(',') === '10,13,16',
     JSON.stringify(limitH)
   );
 
-  // The engine chooses the implicit variable of a `limit` by name: never a
-  // library name, and the first in sorted order among the names the operand
-  // reads. A rename that changes that choice changes the value and is
-  // refused; one that keeps it goes through.
-  const toPi = await c.requestRaw('textDocument/rename', {
+  // The variable that a `limit` names can have the name of a constant: inside
+  // the call it hides the constant, so the rename goes through.
+  const toPi = await c.request('textDocument/rename', {
     textDocument: { uri: URI },
     position: { line: 3, character: 10 },
     newName: 'Pi',
   });
+  const editsPi = toPi?.changes?.[URI];
   check(
-    'renaming the implicit variable of a limit to a library name is refused',
-    toPi.error?.message.includes('would change which variable') === true,
+    'renaming the variable of a limit to a library name edits the call',
+    editsPi?.length === 3 &&
+      editsPi.every((e) => e.range.start.line === 3 && e.newText === 'Pi'),
     JSON.stringify(toPi)
   );
 
@@ -879,48 +879,21 @@ await scenario('binder calls', undefined, async (c) => {
   });
   const editsT = toT?.changes?.[URI];
   check(
-    'renaming the implicit variable of a limit to a free name edits the call',
-    editsT?.length === 2 &&
+    'renaming the variable of a limit to a free name edits the call',
+    editsT?.length === 3 &&
       editsT.every((e) => e.range.start.line === 3 && e.newText === 't'),
     JSON.stringify(toT)
   );
 
-  const toZ = await c.requestRaw('textDocument/rename', {
+  const toY = await c.requestRaw('textDocument/rename', {
     textDocument: { uri: URI },
     position: { line: 4, character: 10 },
-    newName: 'z',
+    newName: 'y',
   });
   check(
-    'renaming the implicit variable past another candidate in sorted order is refused',
-    toZ.error?.message.includes('would change which variable') === true,
-    JSON.stringify(toZ)
-  );
-
-  const toA = await c.request('textDocument/rename', {
-    textDocument: { uri: URI },
-    position: { line: 4, character: 10 },
-    newName: 'a',
-  });
-  const editsA = toA?.changes?.[URI];
-  check(
-    'renaming the implicit variable to a name that keeps the choice edits the call',
-    editsA?.length === 2 &&
-      editsA.every((e) => e.range.start.line === 4 && e.newText === 'a'),
-    JSON.stringify(toA)
-  );
-
-  // After `K` becomes `N`, the inner limit binds `M` and the outer one `N`:
-  // the same kinds and spans, in exchanged scopes, and the value changes
-  // from 1 to 0.
-  const toN = await c.requestRaw('textDocument/rename', {
-    textDocument: { uri: URI },
-    position: { line: 5, character: 12 },
-    newName: 'N',
-  });
-  check(
-    'a rename that exchanges the variables of two nested limits is refused',
-    toN.error?.message.includes('would change which variable') === true,
-    JSON.stringify(toN)
+    'renaming the variable of a limit to a name that its formula reads is refused',
+    toY.error?.message.includes('already in use') === true,
+    JSON.stringify(toY)
   );
 
   const toA2 = await c.request('textDocument/rename', {
@@ -930,8 +903,8 @@ await scenario('binder calls', undefined, async (c) => {
   });
   const editsA2 = toA2?.changes?.[URI];
   check(
-    'a rename that keeps the variables of two nested limits edits the inner one',
-    editsA2?.length === 2 &&
+    'renaming the variable of a nested limit edits the inner call only',
+    editsA2?.length === 3 &&
       editsA2.every((e) => e.range.start.line === 5 && e.newText === 'A'),
     JSON.stringify(toA2)
   );

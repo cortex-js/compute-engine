@@ -36,7 +36,7 @@ export function derivativeClosedForm(
     // A name that the evaluation requires to be a number of any kind, as `Erf` does
     // of its argument, is a number in the program: a real input.
     const required: [Expression, Type][] = [];
-    const value = ce._boxingState.withTrial(() => {
+    const value = ce._boxingState.withSearch(() => {
       const value = node.evaluate();
       const visit = (x: Expression): void => {
         if (isFunction(x)) x.ops.forEach(visit);

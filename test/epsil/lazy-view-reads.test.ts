@@ -116,7 +116,7 @@ let r = mul(mul(mul(a, a), a), a)
 });
 
 describe('AN ELEMENT THAT IS KEPT IS NOT OUT OF DATE', () => {
-  // A function defined with `function` reads its variables when an element
+  // A named callback over an endless source reads its variables when an element
   // is computed (`src/epsil/docs/evaluation.md`).
   test.each([
     ['a local', 'let y = x * k\n y'],
@@ -135,7 +135,7 @@ k = 5
     ).toBe('((1, 3, [1,2]), 5, 15, [5,10])');
   });
 
-  test('a write between two elements of a loop', () => {
+  test('a write between iterations leaves the bounded list intact', () => {
     expect(
       run(`let k = 1
 function g(x) { let y = x * k
@@ -145,7 +145,7 @@ let out = []
 for e in ys { out = [...out, e]
  k = k + 1 }
 (out, [e for e in ys])`)
-    ).toBe('([1,4,9], [4,8,12])');
+    ).toBe('([1,2,3], [1,2,3])');
   });
 
   test('a parameter with the name of a variable that the function reads', () => {
@@ -160,7 +160,7 @@ function h(k, vs) { let s = 0
 let a = h(100, ys)
 k = 2
 (a, h(100, ys), sum(ys))`)
-    ).toBe('(106, 112, 12)');
+    ).toBe('(106, 106, 6)');
   });
 
   test('two calls that return a view over their parameter', () => {

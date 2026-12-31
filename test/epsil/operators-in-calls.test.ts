@@ -88,13 +88,13 @@ describe('An error has the name of the parameter as it is written', () => {
 
 describe('An asynchronous operand is awaited', () => {
   it.each<Case>([
-    ['D(evaluate(af())*x)', '(x) => 3'],
-    ['integrate(evaluate(af())*x, 0, 1)', '3/2'],
-    ['nIntegrate(x^2, 0, af())', '9'],
+    ['D(x => evaluate(af())*x)', '(x) => 3'],
+    ['integrate(evaluate(af())*x, (x, 0, 1))', '3/2'],
+    ['nIntegrate(x => x^2, 0, af())', '9'],
     ['nIntegrate(x^2, (x, 0, af()))', '9'],
-    ['nLimit(x^2, af())', '9'],
+    ['nLimit(x => x^2, af())', '9'],
     ['nLimit(x^2, x, af())', '9'],
-    ['round(nd(x^2, af()))', '6'],
+    ['round(nd(x => x^2, af()))', '6'],
     ['round(nd(x^2, x, af()))', '6'],
   ])('%s gives %s', async (source, value) => {
     const ce = new ComputeEngine();

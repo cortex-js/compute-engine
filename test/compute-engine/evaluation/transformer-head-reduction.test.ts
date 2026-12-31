@@ -27,13 +27,6 @@ describe('Transformer-head reduction in hold operators', () => {
       expect(e.evaluate().json).toEqual(['List', -1]);
     });
 
-    test('the pipeline `expr |> Simplify |> Solve` (Tycho repro)', () => {
-      const e = ce.parse(
-        'x^2+2x+1\\rhd\\operatorname{Simplify}\\rhd\\operatorname{Solve}'
-      );
-      expect(e.evaluate().json).toEqual(['List', -1]);
-    });
-
     test('Solve(Expand(product), x) solves the expanded polynomial', () => {
       const e = ce.box([
         'Solve',
@@ -48,8 +41,8 @@ describe('Transformer-head reduction in hold operators', () => {
       expect(e.evaluate().json).toEqual(['List', 1, -1]);
     });
 
-    test('unknown inference still works through a transformer head', () => {
-      const e = ce.box(['Solve', ['Simplify', ['Add', ['Power', 'x', 2], -4]]]);
+    test('an explicit unknown reaches a transformer head', () => {
+      const e = ce.box(['Solve', ['Simplify', ['Add', ['Power', 'x', 2], -4]], 'x']);
       expect(e.evaluate().json).toEqual(['List', 2, -2]);
     });
   });
@@ -77,10 +70,11 @@ describe('Transformer-head reduction in hold operators', () => {
   });
 
   describe('Limit', () => {
-    test('Limit(Simplify(sin x / x), 0) computes the limit', () => {
+    test('Limit(Simplify(sin x / x), x, 0) computes the limit', () => {
       const e = ce.box([
         'Limit',
         ['Simplify', ['Divide', ['Sin', 'x'], 'x']],
+        'x',
         0,
       ]);
       expect(e.evaluate().json).toEqual(1);
@@ -345,7 +339,7 @@ g(7)`;
   test.each([
     ['solve(f(x) == 3, x)', 'f', 'z => z + x', '[3/2]'],
     ['nSolve(f(x) == 3, x)', 'f', 'z => z + x', '[1.5]'],
-    ['solve(f(x) == 3)', 'f', 'z => z + x', '[3 - x]'],
+    ['solve(x => f(x) - 3)', 'f', 'z => z + x', '[3 - x]'],
     ['solve(f(f(x)) == 3, x)', 'f', 'z => z + x', '[1]'],
     ['solve(expand(f(x)^2) == 9, x)', 'f', 'z => z + x', '[3/2,-3/2]'],
     [

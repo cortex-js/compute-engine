@@ -1166,10 +1166,7 @@ export class ComputeEngine implements IComputeEngine {
   /** See `IComputeEngine._resultMayBeDiscarded`.
    * @internal */
   _resultMayBeDiscarded(): boolean {
-    return (
-      this._staticTypeCheckDepth > 0 ||
-      this._boxingState.trialEnvironment() !== undefined
-    );
+    return this._staticTypeCheckDepth > 0 || this._boxingState.testsHypothesis;
   }
 
   /** See `IComputeEngine.declareProtocol`. Throws on error, including on

@@ -1165,12 +1165,6 @@ export interface Parser {
   /** @internal A retained application-shaped juxtaposition, before policy resolution. */
   _isApplicationCandidate?(expr: MathJsonExpression): boolean;
 
-  /** @internal Whether the parser is in the body of a reversed interval
-   * (`\rbrack a, b\lbrack`) and the next token (after spaces) is an infix
-   * operator that is not also a prefix operator (`\cup`, `\land`), so that
-   * an expression cannot start with it. The index is not moved. */
-  _atInfixInReversedInterval?(): boolean;
-
   /** @internal In non-strict mode, read the signed exponent after `^-` or
    * `^+` (`e^-x` is `Power(e, Negate(x))`). Called by the postfix entries
    * triggered by these tokens, with the index after the sign. Returns `null`
@@ -1948,12 +1942,18 @@ export type AbsoluteValueStyle = 'left-right' | 'lvert' | 'bar';
  */
 export type DifferentialSpaceStyle = 'thin-space' | 'none';
 
-/** The brackets of an open interval: parentheses, `(a, b)`, or reversed
- * brackets, `]a, b[`. A half-open interval keeps its parenthesis, `(a, b]`.
+/** The delimiter at an open end of an interval: a parenthesis, `(a, b)` and
+ * `[a, b)`, or a reversed bracket, `]a, b[` and `[a, b[`.
  *
  * @category Latex Parsing and Serialization
  */
 export type OpenIntervalStyle = 'parentheses' | 'reversed-brackets';
+
+/** The separator between the bounds of an interval: `[a, b]` or `[a; b]`.
+ *
+ * @category Latex Parsing and Serialization
+ */
+export type IntervalSeparatorStyle = 'comma' | 'semicolon';
 
 /** The command of `LessEqual` and `GreaterEqual`: `\le`/`\ge` or
  * `\leqslant`/`\geqslant`.
@@ -2141,19 +2141,28 @@ export type SerializeLatexOptions = NumberSerializationFormat & {
   differentialSpaceStyle: StyleOption<DifferentialSpaceStyle>;
 
   /**
-   * The brackets of an open interval.
+   * The delimiter at an open end of an interval.
    *
-   * - `'parentheses'` (default): `x\in\lparen a, b\rparen`. An open interval
-   *   in a position where nothing else marks it as a set is written
-   *   `\rbrack a, b\lbrack`, since `(a, b)` reads back as a pair.
-   * - `'reversed-brackets'`: `x\in\rbrack a, b\lbrack` (the ISO 80000-2
-   *   notation).
-   *
-   * Only a fully open interval gets reversed brackets. A half-open interval
-   * keeps its parenthesis with either value, `\lparen a, b\rbrack`:
-   * `\lbrack a, b\lbrack` would read as the start of a list.
+   * - `'parentheses'` (default): `x\in\lparen a, b\rparen`,
+   *   `x\in\lbrack a, b\rparen`. An open interval in a position where nothing
+   *   else marks it as a set is written `\rbrack a, b\lbrack`, since `(a, b)`
+   *   reads back as a pair.
+   * - `'reversed-brackets'`: `x\in\rbrack a, b\lbrack`,
+   *   `x\in\lbrack a, b\lbrack` (the ISO 80000-2 notation).
    */
   openIntervalStyle: StyleOption<OpenIntervalStyle>;
+
+  /**
+   * The separator between the bounds of an interval.
+   *
+   * - `'comma'` (default): `x\in\lbrack a, b\rbrack`
+   * - `'semicolon'`: `x\in\lbrack a; b\rbrack`, the usual notation where the
+   *   decimal separator is a comma.
+   *
+   * The function form `\mathrm{Interval}(a, b)`, used for a closed interval in
+   * a position where nothing else marks it as a set, keeps its comma.
+   */
+  intervalSeparatorStyle: StyleOption<IntervalSeparatorStyle>;
 
   /**
    * The command of `LessEqual` and `GreaterEqual`.
@@ -2461,6 +2470,7 @@ export type ResolvedSerializeLatexOptions = Omit<
   | 'absoluteValueStyle'
   | 'differentialSpaceStyle'
   | 'openIntervalStyle'
+  | 'intervalSeparatorStyle'
   | 'inequalityStyle'
   | 'emptySetStyle'
   | 'impliesStyle'
@@ -2514,6 +2524,10 @@ export type ResolvedSerializeLatexOptions = Omit<
     expr: MathJsonExpression,
     level: number
   ) => OpenIntervalStyle;
+  intervalSeparatorStyle: (
+    expr: MathJsonExpression,
+    level: number
+  ) => IntervalSeparatorStyle;
   inequalityStyle: (expr: MathJsonExpression, level: number) => InequalityStyle;
   emptySetStyle: (expr: MathJsonExpression, level: number) => EmptySetStyle;
   impliesStyle: (expr: MathJsonExpression, level: number) => ImpliesStyle;

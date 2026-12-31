@@ -121,46 +121,16 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
         const rhs = at(parent(parent(eq, 'Tail', 1), 'List', 1), 2);
         projections.set(rhs, eq);
         for (const use of reads(rhs)) {
-          let call = parents.get(use) ?? reject(use);
-          let point: Node;
-          if (op(call) === 'EvaluateAt') {
-            // RSolve shields its index only while solving. A subsequent
-            // EvaluateAt can see the value of a same-named binding.
-            if (
-              bindings.some(
-                (b) =>
-                  b.name === symbol(index) &&
-                  (b.kind === 'program' || b.kind === 'external')
-              )
-            )
-              reject(call);
-            for (let p = parents.get(call); p; p = parents.get(p)) {
-              if (op(p) === 'Comprehension') {
-                if (
-                  operands(p)
-                    .slice(1)
-                    .some(
-                      (clause) => symbol(operands(clause)[0]) === symbol(index)
-                    )
-                )
-                  reject(call);
-              } else if (['Block', 'Function', 'Loop'].includes(operator(p)))
-                reject(call);
-            }
-            point = operands(parent(use, 'EvaluateAt', 2))[1];
-          } else {
-            call = parent(parent(use, 'Evaluate', 1), 'ReplaceAll', 2);
-            const rule = operands(call)[1];
-            const [name, value] = operands(rule);
-            if (
-              op(rule) !== 'Rule' ||
-              operands(rule).length !== 2 ||
-              symbol(name) !== symbol(index) ||
-              bindings[id(name)]?.kind !== 'unresolved'
-            )
-              reject(rule);
-            point = value;
-          }
+          const call = parent(parent(use, 'Evaluate', 1), 'ReplaceAll', 2);
+          const rule = operands(call)[1];
+          const [name, point] = operands(rule);
+          if (
+            op(rule) !== 'Rule' ||
+            operands(rule).length !== 2 ||
+            symbol(name) !== symbol(index) ||
+            bindings[id(name)]?.kind !== 'unresolved'
+          )
+            reject(rule);
           for (const k of indices(point)) {
             if (k < 0 || k > 64) reject(point);
             needed.add(k);

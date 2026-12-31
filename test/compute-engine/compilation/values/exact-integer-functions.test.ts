@@ -61,6 +61,10 @@ describe.each<[string, bigint[][]]>([
       [5n, 0n],
     ],
   ],
+  [
+    'Ackermann',
+    [[0n, BIG], [2n, 5n], [3n, 80n], [4n, 2n], [-1n, 0n]],
+  ],
   ['LucasL', [[0n], [10n], [-7n], [200n]]],
   ['CatalanNumber', [[0n], [10n], [-1n], [100n]]],
   ['Subfactorial', [[0n], [1n], [10n], [-1n], [50n]]],
@@ -165,6 +169,16 @@ describe.each<[string, bigint[][]]>([
 });
 
 describe('in a program', () => {
+  test('a symbolic Ackermann result has no compiled integer value', () => {
+    const run = exact(['Ackermann', 'a', 'b']);
+    expect(run({ a: 4n, b: 3n } as never)).toBeNaN();
+    expect(js(['Ackermann', 'a', 'b']).run!({ a: 4, b: 3 })).toBeNaN();
+  });
+
+  test.each(['KnuthUpArrow', 'ConwayChain'])('%s declines', (head) => {
+    expect(() => js([head, 'a', 'b', 'c'])).toThrow('Could not compile');
+  });
+
   test('the pairs of `FactorInteger`', () => {
     const product = exact([
       'Reduce',

@@ -1246,8 +1246,7 @@ describe('PARAMETER DEFAULT VALUES: AN ABSENT VALUE AT A DEFAULTED POSITION', ()
   // A default fills an argument that the call leaves out. An argument that
   // the call supplies is never replaced by the default, also when its value
   // is absent (`Missing`, `NaN`, the result of an `At` outside its list or of
-  // `First` of an empty list). A numeric parameter that receives it makes the
-  // call `Missing`; a parameter of another type passes it to the body.
+  // `First` of an empty list).
   const ce = new ComputeEngine();
   ce.declare('ScaledBy', {
     signature: '(x: number, k: number = 2) -> number',
@@ -1288,7 +1287,7 @@ describe('PARAMETER DEFAULT VALUES: AN ABSENT VALUE AT A DEFAULTED POSITION', ()
     );
   });
 
-  test('a numeric parameter of a literal that receives `Missing` or `NaN` makes the call absent', () => {
+  test('a numeric identity function preserves a supplied `Missing` or `NaN`', () => {
     const lit = ['Function', 'k', ['Optional', ['Typed', 'k', "'real'"], 0]];
     expect(ce.box(['Apply', lit]).evaluate().json).toBe(0);
     expect(ce.box(['Apply', lit, 5]).evaluate().json).toBe(5);

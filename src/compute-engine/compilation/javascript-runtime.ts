@@ -219,6 +219,12 @@ import {
   type BroadcastFrame,
   type BroadcastSlice,
 } from './broadcast.js';
+import {
+  callSampled,
+  mergedRunner,
+  sampledBatch,
+  withSampledBatch,
+} from './sampled-calls.js';
 import type {
   BroadcastAsyncOptions,
   BroadcastAsyncResult,
@@ -229,6 +235,7 @@ import type {
   ComplexResult,
   StoredBatchBody,
   StoredEntryPlan,
+  StoredSampled,
 } from './types.js';
 import {
   isKernelPool,
@@ -2267,6 +2274,8 @@ export const REAL_FUNCTIONS = Object.freeze({
     exactly('NextPrime', 'nextprime', Math.floor(n)),
   nextprimek: (n: number, k: number): number =>
     exactly('NextPrime', 'nextprimek', k < 0 ? Math.ceil(n) : Math.floor(n), k),
+  ackermann: (m: number, n: number): number =>
+    exactly('Ackermann', 'ackermann', m, n),
   lucas: (n: number): number => exactly('LucasL', 'lucas', n),
   catalan: (n: number): number => exactly('CatalanNumber', 'catalan', n),
   subfactorial: (n: number): number =>
@@ -3611,6 +3620,9 @@ export type StoredJavaScript = {
    * (`StoredBatchBody`). Read only by the runtime of the same version
    * (`runtimeVersion`). */
   batch?: StoredBatchBody;
+  /** The `sampled` field of the compilation result, which `loadPrepared()`
+   * and the batch loaders read. */
+  sampled?: StoredSampled;
   /** Required by `load()`. */
   runtimeVersion?: string;
   /** The `valueKinds` field of the compilation result: the value kind types
@@ -3655,6 +3667,15 @@ export interface JavaScriptRuntime {
    * per-call value are evaluated once, here, as `run()` does. The inputs are
    * checked and converted by `entryPlan`, as `run()` does. */
   load(stored: StoredJavaScript): (...args: unknown[]) => unknown;
+  /** The `prepare()` of the compilation result, for code compiled from an
+   * expression with the option `sampled`: a function of the inputs that are
+   * not sampled, which gives the function of the sampled ones. Throws for
+   * other code. */
+  loadPrepared(
+    stored: StoredJavaScript
+  ): (
+    inputs: Record<string, unknown>
+  ) => (sampled: Record<string, unknown>) => unknown;
   /** The stored code as a batch evaluator: the `broadcast()` of the
    * compilation result (`compilation/broadcast.ts`), with the same inputs,
    * layouts and output. The variables the stored entry plan reads as lists
@@ -3862,6 +3883,34 @@ export function createSysRuntime(
         };
       },
     },
+    loadPrepared: {
+      value: (
+        stored: StoredJavaScript
+      ): ReturnType<JavaScriptRuntime['loadPrepared']> => {
+        refuseStoredValueKinds(stored, false);
+        if (stored.sampled === undefined)
+          throw new Error(
+            'The stored code was not compiled with the option `sampled`: load it with `load()`'
+          );
+        const { plan, digits } = storedRunner(sys, stored);
+        const { names } = stored.sampled;
+        const make = storedSampledMaker(sys, stored);
+        if (make === undefined)
+          return mergedRunner(
+            names,
+            (sys as unknown as JavaScriptRuntime).load(stored)
+          );
+        return preparedRunner(
+          plan,
+          names,
+          make,
+          stored.entryPlan?.variants === 'result'
+            ? (x) => x
+            : normalizeRunResult,
+          digits
+        );
+      },
+    },
     loadBroadcast: {
       value: (
         stored: StoredJavaScript
@@ -3869,10 +3918,8 @@ export function createSysRuntime(
         inputs: BroadcastInputs,
         options?: BroadcastOptions
       ) => Float64Array) => {
-        const { fn, plan, digits, outputs, batch } = storedExpressionRunner(
-          sys,
-          stored
-        );
+        const { fn, plan, digits, outputs, batch, sampled } =
+          storedExpressionRunner(sys, stored);
         // One function for every batch: `broadcastNumbers` keeps the cell
         // loop it makes for a compiled body by that function (`cellLoopFor`).
         const call = (vars: Record<string, unknown>): unknown => fn(vars);
@@ -3885,7 +3932,9 @@ export function createSysRuntime(
               inputs,
               options,
               outputs,
-              batch
+              batch,
+              undefined,
+              sampled
             );
           } finally {
             setReconstructionDigits(previous);
@@ -3932,6 +3981,10 @@ export function createSysRuntime(
             stored.batch === undefined
               ? undefined
               : structuredClone(stored.batch),
+          sampled:
+            stored.sampled === undefined
+              ? undefined
+              : structuredClone(stored.sampled),
           runtimeVersion: stored.runtimeVersion,
           shippable: stored.shippable,
           profile: stored.profile,
@@ -4086,6 +4139,7 @@ function storedExpressionRunner(
   digits: number;
   outputs: number | undefined;
   batch: BroadcastBatchBody | undefined;
+  sampled: BroadcastFrame | undefined;
 } {
   // `loadBroadcastAsync()` calls `loadBroadcastSlice()`, and thus this
   // function, before it gives any task to a worker.
@@ -4094,11 +4148,47 @@ function storedExpressionRunner(
   if (stored.entryPlan?.variants)
     throw new TypeError('A declared sum has no numeric batch representation');
   if (stored.rows === true) throw rowsBroadcastError();
+  refuseStoredValueKinds(stored, true);
+  // A stored result is plain data that a host can change: a stride that is
+  // not a positive integer would lay the cells out wrongly, so it throws.
+  const outputs = stored.broadcastOutputs;
+  if (outputs !== undefined && (!Number.isInteger(outputs) || outputs < 1))
+    throw new Error(
+      `The stored broadcastOutputs must be a positive integer (got ${String(outputs)})`
+    );
+  const { fn, plan, digits } = storedRunner(sys, stored);
+  const make = storedSampledMaker(sys, stored);
+  const previous = setReconstructionDigits(digits);
+  try {
+    return {
+      fn,
+      plan,
+      digits,
+      outputs,
+      batch: loadBatchBody(sys, stored.batch),
+      sampled:
+        make &&
+        withSampledBatch(undefined, sampledBatch(stored.sampled!.names, make)),
+    };
+  } finally {
+    setReconstructionDigits(previous);
+  }
+}
+
+/** The raw function of stored code compiled from an expression, its entry
+ *  plan and its exponent digits. */
+function storedRunner(
+  sys: SysHelpers,
+  stored: StoredJavaScript
+): {
+  fn: (...args: unknown[]) => unknown;
+  plan: EntryPlan | undefined;
+  digits: number;
+} {
   if (stored.calling === 'lambda')
     throw new Error(
-      'The stored code is a lambda (positional arguments): it has no broadcast'
+      'The stored code is a lambda (positional arguments): it has no broadcast and no `prepare()`'
     );
-  refuseStoredValueKinds(stored, true);
   if (stored.runtimeVersion === undefined)
     throw new Error(
       'The stored code has no runtimeVersion: it cannot be matched to this runtime'
@@ -4106,13 +4196,6 @@ function storedExpressionRunner(
   if (stored.runtimeVersion !== RUNTIME_VERSION)
     throw new Error(
       `The code was compiled for runtime ${stored.runtimeVersion}, this is runtime ${RUNTIME_VERSION}`
-    );
-  // A stored result is plain data that a host can change: a stride that is
-  // not a positive integer would lay the cells out wrongly, so it throws.
-  const outputs = stored.broadcastOutputs;
-  if (outputs !== undefined && (!Number.isInteger(outputs) || outputs < 1))
-    throw new Error(
-      `The stored broadcastOutputs must be a positive integer (got ${String(outputs)})`
     );
   const plan = stored.entryPlan && restoreEntryPlan(stored.entryPlan);
   const storedDigits = stored.reconstructionDigits;
@@ -4125,23 +4208,100 @@ function storedExpressionRunner(
   const perCall = split ? stored.preamblePerCall : stored.preamble;
   const previous = setReconstructionDigits(digits);
   try {
-    const own = sys;
     const fn = twoStageRunner(
-      own,
+      sys,
       stored.preambleOnce ?? '',
       ['_'],
       `${perCall ?? ''}\nreturn ${stored.code};`
     );
-    return {
-      fn,
-      plan: plan || undefined,
-      digits,
-      outputs,
-      batch: loadBatchBody(own, stored.batch),
-    };
+    return { fn, plan: plan || undefined, digits };
   } finally {
     setReconstructionDigits(previous);
   }
+}
+
+/** The maker of the functions of the `sampled` code of `stored`, `undefined`
+ *  when there is none. */
+function storedSampledMaker(
+  sys: SysHelpers,
+  stored: StoredJavaScript
+): (() => (vars: unknown) => unknown) | undefined {
+  const code = stored.sampled?.code;
+  return code === undefined
+    ? undefined
+    : sampledMaker(sys, stored.preambleOnce ?? '', code);
+}
+
+/** The maker of the functions of the sampled code `code`
+ *  (`StoredSampled.code`) over the definitions `once`, built at its first
+ *  call. */
+export function sampledMaker(
+  sys: SysHelpers,
+  once: string,
+  code: string
+): () => (vars: unknown) => unknown {
+  let make: ReturnType<typeof sampledMaker> | undefined;
+  return () =>
+    (make ??= twoStageRunner(
+      sys,
+      once,
+      [],
+      `return (${code})();`
+    ) as ReturnType<typeof sampledMaker>)();
+}
+
+/** The checks of the entry plan `plan` for the inputs that `keep` keeps. */
+function planOf(
+  plan: Extract<EntryPlan, { kind: 'vars' }>,
+  keep: (name: string) => boolean
+): EntryPlan {
+  return {
+    ...plan,
+    real: plan.real.filter(keep),
+    complex: plan.complex.filter(keep),
+    lists: plan.lists.filter(keep),
+    bigints: plan.bigints?.filter(keep),
+    bigintLists: plan.bigintLists?.filter(keep),
+    kinds: plan.kinds && new Map([...plan.kinds].filter(([n]) => keep(n))),
+  };
+}
+
+/**
+ * The `prepare()` of the compilation result of an expression: `make` gives
+ * a function of the inputs object made for one set of values of the inputs
+ * that are not in `names`. These are checked and converted once, and the
+ * sampled ones at each call.
+ */
+export function preparedRunner(
+  plan: EntryPlan | undefined,
+  names: readonly string[],
+  make: () => (vars: unknown) => unknown,
+  finish: (x: unknown) => unknown,
+  digits: number
+): (
+  inputs: Record<string, unknown>
+) => (sampled: Record<string, unknown>) => unknown {
+  const own = new Set(names);
+  const inDigits = <T>(f: () => T): T => {
+    const previous = setReconstructionDigits(digits);
+    try {
+      return f();
+    } finally {
+      setReconstructionDigits(previous);
+    }
+  };
+  const checker = (keep: (name: string) => boolean) => {
+    if (plan?.kind !== 'vars') return (x: Record<string, unknown>) => x;
+    const part = planOf(plan, keep);
+    return (x: Record<string, unknown>) =>
+      checkEntry(part, [x])[0] as Record<string, unknown>;
+  };
+  const fixed = checker((name) => !own.has(name));
+  const sampled = checker((name) => own.has(name));
+  return (inputs) => {
+    const call = callSampled(names, inDigits(make), fixed(inputs), sampled);
+    return (given) => inDigits(() => finish(call(given)));
+  };
 }
 
 /**
@@ -4230,10 +4390,12 @@ export function loadJavaScriptSlice(
   stored: StoredJavaScript,
   frame?: BroadcastFrame
 ): ReturnType<JavaScriptRuntime['loadBroadcastSlice']> {
-  const { fn, plan, digits, outputs, batch } = storedExpressionRunner(
+  const { fn, plan, digits, outputs, batch, sampled } = storedExpressionRunner(
     sys,
     stored
   );
+  const own =
+    sampled === undefined ? frame : withSampledBatch(frame, sampled.prepare);
   // One function for every slice (see `loadBroadcast`).
   const call = (vars: Record<string, unknown>): unknown => fn(vars);
   return (inputs, options, out, slice) => {
@@ -4248,7 +4410,7 @@ export function loadJavaScriptSlice(
         slice,
         outputs,
         batch,
-        frame
+        own
       );
     } finally {
       setReconstructionDigits(previous);

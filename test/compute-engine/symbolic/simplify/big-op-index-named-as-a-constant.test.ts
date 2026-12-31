@@ -308,10 +308,10 @@ describe('a rewrite of an integral of a symbol below a binder (CE-4519)', () => 
   });
 
   test.each(['i', 'e', 'k'])('the point of a limit, with index %s', (v) => {
-    // `y` is the name of a function in `Limit(y, v)`, and `2x` is read as one.
+    // The replacement for y supplies a function. Its point reads the index.
     const ce = new ComputeEngine();
     const s = ce.box(['Sum', ['Limit', 'y', v], limits(v)]);
-    const twice = ce.box(['Multiply', 2, 'x']);
+    const twice = ce.box(['Function', ['Multiply', 2, 'x'], 'x']);
     expect(s.subs({ y: twice }).evaluate().toString()).toBe('12');
     const r = s.replace({ match: 'y', replace: twice }, { recursive: true })!;
     expect(r.evaluate().toString()).toBe('12');

@@ -313,7 +313,7 @@ describe('Table accepts the TUPLE spelling of an iterator spec', () => {
     expect(cx('Table(k^2, (k,1,10,2))')).toBe('[1,9,25,49,81]');
     // Parity with the `in` iterator and with the plain alias form.
     expect(cx('Table(k^2, k in 1..5)')).toBe('[1,4,9,16,25]');
-    expect(cx('Table(k^2, 5)')).toBe('[1,4,9,16,25]');
+    expect(cx('Table(k => k^2, 5)')).toBe('[1,4,9,16,25]');
   });
 });
 

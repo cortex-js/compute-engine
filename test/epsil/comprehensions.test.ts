@@ -288,12 +288,13 @@ describe('EPSIL COMPREHENSIONS — evaluation', () => {
     expect(run('[x if x > 0 else 0 for x in [-1, 2]]')).toBe('[0,2]');
   });
 
-  test('an undecided guard excludes the element', () => {
-    // `a` has no value: `x > a` cannot decide, and an element the guard cannot
-    // keep is not in the comprehension. The run gives the warning
+  test('a comprehension with an undecided guard stays unevaluated', () => {
+    // `a` has no value: `x > a` cannot decide. The run gives the warning
     // `undecided-predicate` for it (CE-3198).
     const r = executeEpsil(new ComputeEngine(), '[x for x in 1..3 if x > a]');
-    expect(r.value.toString()).toBe('[]');
+    expect(r.value.toString()).toBe(
+      'Comprehension(x, Element(x, 1..3, a < x))'
+    );
     expect(r.diagnostics.map((d) => d.message)).toEqual([
       ['undecided-predicate', 'Comprehension', '1', 'a < 1', '2'],
     ]);
@@ -652,7 +653,8 @@ describe('EPSIL COMPREHENSIONS — an endless clause and a dependent clause (CE-
     ['print(listFrom(take([m for k in 1..oo, m in [k, 2k]], 3)))', '[1,2,2]'],
     ['print(take([m for k in 1..3, m in k..oo], 3))', '[1,2,3]'],
     ['print(take([m for k in 1..oo, m in [k] if m > 2], 3))', '[3,4,5]'],
-    ['print([m for k in 1..oo, m in [k]])',
+    [
+      'print([m for k in 1..oo, m in [k]])',
       '[' + Array.from({ length: 100 }, (_, i) => i + 1).join(',') + ',...]',
     ],
   ])('%s', (source, expected) => {
@@ -694,7 +696,9 @@ describe('EPSIL COMPREHENSIONS — an endless clause and a name with no value (C
     const result = run('print(take([m for m in 1..oo if h(m)], 3))');
     expect(result.printed).toBe('');
     expect(result.codes).toEqual(UNDECIDED);
-    expect(result.value).toEqual(expect.arrayContaining(["'incomplete-collection'"]));
+    expect(result.value).toEqual(
+      expect.arrayContaining(["'incomplete-collection'"])
+    );
   });
 
   // The value of `print` is `Nothing`: a `Print(…)` that stays unevaluated
@@ -744,25 +748,40 @@ describe('EPSIL COMPREHENSIONS — an endless clause and a name with no value (C
       'Take(Comprehension(m, Element(m, TakeWhile(1..oo, (k) => 0 < k), x < m)), 3)',
       UNDECIDED,
     ],
+    // An undecided element before the third accepted one: `1` can be in the
+    // list.
+    [
+      'print(take([m for m in 1..oo if isPrime(m) || m > x], 3))',
+      'Take(Comprehension(m, Element(m, 1..oo, IsPrime(m) || x < m)), 3)',
+      UNDECIDED,
+    ],
+    // The walk of a finite domain ends, whatever its length.
+    [
+      'print([m for m in 1..3000 if m > x])',
+      'Comprehension(m, Element(m, 1..3000, x < m))',
+      UNDECIDED,
+    ],
+    // So does the walk of a prefix whose end only a walk finds.
+    [
+      'print(length([m for m in takeWhile(1..oo, k => k < 3000) if m > x || m > 2990]))',
+      'Length(Comprehension(m, Element(m, TakeWhile(1..oo, (k) => k < 3000), x < m || 2990 < m)))',
+      UNDECIDED,
+    ],
   ])('%s stays unevaluated', (source, printed, codes) => {
     expect(run(source)).toEqual({ printed, value: 'Nothing', codes });
   });
 
   test.each([
-    // An undecided element between two accepted ones is left out.
-    ['print(take([m for m in 1..oo if isPrime(m) || m > x], 3))', '[2,3,5]'],
-    // The walk of a finite domain ends, whatever its length.
-    ['print([m for m in 1..3000 if m > x])', '[]'],
-    // So does the walk of a prefix whose end only a walk finds.
-    [
-      'print(length([m for m in takeWhile(1..oo, k => k < 3000) if m > x || m > 2990]))',
-      '9',
-    ],
     // The elements before the undecided ones can be read by position.
     [
       'let c = [m for m in 1..oo if m < 4 || m > x]\nprint(c[1], c[2], c[3])',
       '1 2 3',
     ],
+    [
+      'let c = [m for m in 1..9 if m < 4 || m > x]\nprint(c[1], c[2], c[3], c[4])',
+      '1 2 3 At(Comprehension(m, Element(m, 1..9, m < 4 || x < m)), 4)',
+    ],
+    ['print(take([m for m in 1..9 if m < 4 || m > x], 3))', '[1,2,3]'],
   ])('%s gives its elements', (source, printed) => {
     expect(run(source)).toEqual({
       printed,

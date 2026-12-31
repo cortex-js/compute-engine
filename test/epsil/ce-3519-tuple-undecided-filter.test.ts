@@ -4,10 +4,9 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 //
 // CE-3519: a tuple literal lists its finite lazy collections, as a list
 // literal does. A `filter` whose test is undecided for an element (`x > q`
-// with `q` valueless) is listed without that element, with the
-// `undecided-predicate` warning. Before, the listing recorded an incomplete
-// walk, the evaluator discarded the result of the `Tuple` handler, and the
-// tuple held the calls `Map(…)` and `Filter(…)`.
+// with `q` valueless) stays a `filter`, with the `undecided-predicate`
+// warning (CE-5331). The other components are listed: the incomplete walk of
+// one does not discard the value of the tuple.
 //
 
 function run(ce: ComputeEngine, source: string) {
@@ -26,16 +25,16 @@ describe('CE-3519: a tuple with a filter whose test is undecided', () => {
       new ComputeEngine(),
       '(map(x => x + 1, [1, 6]), filter([1, 2, 3], x => x > q))'
     );
-    expect(r.value).toBe('([2,7], [])');
+    expect(r.value).toBe('([2,7], Filter([1,2,3], (x) => q < x))');
     expect(r.warnings.length).toBe(1);
   });
 
   test.each([
-    ['(1, filter([1, 2, 3], x => x > q))', '(1, [])'],
-    ['((1, filter([1, 2, 3], x => x > q)), 2)', '((1, []), 2)'],
-    ['length((1, filter([1, 2, 3], x => x > q))[2])', '0'],
+    ['(1, filter([1, 2, 3], x => x > q))', '(1, Filter([1,2,3], (x) => q < x))'],
+    ['((1, filter([1, 2, 3], x => x > q)), 2)', '((1, Filter([1,2,3], (x) => q < x)), 2)'],
+    ['length((1, filter([1, 2, 3], x => x > q))[2])', 'Length(Filter([1,2,3], (x) => q < x))'],
     // The list literal of the same elements gives the same values.
-    ['[map(x => x + 1, [1, 6]), filter([1, 2, 3], x => x > q)]', '[[2,7],[]]'],
+    ['[map(x => x + 1, [1, 6]), filter([1, 2, 3], x => x > q)]', '[[2,7],Filter([1,2,3], (x) => q < x)]'],
   ])('%s', (source, expected) => {
     expect(run(new ComputeEngine(), source).value).toBe(expected);
   });
@@ -49,7 +48,7 @@ describe('CE-3519: a tuple with a filter whose test is undecided', () => {
         ['Filter', ['Range', 1, 3], ['Function', ['Less', 'q', 'x'], 'x']],
       ])
       .evaluate();
-    expect(t.toString()).toBe('(1, [])');
+    expect(t.toString()).toBe('(1, Filter(Range(1, 3), (x) => q < x))');
   });
 
   test('an operand whose walk misses elements stays a view', () => {

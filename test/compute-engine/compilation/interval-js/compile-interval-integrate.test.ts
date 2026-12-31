@@ -243,7 +243,8 @@ describe('COMPILE interval-js Integrate — review hardening', () => {
     );
     expect(r.success).toBe(false);
     expect(r.diagnostic?.code).toBe('outside-profile');
-    expect(r.diagnostic?.operator).toBe('Integrate');
+    expect(r.diagnostic?.operator).toBe('Apply');
+    expect(r.diagnostic?.message).toMatch(/one parameter per argument/);
   });
 });
 

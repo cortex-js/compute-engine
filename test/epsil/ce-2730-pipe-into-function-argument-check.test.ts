@@ -99,7 +99,7 @@ describe('CE-2730: a pipe into a function that accepts the value is not reported
     '[1, 2, 3] |> l => length(l)',
     '[[1, 2], [3, 4]] |> (m: matrix) => m^2',
     '16 |> sqrt',
-    'x^2 == 4 |> solve',
+    '(x => x^2 - 4) |> solve',
     // The types do not select a call: nothing is checked.
     'function f(xs) { xs |> x => x > 2 }\nf([1, 2, 3])',
     // A name with no definition.

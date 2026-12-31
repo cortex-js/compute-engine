@@ -107,10 +107,7 @@ import {
   tuplePatternPlaces,
   typedStatement,
 } from './tuple-pattern.js';
-import {
-  implicitVariableCandidatesFrom,
-  isLibraryDefinition,
-} from './implicit-variable-rule.js';
+import { isLibraryDefinition } from './implicit-variable-rule.js';
 import { isComparableKindValue, kindEqual, kindIs } from './kind-compare.js';
 
 // Lazy reference to break circular dependency:
@@ -2512,19 +2509,10 @@ function collectReferences(
     libraryName &&
     library &&
     expr.engine.lookupDefinition(libraryName) !== library;
-  // The selector can also ask for the implicit variable of a raw formula.
-  // Compute the candidates with the caller's definitions still in scope.
-  const candidates =
-    borrow && qualifiedFormula && expr.nops
-      ? implicitCandidatesInWalk(expr.op1, memo, mode)
-      : undefined;
   const selector = () => ({
     sites: bindingSiteNames(expr) ?? rawClauseOrdering(expr),
     indefinite: integralPointVariables(expr),
-    implicit: implicitFormulaVariables(
-      expr,
-      (body) => candidates ?? implicitCandidatesInWalk(body, memo, mode)
-    ),
+    implicit: implicitFormulaVariables(expr),
   });
   const { sites, indefinite, implicit } = borrow
     ? withBorrowedBinding(expr.engine, libraryName, library, selector)
@@ -2827,58 +2815,6 @@ function addBlockLocals(
       if (reads.has(name) || (callsRead && readFns.has(name)))
         pending.delete(name);
   }
-}
-
-/**
- * The memos of the other mode of `getReferences`, for each memo of a walk.
- * The candidates of the implicit variable of a non-canonical `Integrate`,
- * `Limit`, `NLimit`, `ND` or `NIntegrate` (`implicitFormulaVariables()`)
- * need the integrand (the formula) walked in the two modes. Each walk is
- * given the memo that belongs to its walk of the integrand, so that a chain of nested non-canonical integrals is walked
- * once per mode, not once per path: with new walks at each level, the cost
- * was exponential in the depth of the chain. A `WeakMap`, so the memos
- * of a walk are released with the memo of the walk.
- */
-const siblingMemos = new WeakMap<
-  ReferencesMemo,
-  { unknowns: ReferencesMemo; references: ReferencesMemo }
->();
-
-/**
- * The candidates of the implicit variable of the integrand `integrand`
- * (`implicitVariableCandidatesFrom()`), from walks that share the memos of
- * the walk in mode `mode` whose memo is `memo`.
- */
-function implicitCandidatesInWalk(
-  integrand: Expression,
-  memo: ReferencesMemo,
-  mode: ReferenceMode
-): string[] {
-  let memos = siblingMemos.get(memo);
-  if (memos === undefined) {
-    memos = {
-      unknowns: mode === 'unknowns' ? memo : new Map(),
-      references: mode === 'references' ? memo : new Map(),
-    };
-    // Each memo gets the same siblings, so a walk that starts from one of them
-    // shares them too.
-    for (const m of [memos.unknowns, memos.references])
-      siblingMemos.set(m, memos);
-  }
-  const unknowns = new Set<string>();
-  getReferences(integrand, unknowns, new Set(), memos.unknowns, 'unknowns');
-  // The `references` accessor: the names read and the applied functions,
-  // without the names that the expression defines.
-  const read = new Set<string>();
-  const functions = new Set<string>();
-  getReferences(integrand, read, functions, memos.references, 'references');
-  const defined = definitionOnlyNames(integrand);
-  const references = [...read, ...functions].filter((s) => !defined.has(s));
-  return implicitVariableCandidatesFrom(integrand.engine, {
-    unknowns,
-    references,
-    referencedFunctions: functions,
-  });
 }
 
 /**

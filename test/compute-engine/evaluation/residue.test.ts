@@ -394,3 +394,43 @@ describe('RESIDUE (ROADMAP item 7c)', () => {
     });
   });
 });
+
+describe('A Laurent window that ends below the x⁻¹ term', () => {
+  const P = '(\\tan x - x)\\sin(x)^{-2}x^{-4}';
+  const residue = (latex: string) =>
+    ce
+      .function('Residue', [ce.parse(latex), ce.symbol('x'), ce.Zero])
+      .evaluate()
+      .toString();
+
+  test.each([
+    [P, '11/45'],
+    [`(1+x)\\cot(x)\\csc(x)^3 + ${P}`, '37/90'],
+    [`${P} + \\frac{1}{x}`, '56/45'],
+  ])(
+    'Res_{x=0} %s = %s',
+    (f, expected) => expect(residue(f)).toBe(expected),
+    60000
+  );
+
+  test('Res_{x=0} a·P + b/x = a·11/45 + b', () => {
+    let seed = 1;
+    const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let i = 0; i < 5; i++) {
+      const [p, q] = [1 + next(7), 1 + next(5)];
+      const [r, s] = [next(9) - 4, 1 + next(5)];
+      const expected = ce
+        .number([p * 11 * s + r * q * 45, q * 45 * s])
+        .toString();
+      expect(
+        residue(`\\frac{${p}}{${q}} ${P} + \\frac{${r}}{${s}} x^{-1}`)
+      ).toBe(expected);
+    }
+  }, 60000);
+
+  // Unevaluated is allowed here, another value is not.
+  test('the second witness is 7/15 or stays unevaluated', () => {
+    const r = residue('(1+x)\\cot(x)\\csc(x)^3 + e^x x^{-6}(\\tan x - x)');
+    if (!r.startsWith('Residue')) expect(r).toBe('7/15');
+  }, 120000);
+});

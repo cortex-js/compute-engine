@@ -198,6 +198,22 @@ export function canMultiplyExponents(
   );
 }
 
+/**
+ * Can `e^(b·ln a)` be written `a^b`? For a base that is not positive, `a^b`
+ * is the principal value only when `b` is an integer or has an even
+ * denominator: `(-8)^(1/3)` is -2, and `e^(ln(-8)/3)` is `1 + 1.73i`. A base
+ * whose sign is not known keeps the rewrite. An exponent that is neither an
+ * integer nor a rational is declined for a base that is not positive.
+ */
+export function canWritePowerOfLog(a: Expression, b: Expression): boolean {
+  if (a.isNonPositive !== true) return true;
+  if (b.isInteger === true) return true;
+  const r = branchExponent(b);
+  if (r === undefined) return false;
+  const reduced = reducedRational(r);
+  return isInteger(reduced) || isPrincipal(reduced);
+}
+
 /** An operand of a function and the interval where it must be for the function
  * to be real. A negative index counts from the last operand, and `outside`
  * takes the values that are not between `lo` and `hi`. */

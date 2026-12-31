@@ -1468,19 +1468,21 @@ export function encodeIntervalResult(
  * on a vars object of `{ lo, hi }` enclosures (the raw call of the compiled
  * code, `interval-runtime.ts`); the loop reuses one enclosure object per
  * variable and copies each answer out before the next cell overwrites it.
- * `lists` gives the shared lists of the batch and their conversion.
+ * `lists` gives the shared lists of the batch and their conversion, and
+ * `prepare` a function to run in place of `call` for a batch, or `undefined`.
  */
 export function broadcastIntervals(
   call: (vars: Record<string, unknown>) => unknown,
   inputs: BroadcastInputs,
   options?: BroadcastOptions,
   booleans?: readonly string[],
-  lists?: IntervalSharedLists
+  lists?: IntervalSharedLists,
+  prepare?: BroadcastFrame['prepare']
 ): Float64Array {
   const shape = readShape(inputs, options, 2, lists?.lists, booleans);
   const out = outputArray(options?.out, 3 * shape.count);
   broadcastIntervalsRange(
-    call,
+    prepare?.(shape) ?? call,
     shape,
     out,
     0,
@@ -1543,7 +1545,8 @@ export function broadcastIntervalsSlice(
   out: Float64Array,
   slice: BroadcastSlice,
   booleans?: readonly string[],
-  lists?: IntervalSharedLists
+  lists?: IntervalSharedLists,
+  prepare?: BroadcastFrame['prepare']
 ): number {
   const shape = readShape(
     inputs,
@@ -1555,7 +1558,7 @@ export function broadcastIntervalsSlice(
   );
   rescanBooleanSlice(shape, slice);
   return broadcastIntervalsRange(
-    call,
+    prepare?.(shape) ?? call,
     shape,
     out,
     slice.from,

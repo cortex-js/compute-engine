@@ -50,6 +50,7 @@ open-source comparators — against what a mature commercial CAS does.
 
 | Harness | Script | Tools compared | Report |
 |---|---|---|---|
+| **Ackermann** | `npx tsx benchmarks/ackermann.ts` | Recursive definition, exact kernel, compiled bigint and fresh CE calls | Median time per call on stdout |
 | **Capability** | `report.mjs` | CE current · CE+Rubi/Fungrim · CE published · SymPy · math.js · NumPy · **Mathematica** | `REPORT.md` |
 | **Marketing** | `report_marketing.mjs` | CE · SymPy · math.js · NumPy · **Mathematica** | `REPORT-marketing.md` |
 | **Changelog tables** | `report_changelog.mjs` | CE current · CE+R/F · CE published · SymPy · math.js · **Mathematica** | `CHANGELOG-TABLES.md` |
@@ -401,6 +402,21 @@ with its reference. It also lists the exact results that `simplify()` cannot
 reduce to the reference: those are simplification gaps, not integration errors.
 
 ---
+
+## Ackermann (`ackermann.ts`)
+
+Run `npx tsx benchmarks/ackermann.ts` on Node 26. The script checks results
+before timing the exact kernel, compiled JavaScript in bigint mode and fresh
+interpreter expressions. It prints the engine precision, two warmups and the
+median of seven rounds in nanoseconds per call. Setup, compilation and decimal
+formatting are outside the loop.
+
+The small workload cycles through A(3,2), A(3,3) and A(3,4) with the recursive
+definition as a reference. For A(4,2), compare the single first call, a fresh
+shift and subtraction, and repeated calls that reuse the immutable integer.
+The over-limit workload checks three different contracts. The kernel declines
+the integer, compiled code gives NaN, and the interpreter builds a symbolic
+answer. Only the interpreter timings include building that expression.
 
 ## Kernel microbenchmarks (`big-decimal/`)
 

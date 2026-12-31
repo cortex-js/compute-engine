@@ -48,13 +48,11 @@ import {
   isRestParameter,
   isDestructuringParameter,
   isWideParameterType,
-  optionalParameterDefault,
   optionalParameterTarget,
 } from './function-literal.js';
 import {
   isPointParameterType,
   isTupleShapedType,
-  pointArity,
   typeCouldBeUnkeyedCollection,
 } from '../collection-utils.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
@@ -410,11 +408,7 @@ export function isPreparedInferredRow(
 
 /**
  * The parameter types of the signature DECLARED for `binding` (not one
- * inferred from the value), in order, required parameters first. A call
- * checks its arguments against them: with `f: (string) -> unknown`, `f(P)`
- * with `P` absent is an `incompatible-type` error, and with
- * `f: (real) -> unknown` the absent value is read as `NaN`, although the
- * function literal assigned to `f` has no annotation. `undefined` when no
+ * inferred from the value), in order, required parameters first. `undefined` when no
  * signature was declared, or when it is generic.
  *
  * An operator definition whose literal annotates only some of its
@@ -433,9 +427,7 @@ export function isPreparedInferredRow(
  * With `generic`, a generic signature gives its parameter types too: a
  * ground type as written (`number` in `(x: T, n: number) -> T where T`), and
  * `unknown`, a parameter with no declaration, for a type that names a type
- * variable. An absent argument at a parameter of a numeric type makes the
- * call `Missing` (`absentAtNumericParameter` in `boxed-function.ts`), and a
- * type variable is not a numeric type there.
+ * variable.
  */
 function declaredParameterTypes(
   binding: BoxedDefinition | undefined,
@@ -470,38 +462,6 @@ function declaredParameterTypes(
   );
   if (sig.typeParams === undefined) return types;
   return types.map((t) => (freeTypeVariables(t).size > 0 ? 'unknown' : t));
-}
-
-/** Whether an argument in `args` is typed `missing` at a parameter of
- * `literal` whose type is numeric or a point (a tuple of numbers,
- * `pointArity()`). The type of the parameter is its annotation in the
- * literal, else its type in the declared signature of the function. A
- * parameter with a default value counts as any other: a default fills only
- * an argument that the call leaves out, so with `f := (x: integer = 2) ↦ x`,
- * `f(First([]))` is `Missing`. A parameter of a generic signature counts
- * too: with `f: (x: T, n: number) -> T where T`, `f([1, 2], First([]))` is
- * `Missing`. */
-function alwaysAbsentAtNumericParameter(
-  literal: Expression & FunctionInterface,
-  binding: BoxedDefinition | undefined,
-  args: readonly OperandDescriptor[]
-): boolean {
-  const params = literal.ops.slice(1);
-  let declaredParams: ReadonlyArray<Type> | undefined | null = null;
-  return args.some((a, i) => {
-    if (resolveTypeAlias(a.type) !== 'missing' || i >= params.length)
-      return false;
-    if (declaredParams === null)
-      declaredParams = declaredParameterTypes(binding, false, true);
-    let p = functionLiteralParameterType(params[i]) ?? declaredParams?.[i];
-    // A `broadcastable<T>` parameter binds the absent value as a `T`.
-    if (typeof p === 'object' && p.kind === 'broadcastable') p = p.elements;
-    return (
-      p !== undefined &&
-      p !== 'never' &&
-      (isSubtype(p, 'number') || pointArity(p) !== undefined)
-    );
-  });
 }
 
 /** True when `arg` is a symbol whose type was only inferred (the structure
@@ -568,17 +528,6 @@ export function callResultType(
   // its signature says. The body of `r := x ↦ If(x = 0, 0, r(x − 1) + 1)`
   // calls `r("s" − 1)`, and the derivation of `r("s")` reads that call.
   if (inferred && args.some((x) => x.type === 'error')) return 'error';
-  // An argument that is always absent (typed `missing`) at a numeric or a
-  // point parameter makes the call `Missing` whatever the body
-  // (`absentAtNumericParameter()` in `boxed-function.ts`, and `apply()` in
-  // `function-utils.ts`), so the call is typed `missing`. An error argument
-  // outranks the absent value.
-  if (
-    literal !== undefined &&
-    !args.some((x) => x.type === 'error') &&
-    alwaysAbsentAtNumericParameter(literal, binding, args)
-  )
-    return 'missing';
   // A parameter whose uses require types that no value has (`n` in
   // `n ↦ Range(n) + n[1]`, a scalar bound and a collection) is typed
   // `never` (`narrowInferredType`, `boxed-symbol.ts`). Every call of such a
@@ -902,9 +851,6 @@ function callResultTypeOfBinding(
     args,
     declared,
     derive,
-    // A ground parameter of a generic signature decides how an absent
-    // argument is bound: with `f: (x: T, n: number) -> T where T`, the call
-    // is `Missing` when `n` is absent.
     declaredParameterTypes(binding, false, true),
     undefined,
     memoize
@@ -2986,60 +2932,12 @@ function literalBodyResultTypeInContext(
     // combinations) is declined: the call keeps the declared result. An
     // argument typed `missing` (always absent) is absent in every arm.
     //
-    // The parameter of an absent argument is typed as the call binds the
-    // absent value. The type of the parameter is its annotation in the
-    // literal, else its type in the declared signature of the function.
-    // With no type, the absent value is bound as it is, so the parameter is
-    // typed `missing`. At a numeric type the call is `Missing` whatever the
-    // body (`apply()`, `function-utils.ts`), so the arm is `missing`, and
-    // the same at a point (a tuple of numbers, `pointArity()`). At any other
-    // type (a list, a string) the call is an `incompatible-type`
-    // error, so a combination with an absent argument there gives no value
-    // and adds nothing to the type. Before, the parameter was typed
-    // `missing` in every case, and `f(P)` with
-    // `f: (broadcastable<tuple<number, number>>) -> unknown`, the body
-    // `a ↦ (a.x + 1, a.y + 1)` and `P: tuple<number, number> | missing` was
-    // typed `tuple<missing, missing> | tuple<number, number>`.
-    //
-    // A parameter with a default value receives its default in place of an
-    // absent argument, so it is typed as its annotation, else as the type
-    // of the default.
-    const absentType = (i: number): Type | 'call' | undefined => {
-      const fallback = optionalParameterDefault(params[i]);
-      if (fallback !== undefined)
-        return functionLiteralParameterType(params[i]) ?? fallback.type.type;
-      const annotation =
-        functionLiteralParameterType(params[i]) ?? declaredParams?.[i];
-      if (
-        annotation === undefined ||
-        annotation === 'unknown' ||
-        isSubtype('missing', annotation)
-      )
-        return 'missing';
-      if (
-        isSubtype(annotation, 'number') ||
-        pointArity(annotation) !== undefined
-      )
-        return 'call';
-      return undefined;
-    };
-    // The type of the body when the arguments at `absentAt` are absent:
-    // `null` when the call refuses one of them (no value, nothing to add),
-    // `undefined` when the body gives no type.
-    const armType = (
-      absentAt: ReadonlySet<number>
-    ): Type | undefined | null => {
-      const types: Type[] = [];
-      for (let i = 0; i < names.length; i++) {
-        if (!absentAt.has(i)) {
-          types.push(present[i]);
-          continue;
-        }
-        const t = absentType(i);
-        if (t === undefined) return null;
-        if (t === 'call') return 'missing';
-        types.push(t);
-      }
+    // Every supplied argument binds, including Missing. Only omission
+    // selects a default. Derive the result from the body in each case.
+    const armType = (absentAt: ReadonlySet<number>): Type | undefined => {
+      const types = names.map((_, i) =>
+        absentAt.has(i) ? 'missing' : present[i]
+      );
       env = new Map(names.map((name, i) => [name, describeType(types[i])]));
       memo.clear();
       return walk(literal.op1)?.type;
@@ -3063,7 +2961,6 @@ function literalBodyResultTypeInContext(
         ...gated.filter((_, j) => (mask >> j) & 1),
       ]);
       const arm = armType(absentAt);
-      if (arm === null) continue;
       if (
         arm === undefined ||
         !isSubtype(stripMissingFromType(arm), declared)

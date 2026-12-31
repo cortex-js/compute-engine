@@ -697,11 +697,10 @@ describe('Pipe', () => {
     const ce = new ComputeEngine();
     ce.assign('f', ce.parse('x \\mapsto x^2'));
     expect(ce.box(['Pipe', 'f', 'D']).evaluate().toString()).toBe('(x) => 2x');
-    // The name `g` alone is the name of a function, and `evaluate(g)` is a formula.
+    // Piping a formula does not turn it into a function.
     ce.assign('g', ce.parse('x^2'));
-    const direct = ce.box(['D', 'g']).evaluate();
-    expect(direct.operator).toBe('Error');
-    expect(ce.box(['Pipe', 'g', 'D']).evaluate().toString()).toBe('(x) => 2x');
+    expect(ce.box(['D', 'g']).evaluate().operator).toBe('Error');
+    expect(ce.box(['Pipe', 'g', 'D']).evaluate().operator).toBe('Error');
   });
 
   test('a named function retains its body through a formula pipe', () => {
@@ -848,16 +847,10 @@ describe('Pipe', () => {
 // lambda — is a PARSER rewrite; on the box route `["Power", "_", 2]` keeps
 // its topic-placeholder meaning, and the last test pins that divergence.
 describe('Pipe — stage sugar (box route)', () => {
-  test('a stage lifted from a pair with a non-string key is an error value, not a throw', () => {
-    // `KeyValuePair(x, x^2)` canonicalizes with an `incompatible-type` error
-    // in its key slot. The pipe lifts the stage into `x ↦ KeyValuePair(…)`,
-    // and re-binding `x` to the lifted parameter rebuilds the body `Block`
-    // around that error. The rebuild must keep the Block's scope: without it,
-    // applying the lambda threw "Function body must be a scoped Block
-    // expression" (the Epsil `1..5 |> x -> x^2` typo reached this route).
+  test('a slot stage keeps the error of a non-string key in its body', () => {
     const ce = new ComputeEngine();
     const result = ce
-      .box(['Pipe', ['Range', 1, 5], ['KeyValuePair', 'x', ['Power', 'x', 2]]])
+      .box(['Pipe', ['Range', 1, 5], ['KeyValuePair', '_', ['Power', '_', 2]]])
       .evaluate();
     expect(result.isValid).toBe(false);
     expect(result.json).toEqual([
@@ -963,7 +956,10 @@ describe('Pipe — stage sugar (box route)', () => {
     // Stages that are functions are unchanged.
     expect(pipe('Sum')).toBe(3);
     expect(pipe(['Function', 7])).toBe(7);
-    expect(ce.box(['Pipe', 5, ['Add', 'y', 1]]).evaluate().json).toBe(6);
+    expect(ce.box(['Pipe', 5, ['Add', 'y', 1]]).evaluate().json).toEqual(
+      error('number', 'y + 1')
+    );
+    expect(ce.box(['Pipe', 5, ['Add', '_', 1]]).evaluate().json).toBe(6);
     expect(pipe(['Multiply', '_', 2])).toEqual(['List', 2, 4]);
     // A stage whose value is typed `unknown` can still be a function (here
     // an undefined function `Compose`), so the pipe stays unevaluated, as it

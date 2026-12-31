@@ -377,14 +377,13 @@ function genericSignatureRefusesOperand(
 }
 
 /**
- * True when every value of the type `t0` is refused at the parameter
+ * True when the present values of `t0` are all refused at the parameter
  * `param` of a declared signature, as the boxed call refuses it
  * (`declaredSignatureRefusesOperand`):
  *
  * - `unknown`, `any`, `error` and `never` are not refused: the type does not
  *   show the value.
- * - A numeric or point parameter accepts an absent value (`missing`).
- *   The call then gives `Missing` without running the body.
+ * - Every parameter accepts an absent argument.
  * - A number is not refused at a numeric parameter (`NaN` included): the
  *   function answers for such a value.
  * - At a point parameter (a tuple type), a list of points is refused, and
@@ -393,8 +392,7 @@ function genericSignatureRefusesOperand(
  *   `docs/plans/2026-11-28-parameter-binding-model.md`).
  * - At a parameter declared `broadcastable<T>`, a tuple or a collection is
  *   mapped, and is not refused; any other type is judged at `T`.
- * - A union is refused when each of its arms is refused. At a point
- *   parameter only the present arms decide whether the argument fits.
+ * - A union is refused when all its present arms are refused.
  * - Any other type is refused when it is provably disjoint from the
  *   parameter.
  */
@@ -413,8 +411,7 @@ function operandTypeRefusedAt(t0: Type, param: Type): boolean {
       return false;
     return operandTypeRefusedAt(t0, param.elements);
   }
-  if (t0 === 'missing')
-    return !acceptsAbsentOrNaNTypeAt(t0, param) && provablyDisjoint(t0, param);
+  if (t0 === 'missing') return false;
   const scalarParam =
     !isPointParameterType(param) &&
     (isSubtype(param, 'number') ||
@@ -423,17 +420,10 @@ function operandTypeRefusedAt(t0: Type, param: Type): boolean {
   const isCompound = (x: Type): boolean =>
     isTupleShapedType(x) ||
     (typeCouldBeUnkeyedCollection(x) && !isSubtype(x, 'string'));
-  // The arms of a union are read before the `missing` arm is removed, so
-  // that `tuple<integer, integer> | missing` at a `string` parameter keeps
-  // its tuple arm, which the boxed check admits.
   const u = resolveTypeAlias(t0);
   if (typeof u === 'object' && u.kind === 'union')
-    // A bare Missing propagates at a point parameter. In a union the
-    // present value must still fit, as on the boxed route.
     return u.types.every(
-      (arm) =>
-        (arm === 'missing' && isPointParameterType(param)) ||
-        operandTypeRefusedAt(arm, param)
+      (arm) => arm === 'missing' || operandTypeRefusedAt(arm, param)
     );
   // A value of type `broadcastable<T>` is a `T` or a collection of `T`: it
   // is refused only when both are. With `x: broadcastable<number>` and

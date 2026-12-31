@@ -42,13 +42,13 @@ describe.each(['sync', 'async'])('Derivative formulas (%s)', (mode) => {
     expect(
       await run(`
       let p = x^2
-      (D(p,x), D(2*p,x), D(evaluate(p))(3), D(2*evaluate(p),x))
+      (D(p,x), D(2*p,x), D(evaluate(p),x), D(2*evaluate(p),x))
     `)
     ).toEqual([
       'Tuple',
       ['Multiply', 2, 'x'],
       ['Multiply', 4, 'x'],
-      6,
+      ['Multiply', 2, 'x'],
       ['Multiply', 4, 'x'],
     ]);
     expect(await run('let n = 2\nD(x^3, [x, n])')).toEqual([

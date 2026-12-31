@@ -2,6 +2,216 @@
 
 ### Behavior Changes
 
+- JavaScript `complex` mode compiles inferred point results such as
+  `A(p) = (1, arccos(p.z))`, including calls that broadcast over a list of
+  points (CE-5540).
+
+### Resolved Issues
+
+- **Logarithms keep their principal value.** With a negative or declared
+  complex base `b`, simplifying `log_b(b^3)` no longer gives `3`. The same
+  guard applies to powers in products and quotients. Splitting
+  `ln(e^x/y)` or `log_b(b^x/y)` now requires a known non-negative denominator.
+- **Negating a machine float keeps the argument of a negative real at π.**
+  A LaTeX round trip of `(-0.5)^i` now preserves its magnitude of `exp(-π)`.
+- **Derivatives of `FresnelS`, `FresnelC`, `SinIntegral` and `CosIntegral`**
+  use radians inside their formulas even when the angular unit is degrees,
+  gradians or turns.
+- **Calculus on the negative real axis.** The derivatives of `arcosh(x)`
+  and `arsech(x)` and the antiderivatives of `arsech(x)` and
+  `1/(x sqrt(x² − 1))` now follow the principal values for `x < −1`.
+
+## 0.240.0 _2026-12-30_
+
+### New Features
+
+- **`Ackermann(m, n)`** computes the two-argument Ackermann–Péter function on
+  nonnegative integers. `Ackermann(3, 3)` is 61 and `Ackermann(4, 2)` is the
+  exact 19,729-digit integer `2^65536 - 3`. A larger result is an exact
+  symbolic expression: `Ackermann(4, 3)` is `2 ↑↑ 6 − 3`. It compiles to
+  JavaScript, exactly in the `bigint` mode. Compiled code gives `NaN` where the
+  result is symbolic.
+- **Half-open intervals with reversed brackets, and a semicolon between the
+  bounds of an interval, are read from LaTeX.** `[0,1[` is
+  `["Interval", 0, ["Open", 1]]` and `]0,1]` is `["Interval", ["Open", 0], 1]`,
+  also with `\left` and `\right`. `]0;1[`, `[0;1)` and `x\in[0;1]` are read as
+  with a comma, whatever the `decimalSeparator`. They were errors. Without a set
+  operator, `[0;1]` is still the list `[[0], [1]]` (#740).
+- **The serialization option `intervalSeparatorStyle`** (`"comma"`, the default, or
+  `"semicolon"`) sets the separator between the bounds of an interval. With
+  `"semicolon"`, `openIntervalStyle: "reversed-brackets"` and
+  `decimalSeparator: "{,}"`, the interval from 0.5 to 1 without 1 is written
+  `\lbrack0{,}5; 1\lbrack` (#740).
+- **The compile option `sampled` names the inputs that change at each call**, and
+  the result has `prepare(inputs)` for the others. A part that depends on no
+  sampled input, such as a long sum over a slider or the mean of a list, is
+  computed once instead of at each call:
+
+  ```ts
+  const f = compile(ce.parse('y - \\sum_{k=1}^{s} \\sin(k)'), {
+    sampled: ['y'],
+  });
+  const at = f.prepare({ s: 300 }); // again when `s` changes
+  for (const y of ys) at({ y });
+  ```
+
+  It works on `javascript` and `interval-js`, in `broadcast()` and
+  `broadcastAsync()`, and for stored code with `loadPrepared()`. `run()` is
+  unchanged.
+- **`KnuthUpArrow(a, k, b)`** is Knuth's notation with `k` arrows between `a`
+  and `b`. One arrow is a power, two are a tower of powers. In LaTeX, write
+  `2\uparrow\uparrow 4` or `2\uparrow^{2}4`. `\uparrow` was an unexpected
+  command before. NAND is still `\barwedge`.
+- **`ConwayChain(a, b, k)`** evaluates the chain `a → b → k`, which is
+  `KnuthUpArrow(a, k, b)`: `ConwayChain(2, 4, 2)` is 65,536. `\to` still
+  describes a mapping.
+
+### Behavior Changes
+
+- A calculus operator applies a function to its named variables. For a
+  function `f`, `D(f, x)` means `D(f(x), x)`. A literal works the same way,
+  even when its parameter has another name.
+- A formula can name a constant as its variable in `limit`, `nLimit`,
+  `nIntegrate` and `nd`. For example, `limit(D(i^3, i), i, 2)` now gives
+  12. To approach a constant from one side, pass a function, as in
+  `limit(cos, pi, 1)`.
+- In LaTeX, `x\in(0;1)` is membership in the open interval, as `x\in(0,1)` is.
+  It was membership in the tuple `(0, 1)`.
+- With `openIntervalStyle: "reversed-brackets"`, a half-open interval is written
+  with a reversed bracket too: `\lbrack a, b\lbrack`, not `\lbrack a, b\rparen`.
+- `evaluateAt` takes a function. Replace `evaluateAt(n^2 + 1, 3)` with
+  `evaluateAt(n => n^2 + 1, 3)`. On a LaTeX evaluation bar, name the
+  variable of a formula, as in `\left.x^2\right|_{x=3}`.
+
+- **Supply a function wherever an operator needs a callback.** Write
+  `map(x => x^2, xs)` and `D(x => x^2)`. A call that returns a function also
+  works. For a formula, name its variable explicitly, as in `D(x^2, x)`.
+  The engine no longer chooses parameters from the names in a formula.
+- **User functions receive supplied `Missing` values.** As with declarations,
+  parameter types and clauses check the present parts. The body can run
+  effects even if it ignores the argument. Use `x?!` to require a value.
+  Only an omitted argument gets a default.
+- **A finite list keeps the values it read.** Passing a list directly or
+  saving it before a call gives the same elements when the call changes a
+  variable used by the list. Endless streams still compute on demand.
+- **A filter or a comprehension waits while its condition is not decided.** With no
+  value for `n`, `[filter([1, 2, 3], x => x <= n), 1]` was `[[], 1]`, also after
+  `n = 2`, and `sum([x for x in [n, 1] if x > 1])` was 0. Both now stay unevaluated and
+  give the correct value later, as a `filter` by itself did.
+  `limit(t => sum([x for x in [t, 1] if x > 1]), 5)` is 5, not 0. To leave out an
+  element whose condition is not known to be true, write `isTrue(x <= n)` (CE-5331).
+
+### Resolved Issues
+
+- **A branch `1/0` compiles to JavaScript.** `Which(x = 0, 1/0, True, x)` gives
+  `Infinity` at 0, as a compiled `1/x` does. It declined before, and `run()` used
+  the interpreter. `x + 1/0` still declines (CE-5506).
+- **In the mode `complex`, a user function can return a point with a complex
+  coordinate**, such as `A(p) = (1, arccos(2 p.z - 1))`. It declined when the
+  function had no stated result type (CE-5506).
+- **A surplus operand is an error for `Expand`, `ExpandAll`,
+  `PiecewiseExpand`, `Together`, `Distribute`, `Factor`, `Simplify`, `Pipe`,
+  `Hold` and `Declare`** (CE-5538). The operand was marked as an error in the
+  call, but `evaluate()` did not give that error: `PiecewiseExpand(Abs(x), x > 0)` gave the
+  same value as `PiecewiseExpand(Abs(x))`, and `Declare` with too many operands
+  declared the variable. These calls now evaluate to the `unexpected-argument`
+  error, as `Sin(x, 1)` does. To use an assumption with `PiecewiseExpand`, call
+  `ce.assume()`.
+
+- **An index before a comma and an interval is read as an index.**
+  `v[1]x, y\in[0,1]` took the `]` of `v[1]` as the start of an open interval.
+- **`N()` of a tower of powers returns at once.** `9^{9^{9^9}}` ran for 7 s, past any
+  time limit, and gave an `internal-error`. It now gives `+oo`, and `9^{-9^{9^9}}` gives
+  `0`. `(-9)^{9^{9^9}}` threw a `SyntaxError` and now stays a power, because its sign is
+  not known (#739).
+- **Nested delimiters that do not close no longer take exponential time to
+  parse.** `\sin(\sin(…(x+)…))` 10 levels deep ran for more than 25 s, and a run
+  of `|`, unclosed `\left|`, and nested `[`, `\ln(` or `\sum…(` had the same
+  problem. So did valid nested bars, as in `|x-|y-|z-1|||`. They now take a few
+  milliseconds, with the same result as before (#738).
+- **A large power of a fraction is computed quickly.** `(100001/100000)^{14000}` took
+  seconds and now takes a few milliseconds. As a result,
+  `nLimit(n => a*(1 + 1/n)^n, oo)`, where `a` has no value, no longer runs for more than
+  30 s past its time limit: it stays as it is, at once.
+- **`solve` finds the roots of more products and polynomials.**
+  `(\sqrt{x}-2)x(x^{1/3}+2) = 0` gave no result after 10 s and now gives `-8`, `0` and
+  `4`. With `a := 1`, `(a-1)x^2+x-2 = 0` gave no result and now gives `[2]`. For a real
+  `x`, `x^4+3x^2+2 = 0` now gives `[]`, because it has no real root.
+- **`solve` gives all the roots of an equation written as a product or a power of
+  factors.** `\pi(x-6)^5 = 0` was not solved and now gives `[6]`; for a real `x`,
+  `(x^2+1)^2(x^2+2) = 0` now gives `[]` (#736).
+- **`solve` reads a coefficient whose assigned value is 0.** With `a := 0`,
+  `ax^2 + x - 2 = 0` gave `[]` and now gives `[2]`. An equation that is true for
+  every `x`, as `a(x - 1)^2 = 0`, now gives `null` (#735).
+- **`Solve` gives every root of a polynomial with repeated factors**, each once.
+  `(x-1)^40(x-2)^40 = 0` gave `null` and now gives `[1, 2]` (#733).
+- **Limits at infinity of a product with a factor that tends to 0 are correct.**
+  `x(π/2 − arctan x)²` gave `+∞` and is `0`; `x²·tan(1/x)²` gave `+∞` and is `1`.
+  `x(π/2 − arctan x)` and `arctan(x)^x` now have their limits, `1` and `+∞`. Some
+  limits that rested on a guess, as `x(π/2 − arctan(ln x))²`, stay unevaluated (#728).
+- **`simplify` keeps the value of an exponential of the logarithm of a negative
+  number.** `e^(ln(-8)/3)` was `-2`; its value is `1 + 1.73i`. For a base known not
+  to be positive, `e^(b ln a)` becomes `a^b` only when `b` is an integer or a
+  rational with an even denominator (#734).
+- **The engine works normally after a stack overflow.** After one, solving
+  `x + 1 = foo(1)` gave `-1 + foo(1)` in place of no roots (#732).
+- **A residue is no longer read from a series that is too short.** The residue of
+  `(tan x − x)/(x⁴ sin² x)` at 0 was `1/9` and is `11/45` (#731).
+- **`simplify` of an odd root of a negative value with no minus sign no longer
+  overflows the stack**, as in `(x + 1)·root(3)(sin(4))` (#730).
+- **`solve` returns every complex root of `x^n = c` with its imaginary part.**
+  `x^4 = -8` gave numbers that are not roots, and `x^8 = 8` missed some.
+  `simplify` dropped the imaginary part of a factor such as `√2 + i√2` (#729).
+- **A limit at infinity of a difference of square roots is found faster.** The
+  limit of `√(x² + x) − x` took 0.76 s and takes 0.13 s. The values do not change (#727).
+- **`Solve` finds the root of a power whose exponent is a fraction written as an
+  expression.** `x^{-1/3} = 2` and `\frac{1}{x^{1/5}} = 2` gave no result since
+  0.216.0 and now give `1/8` and `1/32` (#726).
+- `evaluateAt(make(), 1, 3)` now calls `make` once and uses its function
+  at both bounds. The one-point form also evaluates the function first.
+- A deferred branch keeps the bindings of the call that created it.
+  A rule matches names before reading the remaining variables.
+- A pattern capture keeps the caller's meaning of an unresolved function
+  name, even inside a function that defines the same name (CE-4160).
+- Negating a product with coefficient `-1.0` leaves the remaining factor
+  on its own. `-(1.5x - 2.5x) === x` now gives `True` (CE-4126).
+
+- **The derivative of a quotient with a constant denominator is shorter.** The
+  derivative of `(sin(x) + x^2) / (pi + pi^3)` is `(2x + cos(x)) / (pi + pi^3)`. The
+  denominator was squared and multiplied into each term, and a longer second derivative
+  could then be too large to compile (CE-5522).
+
+## 0.239.1 _2026-12-29_
+
+### Behavior Changes
+
+- **A set operation waits while an unknown can change its answer.** With no value for
+  `c`, `Length({c, 3})`, `Count({c, 3})`, `Intersection({c, 7}, {3, 7})`,
+  `SetMinus({c, 7}, {3})`, `SymmetricDifference({c, 7}, {3})`, `Counts([c, 3])` and
+  `GroupBy([c, 3], k => k)` stay unevaluated. They read `c` as an element different
+  from 3, and that answer stayed wrong after `c = 3`. A set of symbols with no value,
+  as in `Intersection({a, b}, {b, d})`, stays unevaluated too: name the elements with
+  strings, `{"a", "b"}` (CE-5498).
+
+### Resolved Issues
+
+- **A recursion that builds a list is no longer limited by the stack.** A function
+  such as `F(n) = {n = D-1: [p(n)], join([p(n)], F(n+1))}` runs as a loop in compiled
+  JavaScript: a list of 10,000 points gave "Maximum call stack size exceeded". In the
+  interpreter, it now runs as a loop also when its parameter has a type: with `n: real`,
+  300 elements gave "Recursion limit exceeded" (CE-5504).
+- In the compile mode `complex`, a function declared to return `list<number>` or
+  `list<tuple<number, number>>` compiles when an element can be complex, as in
+  `[(sqrt(n), 1)]` (CE-5504).
+- **An integral whose integrand calls a chain of functions compiles quickly again.**
+  When the functions were declared with the result type `unknown`, the compile time was
+  multiplied by about 10 with each function of the chain: 40 seconds for five
+  functions, now 20 ms. This was a regression of 0.239.0 (CE-5516).
+
+## 0.239.0 _2026-12-29_
+
+### Behavior Changes
+
 - **One rule for the operators that take a function.** `D`, `Integrate`, `Limit`,
   `Series`, `Solve`, `NSolve`, `JacobianMatrix`, `NIntegrate`, `NLimit`, `ND`,
   `Map` and the other operators with a callback now read their first operand in
@@ -310,18 +520,9 @@
 
 ### Resolved Issues
 
-- **Logarithms keep their principal value.** With a negative or declared
-  complex base `b`, simplifying `log_b(b^3)` no longer gives `3`. The same
-  guard applies to powers in products and quotients. Splitting
-  `ln(e^x/y)` or `log_b(b^x/y)` now requires a known non-negative denominator.
-- **Negating a machine float keeps the argument of a negative real at π.**
-  A LaTeX round trip of `(-0.5)^i` now preserves its magnitude of `exp(-π)`.
-- **Derivatives of `FresnelS`, `FresnelC`, `SinIntegral` and `CosIntegral`**
-  use radians inside their formulas even when the angular unit is degrees,
-  gradians or turns.
-- **Calculus on the negative real axis.** The derivatives of `arcosh(x)`
-  and `arsech(x)` and the antiderivatives of `arsech(x)` and
-  `1/(x sqrt(x² − 1))` now follow the principal values for `x < −1`.
+- **`nIntegrate(f, a, b)` of a function with a long loop is fast.** The check for a
+  pole computed a formula with one more term at each step of the loop. With 400
+  steps, it took about 10 seconds.
 
 - **CE-5447: the numeric value of a double integral that overflows no longer runs
   for minutes.** `N()` of the integral of `e^(x - y)` over `0 < y < x` gives `+oo`

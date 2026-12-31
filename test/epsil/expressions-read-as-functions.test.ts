@@ -1,11 +1,10 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { compile } from '../../src/compute-engine/compilation/compile-expression';
-import { isFunction } from '../../src/compute-engine/boxed-expression/type-guards';
-import { executeEpsil } from '../../src/epsil';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { compile } from '../../src/compute-engine/compilation/compile-expression.js';
+import { isFunction } from '../../src/compute-engine/boxed-expression/type-guards.js';
+import { executeEpsil } from '../../src/epsil.js';
 
-// docs/SCOPING-MODEL.md, "Operators that expect a function". An expression with no
-// named variable is read as a function: it is held, and its parameters are the names
-// written in it, whether or not they have a value.
+// SCOPING-MODEL.md, "Operators that expect a function". The caller
+// supplies a function value or names the variable of a formula.
 
 type Case = [source: string, value: string];
 
@@ -26,61 +25,54 @@ function errorOf(source: string): string {
   return `${value.toString()} ${JSON.stringify(diagnostics)}`;
 }
 
-describe('An expression with no named variable is a function', () => {
+describe('A callback is a function value', () => {
+  test.each([
+    'map(x^2, [1, 2])',
+    'let x = 7\nmap(x^2, [1, 2])',
+    'D(x^2)',
+    'integrate(x^2, 0, 1)',
+    'nIntegrate(x^2, 0, 1)',
+    'solve(x^2 - 1)',
+  ])('rejects a formula without a named variable: %s', (source) => {
+    expect(errorOf(source)).toMatch(/incompatible-type.*function/);
+    expect(executeEpsil(new ComputeEngine(), source, { mode: 'compile-only' }).value.toString()).toMatch(/compile-declined/);
+  });
+
   check([
-    ['D(x^2)', '(x) => 2x'],
-    ['D(x^2)(3)', '6'],
-    ['D(D(x^3))(2)', '12'],
-    ['integrate(x^2)', '(x) => 1/3 * x^3'],
-    ['integrate(x^2, 0, 1)', '1/3'],
-    ['integrate(x^2, (0, 1))', '1/3'],
-    ['integrate(x^2, 0, a)', '1/3 * a^3'],
-    ['limit(sin(x)/x, 0)', '1'],
-    ['series(sin(x))', '(x) => x - 1/6 * x^3 + 1/120 * x^5 + BigO(x^7)'],
-    ['solve(x^2 - 1)', '[1,-1]'],
-    ['solve(x^2 == 4)', '[2,-2]'],
-    ['nIntegrate(x^2, 0, 1)', '0.3333333333333333'],
-    ['nLimit((x^2 - 1)/(x - 1), 1)', '2'],
-    ['x^2 |> D', '(x) => 2x'],
-    ['x^2 |> limit(2)', '4'],
-    // The bounds are not the function, so the pipe gives it.
-    ['x^2 |> integrate((x, 0, 1))', '1/3'],
-    ['x^2 |> integrate(0, 1)', '1/3'],
-    ['5 |> integrate(x^2)', '125/3'],
+    ['make(k) = t => k*t\nmap(make(3), [1,2])', '[3,6]'],
+    ['make(k) = t => k*t\nD(make(3))(2)', '3'],
+    ['make(k) = t => k*t\nintegrate(make(3), 0, 2)', '6'],
+    ['map(f,[1,2])', '[f(1),f(2)]'],
+    ['D(x^2,x)', '2x'],
+    ['integrate(x^2,(x,0,1))', '1/3'],
   ]);
 });
 
-describe('A name with a value is a parameter too', () => {
+describe('Explicit parameters are local even when the caller assigned the name', () => {
   check([
-    ['let x = 7\nmap(x^2, [1, 2])', '[1,4]'],
-    ['let x = 7\n[1, 2] |> x + 1', '[2,3]'],
-    ['let x = 7\nD(x^2)', '(x) => 2x'],
-    ['let x = 7\nintegrate(x^2, 0, 1)', '1/3'],
-    ['let x = 7\nlimit(x^2, 3)', '9'],
-    ['let x = 7\nsolve(x^2 - 1)', '[1,-1]'],
-    ['let x = 7\nnIntegrate(x^2, 0, 1)', '0.3333333333333333'],
-    ['let y = 2\njacobianMatrix([x*y, x + y])', '[[y,x],[1,1]]'],
+    ['let x = 7\nmap(x => x^2, [1, 2])', '[1,4]'],
+    ['let x = 7\nD(x => x^2)(3)', '6'],
+    ['let x = 7\nlimit(x => x^2, 3)', '9'],
+    ['let x = 7\nsolve(x => x^2 - 1)', '[1,-1]'],
+    ['let x = 7\nnIntegrate(x => x^2, 0, 1)', '0.3333333333333333'],
+    ['integrate(x => x^2, (0, 1))', '1/3'],
+    ['integrate(x => x^2, 0, a)', '1/3 * a^3'],
+    ['series(x => sin(x))', '(x) => x - 1/6 * x^3 + 1/120 * x^5 + BigO(x^7)'],
+    ['(x => x^2) |> D', '(x) => 2x'],
+    ['x^2 |> integrate((x, 0, 1))', '1/3'],
+    ['(x => x^2) |> integrate(0, 1)', '1/3'],
+    ['5 |> integrate(x => x^2)', '125/3'],
+    ['function f(t) { 2*t }\nintegrate(x => f(x), 0, 1)', '1'],
+    ['integrate(x => sum(k*x, (k, 1, 3)), 0, 1)', '3'],
   ]);
 
-  it('also when the host gave it the value', () => {
+  it('also when the host supplied the value', async () => {
     const ce = new ComputeEngine();
     ce.assign('x', 7);
-    expect(
-      ce
-        .function('D', [ce.parse('x^2')])
-        .evaluate()
-        .toString()
-    ).toBe('(x) => 2x');
+    const derivative = ce.function('D', [ce.parse('x^2')]);
+    expect(derivative.isValid).toBe(false);
+    expect((await derivative.evaluateAsync()).isValid).toBe(false);
   });
-});
-
-describe('Names that are not parameters', () => {
-  check([
-    ['D(pi*x)', '(x) => pi'],
-    ['const c = 3\nintegrate(c*x, 0, 2)', '6'],
-    ['function f(t) { 2*t }\nintegrate(f(x), 0, 1)', '1'],
-    ['integrate(sum(k*x, (k, 1, 3)), 0, 1)', '3'],
-  ]);
 });
 
 describe('A slot is the parameter of the function', () => {
@@ -98,10 +90,10 @@ describe('A slot is the parameter of the function', () => {
 
 describe('An element or a field of a name', () => {
   check([
-    ['map(x[1], [(1, 2), (3, 4)])', '[1,3]'],
-    ['[(1, 2), (3, 4)] |> map(x[2])', '[2,4]'],
-    ['map(p.x, [{x: 1}, {x: 3}])', '[1,3]'],
-    ['let x = [7, 8]\nmap(x[1], [(1, 2), (3, 4)])', '[1,3]'],
+    ['map(x => x[1], [(1, 2), (3, 4)])', '[1,3]'],
+    ['[(1, 2), (3, 4)] |> map(x => x[2])', '[2,4]'],
+    ['map(p => p.x, [{x: 1}, {x: 3}])', '[1,3]'],
+    ['let x = [7, 8]\nmap(x => x[1], [(1, 2), (3, 4)])', '[1,3]'],
     // An element that is a function is that function.
     ['let fs = [t => t^2]\nmap(fs[1], [2, 3])', '[4,9]'],
     ['function g(o) { map(o.f, [2, 3]) }\ng({f: t => t^2})', '[4,9]'],
@@ -110,13 +102,13 @@ describe('An element or a field of a name', () => {
 
 describe('A place that also takes a value', () => {
   check([
-    // A condition on a name is a function, and any other operand a value.
-    ['count([1, 2, 3], x > 1)', '2'],
-    ['let x = 2\ncount([1, 2, 3], x > 1)', '2'],
+    // A predicate is a function. A boolean is a value to match.
+    ['count([1, 2, 3], x => x > 1)', '2'],
+    ['let x = 2\ncount([true, false], x > 1)', '1'],
     ['let x = 2\ncount([1, 2, 2], x)', '2'],
     ['let b = [true, false]\ncount(b, b[1])', '1'],
     ['let k = 1\npartition([1, 2, 3, 4], k + 1)', '[[1,2],[3,4]]'],
-    ['let x = 1\npartition([1, 2, 3, 4], x > 2)', '[[3,4],[1,2]]'],
+    ['let x = 1\npartition([1, 2, 3, 4], x => x > 2)', '[[3,4],[1,2]]'],
     [
       'let r = Rule(x, 3)\nfunction s() -> expression<Rule> | function { r }\nx^2 |> s()',
       '9',
@@ -313,11 +305,13 @@ describe('The derivative of the smallest or the largest of several numbers', () 
   ]);
 });
 
-describe('Another number of names', () => {
+describe('A formula requires a named variable', () => {
   it.each([
     'map(k*x, [1, 2])',
+    'map(evaluate(k)*x, [1, 2])',
+    'filter([1, 2], x > k)',
+    'sort([1, 2], -k*x)',
     'D(k*x)',
-    'integrate(k*x)',
     'integrate(k*x, 0, 1)',
     'limit(k*x, 0)',
     'series(k*x)',
@@ -326,34 +320,17 @@ describe('Another number of names', () => {
     'nIntegrate(k*x, 0, 1)',
     'nLimit(k*x, 0)',
     'nd(k*x, 0)',
+    'jacobianMatrix(x^2*y)',
+    'fold(a+b, 0, [1, 2, 3])',
     '[1, 2] |> k*x',
-  ])('%s is an error that names k and x', (call) => {
-    for (const source of [call, `let k = 2\n${call}`]) {
-      const error = errorOf(source);
-      expect(error).toMatch(/callback-arity/);
-      expect(error).toMatch(/has 2 names: `k`, `x`\. Write the function/);
-    }
-  });
-
-  it('is an error for the parameter of a function that holds the call', () => {
-    expect(errorOf('function g(a) { D(a*x) }\ng(2)')).toMatch(
-      /has 2 names: `a`, `x`/
-    );
-  });
-
-  it('says how to name the variable', () => {
-    expect(errorOf('integrate(k*x, 0, 1)')).toMatch(
-      /`integrate\(k \* x, \(x, a, b\)\)`/
-    );
-  });
-
-  it('is a type error for a constant', () => {
-    expect(errorOf('integrate(5, 0, 1)')).toMatch(/incompatible-type/);
+  ])('a value of k cannot turn %s into a function', (call) => {
+    for (const source of [call, `let k = 2\n${call}`])
+      expect(errorOf(source)).toContain('incompatible-type');
   });
 
   check([
-    ['jacobianMatrix(x^2*y)', '[2x * y,x^2]'],
-    ['fold(a + b, 0, [1, 2, 3])', '6'],
+    ['jacobianMatrix(x^2*y, [x,y])', '[2x * y,x^2]'],
+    ['fold((a,b) => a + b, 0, [1, 2, 3])', '6'],
   ]);
 });
 
@@ -388,18 +365,17 @@ describe('A name alone is the name of a function', () => {
   });
 });
 
-describe('evaluate(e) is replaced by its value first', () => {
+describe('An explicit parameter leaves the other names in scope', () => {
   check([
-    ['let k = 2\nmap(evaluate(k)*x, [1, 2])', '[2,4]'],
-    ['let k = 2\nsort([1, 3, 2], -evaluate(k)*x)', '[3,2,1]'],
-    ['let k = 2\nfilter([1, 3, 2], x > evaluate(k))', '[3]'],
-    ['let k = 2\n5 |> evaluate(k)*x', '10'],
-    ['let k = 2\nD(evaluate(k)*x)', '(x) => 2'],
-    ['let k = 2\nintegrate(evaluate(k)*x, 0, 1)', '1'],
-    ['let k = 2\nlimit(evaluate(k)*x, 3)', '6'],
-    ['let k = 2\nsolve(evaluate(k)*x == 4)', '[2]'],
-    ['let k = 2\njacobianMatrix(evaluate(k)*x*y)', '[2y,2x]'],
-    ['let G = x\nnIntegrate(evaluate(2*G), 0, 1)', '1'],
+    ['let k = 2\nmap(x => k*x, [1, 2])', '[2,4]'],
+    ['let k = 2\nsort([1, 3, 2], x => -k*x)', '[3,2,1]'],
+    ['let k = 2\nfilter([1, 3, 2], x => x > k)', '[3]'],
+    ['let k = 2\n5 |> (x => k*x)', '10'],
+    ['let k = 2\nD(x => k*x)', '(x) => 2'],
+    ['let k = 2\nintegrate(x => k*x, 0, 1)', '1'],
+    ['let k = 2\nlimit(x => k*x, 3)', '6'],
+    ['let k = 2\nsolve(x => k*x == 4)', '[2]'],
+    ['let k = 2\njacobianMatrix(k*x*y, [x,y])', '[2y,2x]'],
   ]);
 });
 
@@ -428,16 +404,14 @@ describe('A named variable of a numerical operator', () => {
     ['function f(t) { t }\nnLimit(f, 0, 1)', '0'],
     ['let G = x^2\nround(findRoot(G - 4, (x, 1)).parameters["x"])', '2'],
     ['let x = 9\nround(findRoot(x^2 - 4, (x, 1)).parameters["x"])', '2'],
+    ['round(100*findRoot(x => x^2 - 2, x).parameters["x"])', '141'],
+    ['round(100*findRoot(t => t^2 - 2, x).parameters["x"])', '141'],
   ]);
-
-  it('is an error with a function', () => {
-    expect(errorOf('findRoot(x => x^2 - 2, x)')).toMatch(/unexpected-argument/);
-  });
 });
 
 describe('LaTeX', () => {
   it.each([
-    ['\\int_0^1 x^2', '1/3'],
+    ['\\int_0^1 x^2\\,dx', '1/3'],
     ['\\int_0^1 kx\\,dx', '1'],
     ['\\lim_{x\\to 0} \\frac{\\sin(kx)}{x}', '2'],
     ['\\frac{d}{dx} kx^2', '4x'],
@@ -448,8 +422,8 @@ describe('LaTeX', () => {
     expect(ce.parse(latex).evaluate().toString()).toBe(value);
   });
 
-  it('refuses an integral of two names with no differential', () => {
-    const e = new ComputeEngine().parse('\\int_0^1 kx');
+  it.each(['x^2', 'kx'])('refuses %s with no differential', (formula) => {
+    const e = new ComputeEngine().parse('\\int_0^1 ' + formula);
     expect(e.isValid).toBe(false);
   });
 });
@@ -517,15 +491,15 @@ describe('The name of a parameter that holds a function does not change the resu
 
 describe('Compiled code gives the same value', () => {
   it.each([
-    ['', 'integrate(x^2, 0, u)', 1.125],
-    ['let x = 7', 'integrate(x^2, 0, u)', 1.125],
+    ['', 'integrate(x => x^2, 0, u)', 1.125],
+    ['let x = 7', 'integrate(x => x^2, 0, u)', 1.125],
     ['let k = 2', 'integrate(k*x, (x, 0, u))', 2.25],
     ['let G = x^2', 'integrate(G, (x, 0, u))', 1.125],
-    ['', 'nIntegrate(x^2, 0, u)', 1.125],
+    ['', 'nIntegrate(x => x^2, 0, u)', 1.125],
     ['let k = 2', 'nIntegrate(k*x, (x, 0, u))', 2.25],
     ['', 'nd(u*x^3, x, 2)', 18],
     ['let k = 2', 'D(k*u^2, u)', 6],
-    ['', 'D(x^2)(u)', 3],
+    ['', 'D(x => x^2)(u)', 3],
   ])('%s: %s', (setup, body, value) => {
     expect(compiledValue(setup, body)).toBeCloseTo(value, 8);
   });

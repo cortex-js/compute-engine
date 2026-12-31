@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 
 // The bounds of a `Limits` clause (the collection of an `Element` clause) of
 // a `Sum`, `Product` or `Integrate` are read in the scope that encloses the
@@ -452,40 +452,24 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
     }
   });
 
-  test('a constant after the formula is the point', () => {
-    // The canonical form reads `Limit(c·x, c, 1)` as the limit at the point
-    // `c` from above, so `c` is replaced in the formula and in the point.
-    for (const form of ['raw', 'structural'] as const) {
-      const engine = new ComputeEngine();
-      engine.declare('c', { type: 'real', isConstant: true, value: 2 });
-      const e = engine.expr(['Limit', ['Multiply', 'c', 'x'], 'c', 1], {
-        form,
-      });
-      expect(e.subs({ c: 5 }).json).toEqual([
-        'Limit',
-        ['Multiply', 5, 'x'],
-        5,
-        1,
-      ]);
+  test.each(['raw', 'structural'] as const)(
+    'a constant can name the variable of a %s formula or the point of a function',
+    (form) => {
+      const ce = new ComputeEngine();
+      const formula = ce.expr(['Limit', ['Power', 'Pi', 2], 'Pi', 2], { form });
+      const fn = ce.expr(['Limit', 'Cos', 'Pi', 1], { form });
+      expect(formula.subs({ Pi: 5 }).json).toEqual(formula.json);
+      expect(fn.subs({ Pi: 5 }).json).toEqual(['Limit', 'Cos', 5, 1]);
     }
-  });
+  );
 
-  test('a structural limit keeps the constant it was boxed with', () => {
-    // The symbol `c` of the structural node is the constant, also when a
-    // later scope declares a variable of the same name.
+  test('a structural limit keeps its constant point through shadowing', () => {
     const engine = new ComputeEngine();
     engine.declare('c', { type: 'real', isConstant: true, value: 2 });
-    const e = engine.expr(['Limit', ['Multiply', 'c', 'x'], 'c', 1], {
-      form: 'structural',
-    });
+    const e = engine.expr(['Limit', 'Cos', 'c', 1], { form: 'structural' });
     engine.pushScope();
     engine.declare('c', 'real');
-    expect(e.subs({ c: 5 }).json).toEqual([
-      'Limit',
-      ['Multiply', 5, 'x'],
-      5,
-      1,
-    ]);
+    expect(e.subs({ c: 5 }).json).toEqual(['Limit', 'Cos', 5, 1]);
     engine.popScope();
   });
 
@@ -506,96 +490,39 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
   });
 });
 
-describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', () => {
-  // `Limit(f, a)`, `NLimit(f, a)`, `ND(f, a)` and `NIntegrate(f, a, b)` write
-  // no variable: the name of the formula is the parameter, in each form, and in
-  // the formula only.
+describe('Function operands bind only their declared parameters', () => {
   const forms = ['raw', 'structural', 'canonical'] as const;
-  const sinc: any = ['Divide', ['Sin', 'y'], 'y'];
 
-  // Each form has the free variables `free`, and the value `value` (a
-  // number, compared at a tolerance) after the substitution `sub`.
-  const check = (
-    json: any,
-    sub: Record<string, any>,
-    free: string[],
-    value: number
-  ) => {
+  test.each([
+    ['Limit', 0],
+    ['Limit', 0, 1],
+    ['ND', 1],
+    ['NLimit', 0],
+    ['NIntegrate', 0, 1],
+    ['Integrate', ['Limits', 'Nothing', 0, 1]],
+  ])('%s keeps a free name free and protects an explicit parameter', (head, ...args) => {
+    for (const form of ['raw', 'structural'] as const) {
+      const ce = new ComputeEngine();
+      const body = ['Power', 'y', 2];
+      const call = (operand: unknown) =>
+        ce.expr([head, operand, ...args] as never, { form });
+      const formula = call(body);
+      expect(formula.freeVariables).toEqual(['y']);
+      expect(formula.subs({ y: 3 }).json[1]).toEqual(['Power', 3, 2]);
+      const callback = call(['Function', body, 'y']);
+      expect(callback.freeVariables).toEqual([]);
+      expect(callback.subs({ y: 3 }).isSame(callback)).toBe(true);
+    }
+  });
+
+  test('a point reads the enclosing value of a parameter name', () => {
     for (const form of forms) {
-      const engine = new ComputeEngine();
-      const e = engine.expr(json, { form });
-      expect(e.freeVariables).toEqual(free);
-      expect(e.subs(sub).evaluate().N().re).toBeCloseTo(value, 6);
-    }
-  };
-
-  test('Limit(f, a): subs() keeps the variable', () => {
-    check(['Limit', sinc, 0], { y: 3 }, [], 1);
-  });
-
-  test('Limit(f, a, direction): subs() keeps the variable', () => {
-    check(['Limit', sinc, 0, 1], { y: 3 }, [], 1);
-  });
-
-  test('NLimit(f, a): subs() keeps the variable', () => {
-    check(['NLimit', sinc, 0], { y: 3 }, [], 1);
-  });
-
-  test('ND(f, a): subs() keeps the variable', () => {
-    check(['ND', ['Power', 'y', 2], 1], { y: 3 }, [], 2);
-  });
-
-  test('NIntegrate(f, a, b): subs() keeps the variable', () => {
-    check(['NIntegrate', ['Power', 'y', 2], 0, 1], { y: 3 }, [], 1 / 3);
-  });
-
-  test('a formula with two names is an error', () => {
-    for (const json of [
-      ['NIntegrate', ['Multiply', 'x', 'b'], 0, 1],
-      ['Limit', ['Multiply', 'x', 'b'], 2],
-      ['Limit', ['Delimiter', ['Multiply', 'x', 'b']], 2],
-      ['Limit', ['Multiply', 'x', 'b'], ['To', 2, 1]],
-      ['ND', ['Multiply', 'x', 'b'], 1],
-    ] as any[])
-      for (const form of forms) {
-        const value = new ComputeEngine().expr(json, { form }).evaluate();
-        expect(value.toString()).toContain('callback-arity');
-      }
-  });
-
-  test('the point reads the enclosing variable of the same name', () => {
-    // `Limit(y^2, y)`: the parameter `y` is bound in the formula, and the
-    // point `y` is free.
-    for (const form of ['raw', 'structural'] as const) {
-      const e = new ComputeEngine().expr(['Limit', ['Power', 'y', 2], 'y'], {
-        form,
-      });
-      expect(e.freeVariables).toEqual(['y']);
-      expect(e.subs({ y: 3 }).json).toEqual(['Limit', ['Power', 'y', 2], 3]);
-    }
-  });
-
-  test('a constant after the formula is the point', () => {
-    // `Limit(1/x, Pi, 1)` is the limit at π from above: `x` is bound.
-    for (const form of ['raw', 'structural'] as const) {
       const e = new ComputeEngine().expr(
-        ['Limit', ['Divide', 1, 'x'], 'Pi', 1],
+        ['Limit', ['Function', ['Power', 'y', 2], 'y'], 'y'],
         { form }
       );
-      expect(e.freeVariables).toEqual([]);
-      expect(e.subs({ x: 3 }).json).toEqual([
-        'Limit',
-        ['Divide', 1, 'x'],
-        'Pi',
-        1,
-      ]);
-    }
-  });
-
-  test('an implicit limit reads a lone name before binding', () => {
-    for (const form of forms) {
-      const e = new ComputeEngine().expr(['Limit', 'y', 0], { form });
       expect(e.freeVariables).toEqual(['y']);
+      expect(e.subs({ y: 3 }).evaluate().json).toBe(9);
     }
   });
 
@@ -604,11 +531,6 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
       forms.map(
         (form) => new ComputeEngine().expr(json, { form }).freeVariables
       );
-    expect(free(['Limit', ['Delimiter', ['Power', 'y', 2]], 0])).toEqual([
-      [],
-      [],
-      [],
-    ]);
     // A parenthesized literal names its own parameter.
     expect(
       free([
@@ -638,17 +560,6 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
     }
   });
 
-  test('a To point with no variable is the point of the implicit form', () => {
-    // `To(2, 1)` names no variable.
-    for (const form of forms) {
-      const e = new ComputeEngine().expr(
-        ['Limit', ['Power', 'y', 2], ['To', 2, 1]],
-        { form }
-      );
-      expect(e.freeVariables).toEqual([]);
-    }
-  });
-
   test('a user function named ND binds nothing', () => {
     for (const form of ['raw', 'structural'] as const) {
       const engine = new ComputeEngine();
@@ -667,7 +578,7 @@ describe('RAW IMPLICIT INTEGRAL: LIMITS THAT NAME NO VARIABLE', () => {
     // ∫₀¹ ∫₀² y·w
     const e = raw([
       'Integrate',
-      ['Multiply', 'y', 'w'],
+      ['Function', ['Multiply', 'y', 'w'], 'w', 'y'],
       ['Limits', 'Nothing', 0, 1],
       ['Limits', 'Nothing', 0, 2],
     ]);
@@ -677,7 +588,7 @@ describe('RAW IMPLICIT INTEGRAL: LIMITS THAT NAME NO VARIABLE', () => {
   test('a bound that reads the name of a parameter reads the enclosing value', () => {
     const e = raw([
       'Integrate',
-      ['Multiply', 'x', 'y'],
+      ['Function', ['Multiply', 'x', 'y'], 'x', 'y'],
       ['Limits', 'Nothing', 0, 1],
       ['Limits', 'Nothing', 0, 'x'],
     ]).subs({ x: 2 });

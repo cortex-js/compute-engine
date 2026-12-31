@@ -101,7 +101,11 @@ import {
   walksAsynchronously,
 } from './async-only-descendants.js';
 import { callbackSlots } from './callback-slots.js';
-import { equivalentChains, scopeActivation } from './ambient-chain.js';
+import {
+  equivalentChains,
+  isClosedSymbol,
+  scopeActivation,
+} from './ambient-chain.js';
 import {
   callResultType,
   openArgumentCallType,
@@ -380,7 +384,6 @@ import {
   isUnorderedSet,
   integerRangeElements,
   kindValueIsNaN,
-  isNaNPointValue,
   isFreeName,
   isFreeCallHead,
   freeBinding,
@@ -420,6 +423,7 @@ import {
 import {
   armHasValueParam,
   exceedsSurplusArity,
+  maxOperandCount,
   instantiateArms,
   type OverloadResolution,
   overloadArms,
@@ -479,7 +483,6 @@ import {
   cannotHoldAList,
   couldMatch,
   isSubtype,
-  provablyAdmits,
   provablyDisjoint,
   resolveTypeReference,
   tensorOf,
@@ -509,7 +512,6 @@ import {
   codomainMarkerType,
   stripMissingFromType,
   collectionElementType,
-  isPointElementType,
   resolveTypeAlias,
   topTypeBesideAbsence,
   openDepthScalarArms,
@@ -690,6 +692,7 @@ import {
 import {
   apply,
   callableApplication,
+  closedSymbol,
   capturedValueMismatchNow,
   exactArgumentSources,
   freeNamesForSubs,
@@ -3510,22 +3513,14 @@ export class BoxedFunction
           if (call instanceof BoxedFunction) call._keepFunctionValueOf(this);
           return call;
         }
-        // The structural form of a call whose head is a free name of a file
-        // module keeps the home of its head (`_memoizedStructural()`): its
-        // canonical form is that call of the module again, as the boxing of
-        // `["Apply", ["Module", name, id], …]` makes it.
+        // A structural call keeps its free head's home. Each operand
+        // keeps its own bindings, even if it came from another scope.
         const home = this._freeHeadScope;
-        if (
-          home !== undefined &&
-          moduleOfName(this._operator, undefined, home) !== undefined
-        ) {
-          const call = this.engine._moduleCall(
-            this._operator,
-            ops,
-            home,
-            options
+        if (home !== undefined) {
+          const args = ops.map((op) => op.canonical);
+          return this.engine._inScope(home, () =>
+            this.engine.function(this._operator, args, options)
           );
-          if (call !== undefined) return call;
         }
         const def = this._def;
         if (
@@ -3656,25 +3651,18 @@ export class BoxedFunction
           KEPT_BINDINGS.set(structural, def);
         if (structural instanceof BoxedFunction)
           structural._keepFunctionValueOf(this, true);
-        // The structural form of a call whose head is a free name of a file
-        // module (`u(x)` in a module that does not define `u`) keeps the
-        // module scope as the home of its head. It is boxed by its name in
-        // the current scope, which gives it no home, or binds it to a
-        // function of the reader of the same name. Without the home, the
-        // MathJSON of a node that holds the call (`[q, 1]`), which writes the
-        // structural forms of its operands, wrote a bare head, and that head
-        // read the reader's binding when the MathJSON was boxed again.
-        const home = this._freeHeadScope;
+        // Matching and rebuilding must resolve an unknown call where it
+        // was written, even when the reader has a definition of that name.
         if (
           structural !== this &&
           def === undefined &&
-          home !== undefined &&
+          this._freeHeadScope !== undefined &&
           structural instanceof BoxedFunction &&
-          structural._operator === this._operator &&
-          moduleOfName(this._operator, undefined, home) !== undefined
+          structural._operator === this._operator
         ) {
           structural._def = undefined;
-          structural._freeHeadScope = home;
+          structural._freeHeadScope = this._freeHeadScope;
+          structural._freeHeadEnv = this._freeHeadEnv;
         }
         return structural;
       },
@@ -10453,7 +10441,8 @@ export class BoxedFunction
    *   deliberately NOT an application: it stays inert until rung 3, which is
    *   also what keeps `x |> f` ≡ `f(x)` for every callee.
    * - **Observers** (`inspectsErrors`): the handler runs — `Match` decides on
-   *   an error subject, `Type`/`IsError` report on it.
+   *   an error subject, `Type`/`IsError` report on it. The error of a
+   *   surplus operand, past the declared ones, bubbles.
    * - **Rung 3, every other operator**: bubble as well (`err + 1` → err,
    *   `Sin(err)` → err) — error is the absorbing element of strict evaluation,
    *   and the bubbled value carries a breadcrumb of the frames it passed
@@ -10508,7 +10497,13 @@ export class BoxedFunction
       if (err !== undefined) return err;
     }
 
-    if (isOperatorDef(def) && def.operator.inspectsErrors) return undefined;
+    // An observer inspects the errors of its declared operands. A surplus
+    // operand is not one of them, and the handler does not read it: its error
+    // is the value of the call, as for any other operator.
+    if (isOperatorDef(def) && def.operator.inspectsErrors)
+      return this._firstOperandError(
+        maxOperandCount(def.operator.signature.type)
+      );
 
     // Rung 4: an operator that SELECTS among its operands propagates only
     // what it demands, so absorption is DEFERRED past its handler rather
@@ -10710,10 +10705,11 @@ export class BoxedFunction
     return defersErrorAbsorption(this);
   }
 
-  /** The error carried by the first operand that is — or embeds — one, with
-   * this node pushed onto its breadcrumb (§2a). */
-  private _firstOperandError(): Expression | undefined {
-    for (let i = 0; i < this._ops.length; i++) {
+  /** The error carried by the first operand, from the 0-based position `from`,
+   * that is — or embeds — one, with this node pushed onto its breadcrumb
+   * (§2a). */
+  private _firstOperandError(from = 0): Expression | undefined {
+    for (let i = from; i < this._ops.length; i++) {
       const err = errorValue(this._ops[i], {
         operator: this._operator,
         index: i + 1,
@@ -11000,6 +10996,18 @@ export class BoxedFunction
       if (def.lazy === true && this._localScope === undefined) {
         const heldError = heldErrorCallback(this, def);
         if (heldError !== undefined) return heldError;
+        const i = callbackExpression(this, def);
+        if (i !== undefined) {
+          const ops = [...this.ops];
+          for (let j = 0; j <= i; j++) {
+            ops[j] =
+              takeEagerSourceValue(this, ops[j]) ??
+              ops[j].evaluate(operandOptions(options));
+            if (isFunction(ops[j], 'Error')) return ops[j];
+          }
+          const call = withCallbackValue(this, i, ops);
+          if (call) return call.evaluate(options);
+        }
       }
 
       // 1c/ A restricted collection with a scalar condition is selected
@@ -12808,7 +12816,10 @@ export class BoxedFunction
     // `afterLift` is true when step 1c already ran for this call and
     // changed nothing: the steps start again, without step 1c, with the
     // context stack of this evaluation in place (see step 1c).
-    const compute = async (afterLift: boolean): Promise<Expression> => {
+    const compute = async (
+      afterLift: boolean,
+      callbackRead = false
+    ): Promise<Expression> => {
       // Cooperative deadline checkpoint — see `_computeValue`.
       checkDeadlineEvery(this.engine._deadlineFrame, 0x3ff);
 
@@ -12853,6 +12864,24 @@ export class BoxedFunction
       if (def.lazy === true && this._localScope === undefined) {
         const heldError = heldErrorCallback(this, def);
         if (heldError !== undefined) return heldError;
+        const i =
+          callbackRead || afterLift ? undefined : callbackExpression(this, def);
+        if (i !== undefined) {
+          const ops = [...this.ops];
+          for (let j = 0; j <= i; j++) {
+            const x = ops[j];
+            const saved =
+              sourceValues?.has(x) && !hasAsyncOnlyApplication(x, true)
+                ? takeDetachedEagerSourceValue(sourceValues, x)
+                : undefined;
+            ops[j] = saved ?? (await x.evaluateAsync(operandOptions(options)));
+            if (isFunction(ops[j], 'Error')) return ops[j];
+          }
+          return this.engine.withEvaluationContext(options, () => {
+            const call = withCallbackValue(this, i, ops);
+            return call ? call.evaluateAsync(options) : compute(false, true);
+          });
+        }
       }
 
       // 1c/ See the synchronous route.
@@ -15988,26 +16017,15 @@ function applyWholeRestrictionPlan(
  * lifted over the whole call (`liftWholeRestrictions`).
  *
  * - A broadcastable library operator maps every operand.
- * - A user function: the operand at a parameter whose declared type is a
- *   scalar type. A restricted scalar there is lifted (`f(If(c, 3))` is
- *   `If(c, f(3))`); a restricted list there is refused when it is boxed
- *   (P2 of the parameter-binding model). A parameter declared
- *   `broadcastable<T>` with such a `T` is lifted too: the call maps over
- *   the list, and the restriction selects the list whole, as for a library
- *   operator (`f(If(c, [1, 2]))` is `If(c, [f(1), f(2)])`, which is
- *   `Missing` when `c` is false). If each cell held the restriction, the
- *   result would be a list of absent cells, `[NaN, NaN]`, whose length is
- *   2. An unannotated parameter (`unknown`) is not lifted: its body can
- *   take the collection whole or discharge its absence (`Coalesce`, `??`). A
- *   parameter with a default value and a rest parameter are not lifted
- *   either: each of them gives a value of its own for an absent argument.
- *   A user function is lifted only when an absent argument cannot reach its
- *   body: its absence behavior is `propagate` (the call is `Missing`), or
- *   it is a function literal (its typed parameter refuses `Missing`). A
- *   declared function whose behavior is `pass-through` (a non-numeric
- *   scalar parameter, `f(s: string) = Coalesce(s, "none")`) or `handle`
- *   runs its body with `Missing`, so the lift, which skips the body, would
- *   change its value.
+ * - For a user function the restriction selects the whole mapped list.
+ *   For example, at a `broadcastable<real>` parameter, `f(If(c, [1, 2]))`
+ *   gives `If(c, [f(1), f(2)])`. A false condition gives one `Missing`.
+ *   An explicit `Missing` argument still reaches the body. A parameter
+ *   that takes the list whole can use its own fallback for absence.
+ *
+ * The caller considers only restricted collections. A plain scalar
+ * parameter refuses a list when the call is boxed. The map check uses
+ * required, non-generic parameters with a known scalar element type.
  *
  * `maps` is false for a partial application (`isPartialLambdaCall`): its
  * residual holds a list at a `broadcastable<T>` parameter whole, and does
@@ -16027,16 +16045,10 @@ function liftsRestrictionAt(
   const args = sig.args ?? [];
   if (i >= args.length) return false;
   const declared = args[i].type;
-  // A generic `broadcastable<T>` is not lifted: the bound of `T` can admit
-  // `Missing` (`where T: real | missing`), which the body then discharges
-  // (`broadcastRestrictionLift`).
   const t =
     maps && sig.typeParams === undefined
       ? broadcastResultCell(declared)
       : declared;
-  // A parameter whose type admits `Missing` (`x: real | missing`) gives the
-  // body an absent argument to discharge (`Coalesce(x, 0)`): the selection
-  // rule applies, not the lift.
   return t !== 'unknown' && isScalarType(t) && !typeCouldHoldMissing(t);
 }
 
@@ -16981,6 +16993,60 @@ function restrictCells(
   return ce._fn('If', [guard, value]).evaluate(options);
 }
 
+/** A lazy collection holds the function, not the call that produces it.
+ * Resolve that call once before walking the source, even when it is empty. */
+function callbackExpression(
+  expr: Expression & FunctionInterface,
+  def: BoxedOperatorDefinition
+): number | undefined {
+  for (const i of callbackSlots(def)) {
+    const op = expr.ops[i];
+    if (isSymbol(op) && !isWildcard(op) && !isClosedSymbol(op)) {
+      const def = expr.engine.lookupDefinition(op.symbol);
+      const binding =
+        op.valueDefinition ?? (isValueDef(def) ? def.value : undefined);
+      if (
+        binding?._programVariable &&
+        !binding.isConstant &&
+        isFunction(binding.storedValue, 'Function')
+      )
+        return i;
+    }
+    if (
+      isFunction(op) &&
+      op.operator !== 'Function' &&
+      op.operator !== 'BuiltinFunction'
+    )
+      return i;
+  }
+  return undefined;
+}
+
+function withCallbackValue(
+  expr: BoxedFunction,
+  i: number,
+  ops: Expression[]
+): Expression | undefined {
+  // The operator checks the supplied function against its sources and arity.
+  if (!ops[i].isSame(expr.ops[i])) {
+    const name = expr.ops[i];
+    if (isSymbol(name) && isFunction(ops[i], 'Function')) {
+      // The signature carries defaults, dispatch and broadcasting.
+      const type = name.valueDefinition?.type ?? name.canonical.type;
+      if (type.type !== 'function')
+        ops[i] = closedSymbol(name.symbol, ops[i], type);
+      return expr._withSameBinding(ops);
+    }
+    const checked = expr.engine.function(expr.operator, ops);
+    if (!checked.isValid) return checked;
+    return expr._withSameBinding(ops);
+  }
+  // Even if the callback stays symbolic, keep earlier arguments' values.
+  for (let j = i - 1; j >= 0; j--)
+    if (!ops[j].isSame(expr.ops[j])) return expr._withSameBinding(ops);
+  return undefined;
+}
+
 /**
  * The error of a symbol that holds an error value, at the callback parameter
  * of the lazy operator `expr`, with the frame of the call. Returns
@@ -17716,8 +17782,7 @@ function lambdaBroadcastType(
   armResult?: (armTypes: ReadonlyArray<Type | undefined>) => Type
 ): Type | undefined {
   // An operand at a slot declared `broadcastable<P>`, with `P` a point
-  // type, may hold absent points: the call answers `Missing` for each
-  // (ROADMAP CE-420). The call is typed with the absent points removed from
+  // type, may hold absent points. Infer the shape from present points in
   // the operand, and a `missing` arm is added to the result at their depths
   // (`declaredPointAbsence`).
   if (operandTypes === undefined) {
@@ -17732,7 +17797,9 @@ function lambdaBroadcastType(
         slots,
         inferredResult,
         generic,
-        derive,
+        // The shape comes from the present points, but the body receives
+        // every cell, including Missing.
+        derive && ((mapped) => derive(mapped)),
         literal,
         absence.types,
         // An operand given a type here takes part in the broadcast unless
@@ -17741,7 +17808,12 @@ function lambdaBroadcastType(
       );
       return present === undefined
         ? undefined
-        : withMissingAtDepths(present, absence.depths, 0, absence.whole);
+        : withMissingAtDepths(
+            present,
+            absence.depths,
+            perElementResult,
+            absence.whole
+          );
     }
     // An operand at a slot whose element type cannot hold a list, with an
     // arm that the slot refuses (a set, a string): the call over a value of
@@ -19032,14 +19104,15 @@ function lambdaCallTypeOverDescriptors(
  * indexed collections to the leaves, as `nestedBroadcastResultType`
  * descends them (a list of lists is mapped at its leaves; a tuple, a string
  * or a non-indexed collection is a cell). `undefined` for a type with no
- * element type (a bare `list`), for a union (whose cells may differ), and
+ * element type (a bare `list`), for a union with a possible list arm, and
  * for a nesting deeper than any type nests in practice.
  */
 function broadcastLeafType(t0: Type): Type | undefined {
   const MAX_RANK = 8;
   let t = resolveTypeAlias(t0);
   for (let d = 0; d < MAX_RANK; d++) {
-    if (typeof t === 'object' && t.kind === 'union') return undefined;
+    if (typeof t === 'object' && t.kind === 'union')
+      return t.types.every((a) => cannotHoldAList(a)) ? t : undefined;
     if (typeof t === 'object' && t.kind === 'tuple') return t;
     if (isSubtype(t, 'string')) return t;
     if (!isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)) return t;
@@ -20890,53 +20963,6 @@ const declaredConformanceSignatures = new WeakMap<
 >();
 
 /**
- * Whether an argument in `ops` is the absent value `Missing` at a parameter
- * whose type in the signature `declared` is numeric or a point (a tuple of
- * numbers, `pointArity()`). A call of a user
- * function with such an argument is `Missing`: `Missing` is a result only,
- * and an operator over `Missing` gives `Missing` (`docs/ERROR-MODEL.md`,
- * "`Missing` is a result only — user decision of 2026-11-02"). So
- * `g(Missing)` is `Missing` for `g` declared `(number) -> unknown`, as for a
- * function literal that annotates its parameter (`(x: number) ↦ x`,
- * `apply()` in `function-utils.ts`). Before, the absent value was read as
- * `NaN` there.
- *
- * A parameter with a default value counts as any other: a default fills
- * only an argument that the call leaves out, so with `g` declared
- * `(number) -> number` and `g := (k = 2) ↦ k`, `g(First([]))` is `Missing`.
- */
-function absentAtNumericParameter(
-  declared: Type,
-  ops: ReadonlyArray<Expression>
-): boolean {
-  if (typeof declared === 'string' || declared.kind !== 'signature')
-    return false;
-  const args = declared.args ?? [];
-  // A call with fewer arguments than the required parameters is a partial
-  // application: the result is a function of the other parameters, and it
-  // is `Missing` only when the other arguments are supplied.
-  if (ops.length < args.length) return false;
-  const opt = declared.optArgs ?? [];
-  return ops.some((x, i) => {
-    if (!isAbsentScalarSymbol(x)) return false;
-    let p =
-      i < args.length
-        ? args[i].type
-        : i < args.length + opt.length
-          ? opt[i - args.length].type
-          : declared.variadicArg?.type;
-    // At a parameter declared `broadcastable<T>`, the absent value is not
-    // mapped, and is read as at a parameter declared `T`.
-    if (typeof p === 'object' && p.kind === 'broadcastable') p = p.elements;
-    return (
-      p !== undefined &&
-      p !== 'never' &&
-      (isSubtype(p, 'number') || pointArity(p) !== undefined)
-    );
-  });
-}
-
-/**
  * Check the EVALUATED arguments `ops` of a user function against the SCALAR
  * parameter types its author DECLARED (`declared`), and return the
  * `incompatible-type` error for the first argument that does not fit, or
@@ -20970,12 +20996,7 @@ function absentAtNumericParameter(
  *   names (a parameter declared `broadcastable<T>`) is not an error: the
  *   function is applied to its elements. At any other scalar parameter it
  *   is (P2 of the parameter-binding model).
- * - `NaN` at a numeric parameter is accepted, and an absent value
- *   (`Missing`) at a numeric parameter is left to the call, which gives
- *   `Missing` (an operator over `Missing` gives `Missing`): with `f`
- *   declared `(integer) -> unknown` and assigned `x ↦ 0 · x`, `f(Missing)`
- *   is `Missing`. An absent value at any other scalar
- *   parameter is refused, unless the declared type has a `missing` member.
+ * - Every parameter accepts Missing. Numeric parameters also accept NaN.
  *
  * The error carries the breadcrumb frame of `operator`, the name of the
  * function, at the position of the refused argument, as the error of an
@@ -21015,20 +21036,6 @@ function declaredScalarConformance(
     const p = paramAt(i);
     return p !== undefined && isNumericParameter(p, kinds);
   };
-  for (let i = 0; i < ops.length; i++) {
-    if (!isAbsentScalarSymbol(ops[i])) continue;
-    const p = paramAt(i);
-    if (
-      p === undefined ||
-      runtimeCheckExemptParam(p) ||
-      isNumericParameter(p, kinds) ||
-      provablyAdmits('missing', p)
-    )
-      continue;
-    return withErrorFrames(ce.typeError(p, ops[i].type, ops[i]), [
-      { operator, index: i + 1 },
-    ]);
-  }
   let entry = declaredConformanceSignatures.get(cacheKey);
   if (entry === undefined || entry.source !== declared) {
     entry = { source: declared, boxed: ce.type(declared) };
@@ -21126,10 +21133,8 @@ function partialLiteralCallType(
  * `(x: broadcastable<real>, y: real) ↦ x + y`, `L(10, [1, 2])` is typed
  * `error`, and `L([1, 2], 10)` keeps its type. A parameter with no
  * annotation binds any argument (P1), and a rest parameter is not checked
- * here. The absent value `Missing` is refused as at boxing
- * (`refusesAbsentArgument`): not at a numeric or a point parameter, where
- * the call gives `Missing`; an argument that only may be absent (`Nothing`,
- * a type with a `missing` arm) is not refused here. `NaN` at a numeric
+ * here. Every parameter accepts `Missing`.
+ * `NaN` at a numeric
  * parameter and a `NaN` point at a point parameter are accepted, as the
  * evaluation accepts them (`acceptsAbsentOrNaNTypeAt`): with
  * `L := (p: tuple<real, real>, k: real) ↦ 7`, `L((NaN, NaN))` is a residual
@@ -21190,19 +21195,6 @@ export function annotationRefusesOperand(
 ): boolean {
   if (p === 'any') return false;
   const arms = unionArms(d.type);
-  // The absent value is refused as at boxing (`refusesAbsentArgument`):
-  // not at a parameter that admits it (`acceptsAbsentOrNaNTypeAt` reads
-  // the numeric and the point parameters, where the call gives `Missing`).
-  // An argument that only may be absent is decided by its value.
-  if (arms.length === 1 && arms[0] === 'missing') {
-    const q =
-      typeof p === 'object' && p.kind === 'broadcastable' ? p.elements : p;
-    return !(
-      q === 'unknown' ||
-      isSubtype('missing', q) ||
-      acceptsAbsentOrNaNTypeAt('missing', q)
-    );
-  }
   if (arms.some((t) => t === 'missing' || t === 'nothing')) return false;
   // Refused when every arm is refused: an arm that the evaluation accepts
   // without a check (`NaN` at a numeric parameter, a `NaN` point at a
@@ -21483,7 +21475,12 @@ function declaredArgumentUndecidedAt(
   op: Expression,
   i: number
 ): boolean {
-  if (!op.isValid || concreteValueOf(op) !== undefined) return false;
+  if (
+    !op.isValid ||
+    isAbsentScalarSymbol(op) ||
+    concreteValueOf(op) !== undefined
+  )
+    return false;
   if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
   const p = signatureParamAt(declared, i);
   // A parameter that holds only collection kinds is checked too: the call
@@ -21678,6 +21675,15 @@ async function applyFunctionLiteralAsync(
   // not on the synchronous route, where the one read precedes the
   // arguments.
   const value = calleeValue(expr, def);
+  const lift = writtenLiteralRestrictions(expr, def, value);
+  if (lift) {
+    for (const [i, guard] of lift.guards.entries()) {
+      const condition = await guard.evaluateAsync(operandOptions(carried));
+      if (isSymbol(condition, 'False')) return engine.Missing;
+      lift.guards[i] = condition;
+    }
+    expr = expr._withSameBinding(lift.args) as BoxedFunction;
+  }
   let ops: Expression[] | undefined;
   let record: OperandRecord | undefined;
   // An operator named by the value evaluates its operands itself
@@ -21749,7 +21755,10 @@ async function applyFunctionLiteralAsync(
   // (`materializeLazyResultAsync`), as the result of a handler is (step 6b
   // of `evaluateAsync`). Read as a view, its elements were the
   // synchronous ones (`AsyncOnly(11)` where the awaited element is `16`).
-  return await materializeLazyResultAsync(result, carried);
+  return await materializeLazyResultAsync(
+    lift ? heldByRestrictions(result, lift.guards) : result,
+    carried
+  );
 }
 
 /** The name of the operator that `value` names, when `value` is the symbol
@@ -22077,12 +22086,42 @@ function delegateEvaluationAsync(
   });
 }
 
+/**
+ * A written restriction selects the whole mapped call. Read it before
+ * evaluating the arguments, while a false restriction is still distinct
+ * from an explicit Missing that the body receives in each cell.
+ */
+function writtenLiteralRestrictions(
+  expr: BoxedFunction,
+  def: BoxedValueDefinition,
+  value: Expression | undefined
+): ReturnType<typeof broadcastRestrictionLift> {
+  if (
+    !isFunction(value, 'Function') ||
+    !expr.ops.some((op) => isFunction(op, 'If') && op.nops === 2)
+  )
+    return undefined;
+  return broadcastRestrictionLift(
+    literalBroadcastGateType(def, value, expr.nops),
+    expr.ops
+  );
+}
+
 function applyFunctionLiteral(
   expr: BoxedFunction,
   def: BoxedValueDefinition,
   options?: Partial<EvaluateOptions>
 ): Expression {
   const value = calleeValue(expr, def);
+  const lift = writtenLiteralRestrictions(expr, def, value);
+  if (lift) {
+    for (const [i, guard] of lift.guards.entries()) {
+      const condition = guard.evaluate(operandOptions(options));
+      if (isSymbol(condition, 'False')) return expr.engine.Missing;
+      lift.guards[i] = condition;
+    }
+    expr = expr._withSameBinding(lift.args) as BoxedFunction;
+  }
   // The common case applies the literal directly: a recursion adds no stack
   // frame for the check.
   const result = !capturedCheckApplies(def, value)
@@ -22096,7 +22135,10 @@ function applyFunctionLiteral(
   // lazy collection that the call answers is materialized as asked here, as
   // the result of a handler is (step 6b of `evaluate`) and as
   // `applyFunctionLiteralAsync` does.
-  return materializeLazyResult(result, options);
+  return materializeLazyResult(
+    lift ? heldByRestrictions(result, lift.guards) : result,
+    options
+  );
 }
 
 /** True when a call of the function literal `value`, held by the value
@@ -22401,11 +22443,6 @@ function applyFunctionLiteralWith(
         operator: expr.operator,
         index: failed + 1,
       });
-    // An absent argument at a parameter whose DECLARED type is numeric
-    // makes the call `Missing`, as an operator over `Missing` gives
-    // `Missing` (`absentAtNumericParameter()`).
-    if (absentAtNumericParameter(def._signatureSkeleton ?? declaredType, args))
-      return expr.engine.Missing;
     return declaredScalarConformance(
       expr.engine,
       def,
@@ -23536,11 +23573,9 @@ function pointListApplicationType(
       // matrix of points was an `incompatible-type` error.
       //
       // The absences of such an operand are read here, not by
-      // `pointListMapType`, which reads one list level only: an absent point
-      // or row at any depth is a `Missing` element of the result at the same
-      // depth, so the elements of the result at that depth get a `missing`
-      // arm, and an operand that is absent as a whole
-      // makes the call `Missing`.
+      // `pointListMapType`, which reads one list level only. An absent
+      // point or row reaches the body at its own depth. An operand
+      // absent as a whole makes the call `Missing`.
       if (isDeepPointOperand(plan, i, x)) {
         const t = x.type;
         // An alias whose definition has a `missing` arm at the top
@@ -23559,11 +23594,8 @@ function pointListApplicationType(
         // elements mix the two with an `incompatible-type` error, so the
         // type of the call holds `error` too (ROADMAP CE-505).
         if (pointArgumentMayMixDepths(t, slot.elements)) mixedDepths = true;
-        // Each absent element is `Missing` at its own depth in the result:
-        // with `S: list<list<P> | missing>`, an absent row is an element of
-        // the top list, so `g(S)` is `list<list<R> | missing>`, not
-        // `list<list<R | missing>>`. An absence that the list levels do not
-        // show (a `broadcastable<P | missing>`) is put on the cells.
+        // An absent row is one argument at the depth of the row.
+        // The body can return a cell there, even beside a list of results.
         const s = stripAbsentPoints(present, slot.elements, 0, deepDepths);
         if (typeContainsMissing(s)) deepCell = true;
         // The shape is read from the type of the operand, with its `missing`
@@ -23622,10 +23654,8 @@ function pointListApplicationType(
   // A DECLARED `broadcastable<P>` slot whose `P` cannot hold a list (a
   // point, a number) maps its argument to the cells too.
   //
-  // An absent point at such a slot, or an operand there that is absent as a
-  // whole, is a `Missing` element at its depth, or the value of the call
-  // (ROADMAP CE-420), as at a point slot. The shape is read without those
-  // absences (`declaredPointAbsence`), and they are added to the type below.
+  // Infer shape from present points and conservatively allow absence
+  // at each affected depth. The body can ignore a missing cell.
   const absence =
     declared === undefined
       ? undefined
@@ -23695,12 +23725,13 @@ function pointListApplicationType(
     cellResult,
     pointOps.map((x) => x.type)
   );
-  if (deepDepths.size > 0) mapType = withMissingAtDepths(mapType, deepDepths);
+  if (deepDepths.size > 0)
+    mapType = withMissingAtDepths(mapType, deepDepths, result);
   if (deepWhole) mapType = { kind: 'union', types: [mapType, 'missing'] };
   if (mixedDepths) mapType = { kind: 'union', types: [mapType, 'error'] };
   return absence === undefined
     ? mapType
-    : withMissingAtDepths(mapType, absence.depths, 0, absence.whole);
+    : withMissingAtDepths(mapType, absence.depths, result, absence.whole);
 }
 
 /**
@@ -24033,7 +24064,7 @@ function pointListMapType(
   }
   // With `unknownRank`, `result` is already the type of the whole map: a
   // tensor of unknown rank (`tensor<R>`, whose elements are `R | tensor<R>`)
-  // or a bare `list`. An absent point gives a `Missing` element of the top
+  // or a bare `list`. An absent point can give a `Missing` element of the top
   // list, so the element type of the tensor gets a `missing` arm. A bare
   // `list` admits a `Missing` element already.
   const list: Type = unknownRank
@@ -24245,18 +24276,12 @@ function setupDeclaredBroadcast(
     // it again, as the eager loop does (`mapsToCells`), and applied to an
     // element that is not a `T`, it is the same `incompatible-type`.
     //
-    // A slot that answers `Missing` for an absent point
-    // (`absorbsAbsentPoint`) gets the same rule in the element function
-    // (`absentPointGuard`), as the eager loop has it (`hasAbsentPoint`). Its
-    // parameter annotation admits `missing`, so the absent point reaches the
-    // test.
-    //
     // A cell that the element function refuses has the error of the eager
     // loop (`origin`): the element function is a function literal, which has
     // no name for the frame of the call, and it does not know the position
     // of its element.
     {
-      ...lazyElementFunction(ce, operator, literal, plan, ops, mask),
+      ...lazyElementFunction(literal, plan, mask),
       origin: {
         operator,
         refusal: (items) =>
@@ -24319,7 +24344,7 @@ function declaredRowRefusal(
 
 /**
  * What a declared map gives for the row `row`, before the function is applied:
- * `Missing` for an absent point (`hasAbsentPoint`), the error of a refused
+ * the error of a refused
  * element (`declaredElementError`), `'map'` when the row is mapped again
  * (`mapsToCells`), or `undefined` when the function is applied to it
  * (`declaredRowApplication`).
@@ -24331,7 +24356,6 @@ function declaredRowAnswer(
   mask: ReadonlyArray<boolean>
 ): Expression | 'map' | undefined {
   const ce = call.engine;
-  if (hasAbsentPoint(plan, row, mask)) return ce.Missing;
   if (!mapsToCells(plan, row, mask, isBroadcastOperand)) return undefined;
   return (
     declaredElementError(
@@ -24382,11 +24406,8 @@ function declaredList(
 /** The options of the lazy map of `setupDeclaredBroadcast`: its element
  * function, and the parameter types of the slots it maps (`mask`). */
 function lazyElementFunction(
-  ce: Expression['engine'],
-  operator: string,
   literal: Expression,
   plan: BroadcastSlotPlan,
-  ops: ReadonlyArray<Expression>,
   mask: ReadonlyArray<boolean>
 ): {
   strictLengths: boolean;
@@ -24394,97 +24415,13 @@ function lazyElementFunction(
   paramTypes?: (i: number) => Type | undefined;
 } {
   const toCells = mask.every((m, i) => !m || !slotMapsOneRank(plan, i));
-  // A source whose element type is a point type (`list<tuple<real, real>>`)
-  // holds no absent point, and its slot gets no test for one. The element
-  // function is then the function itself, and the lazy map is typed with
-  // the result of the function for a point: `list<real>`. With the test, it
-  // is typed with the result for an argument of any type and with the
-  // `Missing` of the test: `list<broadcastable<real> | missing>`.
-  const absorbing = ops.map(
-    (x, i) =>
-      mask[i] &&
-      absorbsAbsentPoint(plan, i) &&
-      !isPointElementType(collectionElementType(x.type.type))
-  );
-  if (!absorbing.some((a) => a))
-    return toCells
-      ? { strictLengths: false }
-      : {
-          strictLengths: false,
-          callee: literal,
-          paramTypes: (i: number) =>
-            mask[i] ? plan.at(i).elements : undefined,
-        };
-  const callee = absentPointGuard(
-    ce,
-    operator,
-    toCells ? undefined : literal,
-    absorbing
-  );
-  if (toCells) return { strictLengths: false, callee };
-  return {
-    strictLengths: false,
-    callee,
-    paramTypes: (i: number) => {
-      if (!mask[i]) return undefined;
-      const t = plan.at(i).elements;
-      return absorbing[i] && t !== undefined
-        ? { kind: 'union', types: [t, 'missing'] }
-        : t;
-    },
-  };
-}
-
-/**
- * The element function of a lazy map whose slots `absorbing` answer
- * `Missing` for an absent point (`absorbsAbsentPoint`): a function literal
- * of one parameter per operand that answers `Missing` when the argument at
- * an absorbing slot is absent, and otherwise applies `literal` to its
- * arguments whole (`ApplyWhole`, the one-rank map) or, with no `literal`,
- * calls `operator` by name (the map to the cells). The lazy map applies it
- * with `ApplyWhole`, so each argument reaches it as one element.
- *
- * The test is `Contains([Missing], p)`, which is true only for the
- * absence symbol, as `isAbsentScalarSymbol` in the eager loops
- * (`hasAbsentPoint`). `IsMissing` is not used: it is also true for `NaN`,
- * and a declared `broadcastable<tuple<…>>` slot maps
- * any list, so a `NaN` element gave `Missing` on the lazy map and an
- * `incompatible-type` error on the eager loop. `IsSame` is not used either:
- * it holds its operands, and so compares the parameter symbol, not its
- * value.
- */
-function absentPointGuard(
-  ce: Expression['engine'],
-  operator: string,
-  literal: Expression | undefined,
-  absorbing: ReadonlyArray<boolean>
-): Expression {
-  const avoid = new Set<string>([operator, ...(literal?.symbols ?? [])]);
-  let k = 0;
-  const params = absorbing.map(() => {
-    let name: string;
-    do {
-      k += 1;
-      name = `_p${k}`;
-    } while (avoid.has(name));
-    return ce.symbol(name, { canonical: false });
-  });
-  const call =
-    literal !== undefined
-      ? ce._fn('ApplyWhole', [literal, ...params], { canonical: false })
-      : ce._fn(operator, params, { canonical: false });
-  const absentValues = ce._fn('List', [ce.Missing], {
-    canonical: false,
-  });
-  const tests = params
-    .filter((_, i) => absorbing[i])
-    .map((p) => ce._fn('Contains', [absentValues, p], { canonical: false }));
-  const absent =
-    tests.length === 1 ? tests[0] : ce._fn('Or', tests, { canonical: false });
-  return ce.function('Function', [
-    ce._fn('If', [absent, ce.Missing, call], { canonical: false }),
-    ...params,
-  ]);
+  return toCells
+    ? { strictLengths: false }
+    : {
+        strictLengths: false,
+        callee: literal,
+        paramTypes: (i) => (mask[i] ? plan.at(i).elements : undefined),
+      };
 }
 
 /**
@@ -24538,58 +24475,8 @@ function declaredBroadcast(
   return declaredList(map, results, options);
 }
 
-/**
- * Whether slot `i` of `plan` answers `Missing` for an absent point
- * (`Missing`) of the list of points it maps, without calling
- * the function: a slot declared `broadcastable<tuple<…>>`, which takes one
- * point per call (user decision 2026-10-24, ROADMAP CE-420). Before, the
- * slot bound the absent point to the parameter, which is an
- * `incompatible-type` error.
- */
-function absorbsAbsentPoint(plan: BroadcastSlotPlan, i: number): boolean {
-  const slot = plan.at(i);
-  return (
-    slot.mappable &&
-    slot.elements !== undefined &&
-    isPointParameterType(slot.elements)
-  );
-}
-
-/**
- * Whether the row `row` of a map over the slots `mask` holds an absent
- * point at a slot that answers `Missing` for it (`absorbsAbsentPoint`).
- * The cell of the row is then `Missing`. The eager
- * loops test each row, and the lazy map applies the same test in its
- * element function (`absentPointGuard`), so the answer does not depend on
- * the length of the lists. Before, a list longer than the eager threshold,
- * or of unknown length, bound the absent point to the parameter, which is
- * an `incompatible-type` error.
- */
-function hasAbsentPoint(
-  plan: BroadcastSlotPlan,
-  row: ReadonlyArray<Expression>,
-  mask: ReadonlyArray<boolean>
-): boolean {
-  for (let i = 0; i < row.length; i++)
-    if (mask[i] && absorbsAbsentPoint(plan, i) && isAbsentScalarSymbol(row[i]))
-      return true;
-  return false;
-}
-
-/**
- * Whether an operand of a declared-`broadcastable<T>` map is absent as a
- * whole (`Missing` after evaluation) at a slot that answers
- * `Missing` for an absent point (`absorbsAbsentPoint`), when the canonical
- * operand `canonicalOps[i]` is typed as a list of points or as a point or a
- * list of points (`list<tuple<…>> | missing`, `broadcastable<tuple<…>> |
- * missing`). There is no list to map over, and the call answers `Missing`
- * (user decision 2026-10-24, ROADMAP CE-420). Before, a
- * parameter declared `broadcastable<tuple<…>>` was bound to the absent
- * value, which is an `incompatible-type` error. An operand typed as one
- * point that may be absent (`tuple<…> | missing`) is not read here, at
- * either declaration. `canonicalOps` is `undefined` when the operands do not
- * line up with the canonical ones; nothing is then read.
- */
+/** A missing list of points has no cells to map. A missing point or
+ * an explicit Missing argument goes to the function as one value. */
 function declaredWholeAbsence(
   plan: BroadcastSlotPlan,
   ops: ReadonlyArray<Expression>,
@@ -24598,9 +24485,11 @@ function declaredWholeAbsence(
   if (canonicalOps === undefined || canonicalOps.length !== ops.length)
     return false;
   return ops.some((x, i) => {
-    if (!absorbsAbsentPoint(plan, i) || !isAbsentScalarSymbol(x)) return false;
+    if (!isAbsentScalarSymbol(x)) return false;
+    const { mappable, elements: point } = plan.at(i);
+    if (!mappable || point === undefined || !isPointParameterType(point))
+      return false;
     const c = canonicalOps[i];
-    const point = plan.at(i).elements!;
     return (
       !isTuple(c) &&
       (isPointListArgumentType(c.type.type, point) ||
@@ -24615,13 +24504,12 @@ function declaredWholeAbsence(
  * `types`, or `undefined` when no such operand can hold an absent point.
  * `skip(i)` leaves operand `i` out.
  *
- * Such a slot maps to the points, and an absent point gives a `Missing`
- * element of the result at the same depth (`hasAbsentPoint`, user decision
- * 2026-10-24, ROADMAP CE-420). `depths` holds the depths where the operand
+ * The call can use or ignore an absent point. Conservatively allow an
+ * absent result at the same depth. `depths` holds the depths where the operand
  * can hold an absent element (0: an element of the top list, 1: an element
  * of a row, and `-1` for a tensor of unknown rank, any depth). `types` is
- * `types` with those `missing` arms removed: the function is typed for a
- * present point, and a list whose elements are all absent
+ * `types` with those `missing` arms removed for shape inference.
+ * A list whose elements are all absent
  * (`list<missing^2>`) is read as a list of `P`.
  *
  * `whole` says that an operand typed as a list of points, or as a point or
@@ -24629,8 +24517,7 @@ function declaredWholeAbsence(
  * call then answers `Missing` (`declaredWholeAbsence`). Its top-level
  * `missing` arm is removed in `types` too, and the caller adds a `missing`
  * arm to the type of the call. The `missing` arm of an operand typed as one
- * point (`P | missing`) is kept: such an absent point is refused, at either
- * declaration.
+ * point (`P | missing`) is kept. The function receives that argument whole.
  */
 function declaredPointAbsence(
   slots: BroadcastSlotPlan,
@@ -24744,20 +24631,21 @@ function stripAbsentPoints(
 function withMissingAtDepths(
   t: Type,
   depths: ReadonlySet<number>,
-  d = 0,
-  whole = false
+  cell: Type,
+  whole = false,
+  d = 0
 ): Type {
   if (whole)
     return {
       kind: 'union',
-      types: [withMissingAtDepths(t, depths, d), 'missing'],
+      types: [withMissingAtDepths(t, depths, cell, false, d), 'missing'],
     };
   const r = resolveTypeReference(t) ?? t;
   if (typeof r === 'string') return t;
   if (r.kind === 'union')
     return {
       kind: 'union',
-      types: r.types.map((a) => withMissingAtDepths(a, depths, d)),
+      types: r.types.map((a) => withMissingAtDepths(a, depths, cell, false, d)),
     };
   if (r.kind !== 'list') return t;
   const rank = r.dimensions === null ? undefined : (r.dimensions?.length ?? 1);
@@ -24771,21 +24659,13 @@ function withMissingAtDepths(
   const inner =
     rank === undefined
       ? r.elements
-      : withMissingAtDepths(r.elements, depths, d + rank);
-  // An element type that already has a `missing` arm, also in a nested
-  // union, does not get a second one.
-  const hasMissingArm = (x: Type): boolean =>
-    x === 'missing' ||
-    (typeof x === 'object' &&
-      x.kind === 'union' &&
-      x.types.some(hasMissingArm));
-  return {
-    ...r,
-    elements:
-      absentHere && !hasMissingArm(inner)
-        ? { kind: 'union', types: [inner, 'missing'] }
-        : inner,
-  };
+      : withMissingAtDepths(r.elements, depths, cell, false, d + rank);
+  // The body runs once for an absent row. A present row produces
+  // a list, while the absent row can produce a single result.
+  if (!absentHere) return { ...r, elements: inner };
+  const types: Type[] = [inner, 'missing'];
+  if (isSubtype(inner, INDEXED_COLLECTION_SHAPE_TYPE)) types.push(cell);
+  return { ...r, elements: reduceType({ kind: 'union', types }) };
 }
 
 /** The asynchronous twin of {@link declaredBroadcast}. */
@@ -24970,15 +24850,7 @@ function declaredElementError(
     const el = row[i];
     if (isBroadcastOperand(el, i)) continue;
     if (el.type.isUnknown || el.type.matches(t)) continue;
-    // `NaN` and the absent value are accepted at a numeric `T`, as at a
-    // numeric parameter of a user function (`acceptsNaNArgument()` in
-    // `validate.ts`).
-    if (
-      isSubtype(t, 'number') &&
-      (el.isNaN === true || isSymbol(el, 'Missing'))
-    )
-      continue;
-    if (acceptsNaNPointElement(el, t)) continue;
+    if (acceptsAbsentOrNaNValueAt(el, t)) continue;
     if (fitsPointSlot(el, t)) continue;
     // An element whose value or type does not refuse `t` is not an error
     // (`elementVerdict`): it is a scalar beside the collections of the next
@@ -25074,17 +24946,6 @@ function fitsPointSlot(el: Expression, t: Type): boolean {
   return el.nops === slot.elements.length && !pointComponentRefuted(el, t);
 }
 
-/** Whether the element `el` of a mapped list is a `NaN` point (a tuple whose
- * coordinates are all `NaN`, the value of a read past the end of a list of
- * points) at the point slot type `t` of the same arity. It is accepted
- * there, as a `NaN` point is at a point parameter of a direct call
- * (`acceptNaNAtNumericParams`, `function-utils.ts`), and the body runs with
- * it: with `h = (p: tuple<real, real>) ↦ PointX(p)`, `h(At([(1, 2)], [1, 3]))`
- * is `[1, NaN]`. */
-function acceptsNaNPointElement(el: Expression, t: Type): boolean {
-  return isNaNPointValue(el) && isFunction(el) && pointArity(t) === el.nops;
-}
-
 /** The type an `incompatible-type` error of slot `i` names, in a call that
  * maps the slots `mask`: the declared `broadcastable<T>` for a declared slot
  * when the call maps to the cells (no mapped slot maps one rank), as the
@@ -25154,16 +25015,7 @@ export function declaredBroadcastElement(
     // (`threadConditionalOperands()`), which checks its value.
     if (isSymbol(literal) && (isRestriction(el) || isFunction(el, 'Which')))
       continue;
-    // `NaN` and the absent value are accepted at a numeric `T`, as in
-    // `declaredElementError()`. The cell of an absent value is `Missing`,
-    // as a direct call of the function with `Missing` at that parameter is
-    // (`absentAtNumericParameter()`): the literal applied here need not
-    // carry the declared type of the parameter, and would bind it.
-    if (isSubtype(t, 'number')) {
-      if (isSymbol(el, 'Missing')) return ce.Missing;
-      if (el.isNaN === true) continue;
-    }
-    if (acceptsNaNPointElement(el, t)) continue;
+    if (acceptsAbsentOrNaNValueAt(el, t)) continue;
     if (fitsPointSlot(el, t)) {
       // A point literal binds. An element with no concrete value whose type
       // is not a point of `t` (`y` declared `number | tuple<real, real>`) is
@@ -26135,12 +25987,7 @@ export function genericRuntimeConformance(
     // annotations when it is applied, and the types of its bare parameters
     // are inferences. A multi-clause definition keeps its own dispatch.
     if (!def._isLambda || def._derivedSignature) return undefined;
-    // An absent argument at a parameter whose DECLARED type is numeric or a
-    // point makes the call `Missing` without running the body, as on the
-    // route where the function is held as a value
-    // (`absentAtNumericParameter()`).
     const declared = def._validationSignature ?? def.signature.type;
-    if (absentAtNumericParameter(declared, ops)) return ce.Missing;
     // The literal checks only the parameters it annotates, so a record
     // parameter that only the declared signature states is checked here.
     return declaredScalarConformance(
@@ -26891,7 +26738,9 @@ export function isViewOverHeldEagerSource(x: Expression): boolean {
   return (
     isFunction(x) &&
     x.isLazyCollection === true &&
-    (hasImpureHeldEagerSource(x) ||
+    ((x.operatorDefinition !== undefined &&
+      callbackExpression(x, x.operatorDefinition) !== undefined) ||
+      hasImpureHeldEagerSource(x) ||
       pairsSourceOfUnknownPositions(x, 0) ||
       settlesHeldSource(x))
   );

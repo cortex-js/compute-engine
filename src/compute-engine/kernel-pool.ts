@@ -1094,6 +1094,7 @@ class KernelPoolImpl implements KernelPool, FitSlicePool, CallPool {
       broadcastOutputs: stored.broadcastOutputs,
       batch: stored.batch,
       booleanInputs: stored.booleanInputs,
+      sampled: stored.sampled,
       valueKinds: stored.valueKinds,
       hostCalls: stored.hostCalls,
     };

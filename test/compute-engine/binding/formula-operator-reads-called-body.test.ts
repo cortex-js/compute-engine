@@ -510,7 +510,7 @@ describe('an operator that names no variable', () => {
     ['D(x => g(2))(3)', '0'],
     ['integrate(x => hb(1), 0, 1)', '2(x - 1)'],
     // ∫₀¹ hb(1) + t dt
-    ['integrate(hb(1) + t, 0, 1)', '2x - 3/2'],
+    ['integrate(t => hb(1) + t, 0, 1)', '2x - 3/2'],
   ])('%s is %s', (call, expected) => {
     const src = `function g(a) { a*x^2 }
 function hb(a) { let b = a + 1; b*x - 2 }
@@ -1732,15 +1732,12 @@ describe('the name of a function as the formula (CE-5185)', () => {
     expect(value(`let q = 1\n${source}`)).toBe('5');
   });
 
-  // A literal has its own variable: naming another one is an error.
-  test.each(['D(z => 5*z, x)', 'integrate(z => 5*z, (x, 0, 1))'])(
-    'a function and a variable: %s',
-    (source) => {
-      expect(value(source)).toBe(
-        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(x)`, and name `x`")'
-      );
-    }
-  );
+  test.each([
+    ['D(z => 5*z, x)', '5'],
+    ['integrate(z => 5*z, (x, 0, 1))', '5/2'],
+  ])('a literal is applied to the named variable in %s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
 
   test.each([
     ['D(f, x)', '5'],

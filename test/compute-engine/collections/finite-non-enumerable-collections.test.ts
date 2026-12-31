@@ -190,16 +190,9 @@ describe('operators that decide membership or splice elements', () => {
     expect(evaluate(['Flatten', ['List', ['List', 1], ['List', 2, 3]]])).toBe(
       '[1,2,3]'
     );
-    // An undecided membership among enumerable sets drops the element:
-    // different symbols are different elements.
-    expect(
-      evaluate([
-        'Intersection',
-        ['Set', 'a', 'b', 'c'],
-        ['Set', 'd', 'c', 'b'],
-        ['Set', 'b', 'f'],
-      ])
-    ).toBe('Set(b)');
+    expect(evaluate(['Intersection', ['Set', 1, 2], ['Set', 2, 3]])).toBe(
+      'Set(2)'
+    );
     // A set has no positions, so a selection by a list of conditions refuses
     // a set arm with a static type error (the selection rule of 2026-11-02,
     // `docs/BROADCAST-MODEL.md`).

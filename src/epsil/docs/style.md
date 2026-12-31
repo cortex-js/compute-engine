@@ -26,6 +26,30 @@ let describe = n => {
 describe(3).label
 ```
 
+**Write coefficients next to their variables and leave a space before
+units.** `2m` means twice the value of `m`. The space in `2 m` makes it
+two metres. Parentheses determine whether a power applies to the whole
+quantity or just the unit.
+
+```epsil
+let m = 3
+(2m, 2 m, (2 m)^2, 2 m^2)
+// ➔ (6, 2 m, 4 m^2, 2 m^2)
+```
+
+Keep `*` between names. For example, write `2pi * r` for a circumference.
+See [Invisible multiplication](/epsil/operators/#invisible-multiplication)
+and [Quantities](/epsil/literals/#quantities).
+
+**Keep exact inputs as fractions.** When a recipe calls for a third of
+a cup, write `1/3`. Ask for a decimal with `N` when you need one.
+
+```epsil
+let cups = 5 * (1/3)
+(cups, N(cups, 3))
+// ➔ (5/3, 1.67)
+```
+
 ## Declarations
 
 **`const` for what is fixed, `let` for what varies.** A `const` reports an
@@ -34,10 +58,10 @@ state, or a value refined as you go.
 
 ```epsil
 const g = 9.81
-let total = 0
-for step in 1..3 { total = total + g * step }
-total
-// ➔ 58.86
+let speed = 0
+speed = speed + g * 3
+speed
+// ➔ 29.43
 ```
 
 **Annotate a contract, not a fact the engine already knows.** A parameter
@@ -75,14 +99,13 @@ See [Declarations](/epsil/declarations/) and
 with a local `let`, a loop, or a `match`.
 
 ```epsil
-h(x) = x^2 + 1
+square(x) = x^2
 function sumOfSquares(xs: list<number>) -> number {
-  let s = 0
-  for x in xs { s = s + h(x) }
-  s
+  let squares = [square(x) for x in xs]
+  squares |> sum
 }
 sumOfSquares([1, 2, 3])
-// ➔ 17
+// ➔ 14
 ```
 
 **Base cases as clauses.** A literal parameter selects a clause by value, so
@@ -147,9 +170,9 @@ See [Functions](/epsil/control-flow/#functions).
 
 ## Collections and pipelines
 
-**Produce values with `map`, `filter`, `fold`; loop for effect.** A `for`
-loop evaluates to nothing and exists to update state. A value that is a
-transformation of a collection is a pipeline.
+**Produce values with comprehensions and pipelines.** Use a comprehension
+to describe the elements you want and a pipeline to transform or combine
+them. Use `for` and `while` for effects or successive updates to state.
 
 ```epsil
 (1..10)[_ % 3 == 0] |> _^2
@@ -157,7 +180,7 @@ transformation of a collection is a pipeline.
 ```
 
 ```epsil
-fold((acc, k) => acc + 1/k, 0, 1..10)
+1..10 |> fold((acc, k) => acc + 1/k, 0)
 // ➔ 7381/2520
 ```
 
@@ -183,18 +206,17 @@ See [Pipelines](/epsil/pipelines/) and
 
 ## Building a list one element at a time
 
-**Prefer a pipeline when the list has a formula.** A list whose element `k`
-depends only on `k` is a `map`; a running value is a `fold` whose accumulator
-is a scalar; a filtered selection is a `filter`. These build the list once,
-and their cost does not grow with the length in any way that matters.
+**Start with a comprehension when the list has a formula.** A list
+comprehension can be lazy. Pipe it into `sum` to add the terms, or limit
+an infinite sequence with `take` before collecting it with `listFrom`.
 
 ```epsil
-map(k => k^2, 1..5)
+[k^2 for k in 1..oo] |> take(_, 5) |> listFrom
 // ➔ [1, 4, 9, 16, 25]
 ```
 
 ```epsil
-fold((acc, k) => acc + 1/k, 0, 1..10)
+[1 / k for k in 1..10] |> sum
 // ➔ 7381/2520
 ```
 

@@ -2,12 +2,8 @@ import { ComputeEngine } from '../../../src/compute-engine.js';
 import { executeEpsil } from '../../../src/epsil.js';
 import type { MathJsonExpression } from '../../../src/math-json/types.js';
 
-//
-// CE-3806: in the first operand of `NIntegrate`, `NLimit` and `ND` with no named
-// variable, `Evaluate(F)` and `ReleaseHold(h)` are replaced by their value before the
-// parameters of the expression are found (`docs/SCOPING-MODEL.md`, "Operators that
-// expect a function").
-//
+// A request can supply a formula to a named variable or a function to
+// a callback slot (docs/SCOPING-MODEL.md, "Operators that expect a function").
 
 function printed(source: string): string[] {
   const lines: string[] = [];
@@ -45,8 +41,7 @@ describe('CE-3806: a request in the operand of a numerical operator', () => {
       const expr = ce.box([
         head,
         body,
-        0,
-        ...(head === 'NIntegrate' ? [1] : []),
+        ...(head === 'NIntegrate' ? [['Limits', 'x', 0, 1]] : ['x', 0]),
       ]);
       expect(calls).toBe(0);
       expect(expr.evaluate().re).toBe(0);
@@ -57,9 +52,9 @@ describe('CE-3806: a request in the operand of a numerical operator', () => {
   test('the witness', () => {
     const [bare, evaluated, product, infinite] = printed(`let F = exp(-t)
 print(nIntegrate(F, (t, 0, 1)))
-print(nIntegrate(evaluate(F), 0, 1))
-print(nIntegrate(evaluate(F * t), 0, 1))
-print(nIntegrate(evaluate(F), 0, Infinity))`).map(Number);
+print(nIntegrate(evaluate(F), (t, 0, 1)))
+print(nIntegrate(evaluate(F * t), (t, 0, 1)))
+print(nIntegrate(evaluate(F), (t, 0, Infinity)))`).map(Number);
     expect(bare).toBeCloseTo(1 - Math.exp(-1), 12);
     expect(evaluated).toBeCloseTo(1 - Math.exp(-1), 12);
     expect(product).toBeCloseTo(1 - 2 * Math.exp(-1), 12);
@@ -68,10 +63,10 @@ print(nIntegrate(evaluate(F), 0, Infinity))`).map(Number);
 
   test('NLimit, ND, a product with a request and a parameter', () => {
     const values = printed(`let F = exp(-t)
-print(nLimit(evaluate(F), 0))
-print(nd(evaluate(F), 0))
-print(nIntegrate(2 * evaluate(F), 0, 1))
-function g(p) { nIntegrate(evaluate(p), 0, 1) }
+print(nLimit(evaluate(F), t, 0))
+print(nd(evaluate(F), t, 0))
+print(nIntegrate(2 * evaluate(F), (t, 0, 1)))
+function g(p) { nIntegrate(evaluate(p), (x, 0, 1)) }
 print(g(x^2))`).map(Number);
     expect(values[0]).toBeCloseTo(1, 12);
     expect(values[1]).toBeCloseTo(-1, 8);
@@ -82,10 +77,10 @@ print(g(x^2))`).map(Number);
   test('boxed before the assignment', () => {
     const ce = new ComputeEngine();
     const box = (json: unknown) => ce.box(json as MathJsonExpression);
-    const integral = box(['NIntegrate', ['Evaluate', 'F'], 0, 1]);
-    const limit = box(['NLimit', ['Evaluate', 'F'], 0]);
-    const derivative = box(['ND', ['Evaluate', 'F'], 0]);
-    const held = box(['NIntegrate', ['ReleaseHold', 'H'], 0, 1]);
+    const integral = box(['NIntegrate', ['Evaluate', 'F'], ['Limits', 't', 0, 1]]);
+    const limit = box(['NLimit', ['Evaluate', 'F'], 't', 0]);
+    const derivative = box(['ND', ['Evaluate', 'F'], 't', 0]);
+    const held = box(['NIntegrate', ['ReleaseHold', 'H'], ['Limits', 'u', 0, 1]]);
     ce.assign('F', box(['Exp', ['Negate', 't']]));
     ce.assign('H', box(['Hold', ['Power', 'u', 2]]));
     expect(integral.evaluate().re).toBeCloseTo(1 - Math.exp(-1), 12);
@@ -116,8 +111,8 @@ print(g(x^2))`).map(Number);
       ['List', ['Evaluate', 'F'], 't'],
       ['Tuple', ['Evaluate', 'F'], 't'],
     ] satisfies MathJsonExpression[]) {
-      const nd = ce.box(['ND', operand, 0]);
-      expect(nd.type.toString()).toBe('list<number> | number | tuple');
+      const nd = ce.box(['ND', operand, 't', 0]);
+      expect(nd.type.matches('list<number> | number | tuple')).toBe(true);
       const value = nd.evaluate();
       expect(['List', 'Tuple']).toContain(value.operator);
       expect(value.type.matches(nd.type)).toBe(true);
@@ -137,11 +132,11 @@ print(g(x^2))`).map(Number);
     const ce = new ComputeEngine();
     let count = 0;
     ce.declare('mk', {
-      signature: '() -> expression',
+      signature: '() -> function',
       pure: false,
       evaluate: () => {
         count += 1;
-        return ce.box(['Exp', ['Negate', 't']]);
+        return ce.box(['Function', ['Exp', ['Negate', 't']], 't']);
       },
     });
     const residual = ce.box(['NLimit', ['Evaluate', ['mk']], 'a']).evaluate();
@@ -155,11 +150,11 @@ print(g(x^2))`).map(Number);
     const ce = new ComputeEngine();
     let count = 0;
     ce.declare('mk', {
-      signature: '() -> expression',
+      signature: '() -> function',
       pure: false,
       evaluate: () => {
         count += 1;
-        return ce.box(['Exp', ['Negate', 't']]);
+        return ce.box(['Function', ['Exp', ['Negate', 't']], 't']);
       },
     });
     const residual = ce

@@ -103,9 +103,10 @@ describe('a point argument with a complex-shaped coordinate', () => {
     // arm). With that arm, the sum in the emitted `P_0` declines as
     // arithmetic over a possibly list-valued operand. That decline compiles
     // its user-function operands first, so the more specific decline of the
-    // inner call is the one reported.
+    // inner call is the one reported: `A(e_0)` is a point with a complex
+    // coordinate, which the parameter `V_1` of `d_iv` does not take.
     expect(() => compile(call, { fallback: false, mode: 'complex' })).toThrow(
-      /a body of `A` that is not a scalar or a point of numbers/
+      /the parameter `V_1` of `d_iv` is not a scalar/
     );
   });
 

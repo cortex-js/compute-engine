@@ -72,7 +72,7 @@ describe('a value that does not fit a declared scalar parameter', () => {
   test('an absent value at a parameter that is not numeric', () => {
     expect(
       late('(string) -> unknown', ['Function', ['Length', 's'], 's'], 'Missing')
-    ).toBe('Error(ErrorCode("incompatible-type", "string", "missing"), "Missing")');
+    ).toBe('"Missing"');
   });
 
   test('each cell of a list is checked', () => {
@@ -154,9 +154,6 @@ describe.each([1, 2])(
 
     test('NaN and an absent value at a numeric parameter', () => {
       expect(late('(integer) -> unknown', INC, 'NaN', assignments)).toBe('NaN');
-      // An absent argument at a numeric parameter gives `Missing` without
-      // running the body (`docs/ERROR-MODEL.md`, "`Missing` is a result
-      // only").
       expect(late('(number) -> unknown', INC, 'Missing', assignments)).toBe(
         '"Missing"'
       );

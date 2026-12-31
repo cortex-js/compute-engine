@@ -327,18 +327,18 @@ describe('COMPILED PARAMETER DEFAULTS: DECLARED DEFAULTS AND OTHER ROUTES', () =
     expect(ce.box(expr).evaluate().re).toBe(6);
   });
 
-  test('a supplied absent cell of a broadcast is passed through', () => {
+  test('a supplied absent cell reaches the fallback in the body', () => {
     const ce = new ComputeEngine();
     ce.declare('g', '(broadcastable<real> = 2) -> real');
     ce.assign('g', ce.box(['Function', ['Coalesce', 'k', 0], 'k']));
     expect(ce.box(['g']).evaluate().toString()).toBe('2');
-    // The cell `Missing` is not filled with the default 2: it stays `Missing`.
+    // Coalesce supplies 0. The default 2 applies only to an omitted argument.
     expect(
       ce
         .box(['g', ['List', 'Missing', 3]])
         .evaluate()
         .toString()
-    ).toBe('["Missing",3]');
+    ).toBe('[0,3]');
   });
 });
 

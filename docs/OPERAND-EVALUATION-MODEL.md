@@ -1,6 +1,8 @@
 # When operators evaluate their operands
 
-This policy applies to new and existing operators. The
+[Ordinary calls](SCOPING-MODEL.md#the-arguments-of-a-call) pass values.
+An operator can also ask for a name, a pattern or a computation. Its form
+and the operand position tell the caller which to supply. The
 [migration examples](#migration-examples) show how to make value
 requests explicit in programs written before the change.
 
@@ -39,7 +41,9 @@ interpretation gives a useful answer.
 | --- | --- | --- |
 | A value | Evaluate the operand when demanded. A symbolic result is still a value. | An addend |
 | A canonical expression | Prepare escapes, then canonicalize without evaluating the target. | A compound target of `ReplaceAll` |
-| A mathematical variable | Use the identifier as written and bind it in the documented scope. | The variable in `D(x^2, x)` |
+| A mathematical variable | Select this name throughout the formula and the formulas it reads. | The variable in `D(x^2, x)` |
+| An index | Introduce a fresh local for each iteration. Read the bounds in the enclosing scope. | The index in `sum(x, (x, 1, 3))` |
+| A callback | Pass a [function value](SCOPING-MODEL.md#operators-that-expect-a-function) with its own parameters. | `map(x => a*x, L)` |
 | A pattern | Preserve pattern structure and the scope of captures. | The left side of a rewrite rule |
 | A unit specification | Interpret the entire specification in the unit vocabulary. | The target in `unitConvert(q, m/s)` |
 | A computation | The operator decides when to run it. | An `If` arm or a loop body |
@@ -106,7 +110,7 @@ the call returns.
   the match. The pattern keeps its spelling.
 - With outer `x = 9` and parameter `x = 5`, `ReplaceAll(x^2+y, Rule(y, 3))`
   must give 28. The unmatched `x` still needs its binding after the
-  replacement. The delayed case currently gives 84 (CE-5251).
+  replacement.
 
 Prepare the target, pattern and replacement at their own times as
 [specified below](#scope-of-the-decisions). Preserving a read must not
@@ -122,10 +126,10 @@ before widening a scope walk.
   failure. For a computed mathematical variable, resolve the request in
   the enclosing scope before binding the resulting symbol. A number is
   an invalid variable, even when it came from a variable with a good name.
-- **`Hold(e)`** constructs a quotation on demand. Inside `Hold`, the operands
-  of `IsSame`, a `ReplaceAll` target, a `Rule` pattern or a symbolic
-  `D`, `Integrate`, `Limit`, `Series`, `JacobianMatrix`, `Solve` or `NSolve` formula, `Evaluate(e)` inserts the computed value,
-  including its wrapper if the value is a quotation.
+- **`Hold(e)`** constructs a quotation on demand. Inside `Hold`, the
+  operands of `IsSame`, a `ReplaceAll` target or a `Rule` pattern,
+  `Evaluate(e)` inserts the computed value, including its wrapper if the
+  value is a quotation. A nested calculus formula owns its own requests.
 - **`ReleaseHold(h)`** reads `h` and removes one quotation layer if present.
   In a value position it runs the released code. Inside a quotation it
   inserts one subtree without running it.
@@ -178,13 +182,13 @@ survives assignment and function return.
 | Expression | Stored quotation |
 | --- | --- |
 | `Hold(D(a*x^2, x))` | The derivative call itself |
-| `Hold(evaluate(D(a*x^2, x)))` | `Hold(2*a*x)` |
-| `Hold(evaluate(D(evaluate(a)*x^2, x)))` | `Hold(6*x)` |
+| `Hold(evaluate(D(a*x^2, x)))` | `Hold(30)` |
+| `Hold(D(evaluate(a)*x^2, x))` | The derivative call, with its own request still inside |
 
-If `h` holds the middle result, `ReleaseHold(h)` in a value position
-gives `30`. In `D(ReleaseHold(h), x)` the splice supplies `2*a*x` and
-the derivative gives `2*a`. A closure inserted as a value retains its
-lexical bindings.
+The middle request computes the derivative `6x` at `x = 5` before storing
+it. If `h` holds that result, `ReleaseHold(h)` gives `30` and
+`D(ReleaseHold(h), x)` differentiates the constant 30, giving 0.
+See [the quotation tests](../test/compute-engine/calculus/quotation-derivative.test.ts).
 
 An inner quotation owns its own requests. Constructing
 `Hold(Hold(evaluate(tick())))` makes no call. Releasing the outer
@@ -223,15 +227,15 @@ quotation constructs the inner one and calls `tick` once.
   `Series` and `JacobianMatrix` is a function, or an expression evaluated with no value for
   the named variable
   ([Operators that expect a function](SCOPING-MODEL.md#operators-that-expect-a-function)).
-  Orders, bounds, points and directions are values. Keep the `D` node
-  until evaluation so `D(random(), [x, 0])` returns a call without a draw.
+  Orders, bounds, points and directions are values. Order zero returns
+  the value of the formula. `D(random(), [x, 0])` draws once when evaluated.
   An integral, limit, series or derivative that stays symbolic does not
   outlive the names of its call. When a function, a block or an iteration
   ends, the values of its parameters, locals and index replace these names
   in the formula, as they do in a closed form. With
   `f(a) = integrate(max(a, sin(x*w)), (x, 0, 1))`, `f(2)` is the integral
-  of `max(2, sin(x*w))`. A `D` or a `Series` with no variable written is a
-  function of the names written in it.
+  of `max(2, sin(x*w))`. A `D` or a `Series` with no variable written requires
+  a function value.
   A pipe supplies its topic as a value in the formula slot, when a required argument is
   missing: `x^3 |> D(x)` applies `D(x)`, the derivative of a function named `x`, to `x^3`. Polynomial operations resolve a requested
   variable before shielding it. A constant result warrants no warning.

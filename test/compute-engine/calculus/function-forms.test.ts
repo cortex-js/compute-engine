@@ -130,8 +130,7 @@ describe('a function alone supplies the variable', () => {
 describe('a formula keeps its reading', () => {
   test.each<[Json, string]>([
     [['D', ['f', 'x'], 'x'], '2x'],
-    // With no variable, the expression is read as a function of its names.
-    [['D', ['Power', 'x', 3]], '(x) => 3x^2'],
+    [['D', ['Power', 'x', 3], 'x'], '3x^2'],
     [['D', 'f', 'x'], '2x'],
     [['D', 'p', 'x'], '6x'],
     [['Integrate', ['Power', 'x', 2], 'x'], '1/3 * x^3'],

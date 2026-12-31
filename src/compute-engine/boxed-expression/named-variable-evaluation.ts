@@ -10,6 +10,7 @@
  * operator then runs on the evaluated formula, and a result that is a formula in
  * `x` is taken at the value of `x`.
  */
+import { withSmallOpenValues } from './open-values.js';
 import { flatLimitsSpan } from './binding-sites.js';
 import type {
   Expression,
@@ -522,16 +523,6 @@ function* namedVariableSteps(
   const names = variableNamesOf(head, ops);
   if (names === undefined) return undefined;
 
-  // A function that is written has the variable as its parameter: that is the
-  // canonical form of a formula. Another function names its variable already.
-  if (
-    isFunction(ops[0], 'Function') &&
-    ops[0].ops
-      .slice(1)
-      .some((x) => !names.includes(functionLiteralParameterName(x)))
-  )
-    return functionWithVariable(ce, names);
-
   // A name with no value is a formula, also when it is declared.
   const definitionsOf = (names: string[]) =>
     outside(() =>
@@ -554,24 +545,39 @@ function* namedVariableSteps(
   const symbolsOf = (names: string[]) =>
     new Map(names.map((n) => [n, variables.get(n)!]));
 
-  const source = bodyOf(ops[0]);
+  // Solvers and JacobianMatrix keep the supplied function as written.
+  // Other operators have already bound their formulas.
+  const source =
+    isSolverHead(head) || head === 'JacobianMatrix' ? ops[0] : bodyOf(ops[0]);
   const written =
     head === 'Limit' ? outside(() => withFractions(source, names)) : source;
   const isExact = written === source;
-  let formula = outside(() =>
-    evaluateFormula(ce, head, written, variables, hidden)
+  const evaluateWritten = () =>
+    evaluateFormula(ce, head, written, variables, hidden);
+  // The operator needs only the numbers of the formula.
+  const isNumerical =
+    head === 'NIntegrate' ||
+    head === 'NLimit' ||
+    head === 'ND' ||
+    ((head === 'Integrate' || head === 'Limit') && numericApproximation);
+  const small = outside(() =>
+    isNumerical && written.isPure
+      ? withSmallOpenValues([...variables.keys()], evaluateWritten)
+      : evaluateWritten()
   );
+  let formula = small ?? written;
   formula = (yield* withAwaitedCalls(formula, (x) =>
     outside(() => evaluateFormula(ce, head, x, variables, hidden))
   ))!;
   // The formula stays as it is written, and its value is computed at each point, when
-  // a statement in it waits for the variable (`if x < 1 { c = 2 }`), when the rules
+  // its value is too large (`withSmallOpenValues()`), when a statement in it waits for the variable (`if x < 1 { c = 2 }`), when the rules
   // of the operator would take shared parts again and again, or when the terms of its
   // value cancel at a point (`legendreP(60, x)` at 0.95). The value of a call that
   // waits for an argument (`p(k)`, with `p(n) = if n <= 0 { 1 } else { x*p(n - 1) }`)
   // is one more step of the recursion each time.
   // A sum up to the variable is a step function, and its closed form is not.
   const waits =
+    small === undefined ||
     isUndecidedCondition(formula, variables) ||
     ((head === 'Integrate' || head === 'Limit') && sumsTo(written, names));
   if (isError(formula) && !waits) return formula;
@@ -1350,9 +1356,10 @@ function withOperatorsAt(
 }
 
 /** The value of the formula `written`, whose value `f` is a function, at the variables:
- * with `g(p) = D(p, x)`, `g(sin)` is the derivative of `sin(x)`. A literal names its
- * own variables, and a formula that has a variable is taken at it already
- * (`D(f(x), x)`, with a function `f` of two parameters): these are errors. */
+ * with `g(p) = D(p, x)`, `g(sin)` is the derivative of `sin(x)`. A formula
+ * that already uses a free variable, as in `D(f(x), x)`, has been
+ * applied. A literal or a function form such as `D(f)` supplies its
+ * own function even when it reads a coefficient with that name. */
 function atVariables(
   ce: ComputeEngine,
   written: Expression,
@@ -1361,7 +1368,13 @@ function atVariables(
   evaluate: (formula: Expression) => Expression
 ): Expression {
   const names = [...variables.keys()];
-  if (!isFunction(written, 'Function') && !names.some((n) => written.has(n))) {
+  const suppliesFunction =
+    isFunction(written, 'Function') ||
+    (isFunction(written) && isFunctionForm(written.operator, written.ops));
+  if (
+    suppliesFunction ||
+    !names.some((n) => written.freeVariables.includes(n))
+  ) {
     const value = evaluate(ce._fn('Apply', [f, ...variables.values()]));
     if (!isFunctionValue(value, names)) return value;
   }

@@ -30,47 +30,14 @@ reviewing, or staging. They own worktrees, worker limits, locks, review
 requirements, staging, and handoffs. If a session-start notice reports a failed
 nightly run, tell the user; do not take over that investigation unless asked.
 
-## What a call does with its arguments
+## Derive behavior from the language rules
 
-This rule decides many scoping questions. Read it before you call a result with
-a formula argument right or wrong, and before you change a substitution.
-
-1. An argument is evaluated in the caller, before the call. With `x = 5`,
-   `f(x^2)` passes 25. Only a `hold` parameter receives the argument as written.
-2. An argument that still has a name with no value is a formula, an ordinary value.
-   Its names stay names of the caller. They are never the parameter of a function, a
-   local or an index with the same spelling: with `g(p) = (x => p + x)`,
-   `g(x^2)(3)` is `x^2 + 3`.
-3. An operator that names its variable (`D(e, x)`, `integrate(e, (x, a, b))`,
-   `limit(e, x, a)`, `solve(e, x)`, …) is about the name `x`: every `x` in `e`, and in
-   the formulas that `e` reads, is the variable. With `g(p) = D(2p, x)`, `g(x^2)` is
-   `4x`. The other names have their values, and a function that `e` calls runs as usual.
-4. Where a library operator expects a function (`map`, `nIntegrate`, `D`, …) and no
-   variable is named, an expression that is not a function is not evaluated: it is
-   read as a function. Its parameters are the names written in it, except constants,
-   whether or not they have a value. When their number is not the one that the
-   operator needs, the call is an error. A name alone is the name of a function.
-5. The result does not depend on when the body runs. An element of a list, a
-   `map` or a function that the call returns has the value it has during the
-   call.
-
-The cases, with examples and the functions that implement them, are in
-[docs/SCOPING-MODEL.md](docs/SCOPING-MODEL.md), "The arguments of a call".
-
-## What a type says
-
-**A type describes successful values.** Any expression can also give an error or
-an absent value, whatever its type, and no type needs to say so. `list<number>`
-means that each element that has a value is a number.
-
-1. A check of a value against a declared type tests its good parts. Do not refuse a
-   value because one of its parts is an error or `Missing`.
-2. An error spreads when an operation needs the value, not when the value is stored
-   or passed on. With `p = (2, err)`, `p[1]` is 2, and `p + (1, 1)` is the error.
-
-The rules are in [docs/TYPE-SYSTEM.md](docs/TYPE-SYSTEM.md), "What a type says", and
-[docs/ERROR-MODEL.md](docs/ERROR-MODEL.md), §3, which also lists where the engine
-does not follow them yet.
+Start with [Language rules](ARCHITECTURE.md#language-rules) and follow the
+link to the owning model. For substitution, read [the arguments of a
+call](docs/SCOPING-MODEL.md#the-arguments-of-a-call). For admission and
+propagation read [what a type says](docs/TYPE-SYSTEM.md#what-a-type-says)
+and [the error model](docs/ERROR-MODEL.md), §3. Keep semantic definitions
+in their models. Record experiments and superseded decisions in plans.
 
 ## An example with an unclear answer
 
@@ -155,6 +122,11 @@ For a bug fix or a change in behavior, work in this order.
    reconstruction made unnecessary by the change. Rerun the examples and
    the affected tests, including other execution paths the rule covers.
 
+Test the relationship between equivalent programs where possible. Derive
+the expectations independently before reading old answers. Include a control
+where the programs should differ, and check at least one answer independently.
+Replay old inputs against the rule before removing redundant coverage.
+
 An old test records an expectation. If it conflicts with the rule, resolve
 the conflict before preserving either behavior in code. Replace superseded
 expectations, consolidate duplicates and retain independent coverage in
@@ -187,7 +159,8 @@ change behavior need only their relevant checks.
     issue, the recorded priority once the board has reviewed it; a proposed P0
     waits for the board.
 
-  Every other defect the task finds is an issue file in `issues/`, with its
+  Every other defect the task finds belongs in a new or existing issue in
+  `issues/` under [one issue per defect](docs/ISSUE_TRACKING.md#one-issue-per-defect), with its
   impact, probability and witness, written as that document says (search
   `issues/` and `issues/CLOSED.md` first: a match is a decided item). In this
   repository this rule replaces the one in `~/.claude/SHARED-BOX-PROTOCOL.md`

@@ -154,9 +154,9 @@ describe('Limits at zero and infinity', () => {
     ['CE-4142', 'D(x^2,symbol("x"))', '2x'],
     ['CE-4142', 'solve(x^2=4,symbol("x"))', '[2,-2]'],
     ['CE-4142', 'integrate(x^2,(symbol("x"),0,1))', '1/3'],
-    ['CE-4088', 'let e=n^2+1\nlimit(evaluateAt(e,t),t,2)', '5'],
-    ['CE-4088', 'let e=n^2+1\nD(evaluateAt(e,t),t)', '2t'],
-    ['CE-4088', 'let e=n^2+1\nseries(evaluateAt(e,t),t,0,3)', 't^2 + 1'],
+    ['CE-4088', 'let e=n=>n^2+1\nlimit(evaluateAt(e,t),t,2)', '5'],
+    ['CE-4088', 'let e=n=>n^2+1\nD(evaluateAt(e,t),t)', '2t'],
+    ['CE-4088', 'let e=n=>n^2+1\nseries(evaluateAt(e,t),t,0,3)', 't^2 + 1'],
   ])('%s: %s', (_, source, expected) => {
     expect(value(source)).toBe(expected);
   });
@@ -204,7 +204,7 @@ describe('Limits at zero and infinity', () => {
     ['CE-4179', 'x/(x-1000)', 1],
     ['CE-4179', '1/(x-1000)', 0],
   ] as const)('%s: numeric limit of %s', (_, body, expected) => {
-    expect(Number(value('nLimit(' + body + ',oo)'))).toBeCloseTo(expected, 8);
+    expect(Number(value('nLimit(x => ' + body + ',oo)'))).toBeCloseTo(expected, 8);
   });
 
   test('CE-4169: the bounded remainder vanishes after division', () => {
@@ -576,7 +576,10 @@ describe('LIMIT', () => {
         .box(['Limit', body, 'x', 0])
         .evaluate()
         .toString();
-      const twoArg = engine.box(['Limit', body, 0]).evaluate().toString();
+      const twoArg = engine
+        .box(['Limit', ['Function', body, 'x'], 0])
+        .evaluate()
+        .toString();
       expect(threeArg).toEqual(twoArg);
       expect(threeArg).toBe('1/2');
     });
@@ -587,7 +590,10 @@ describe('LIMIT', () => {
         .box(['Limit', body, 'x', 0])
         .evaluate()
         .toString();
-      const twoArg = engine.box(['Limit', body, 0]).evaluate().toString();
+      const twoArg = engine
+        .box(['Limit', ['Function', body, 'x'], 0])
+        .evaluate()
+        .toString();
       expect(threeArg).toEqual(twoArg);
     });
 
@@ -1266,7 +1272,7 @@ describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
   test('the witness of the issue', () => {
     expectClose(
       values(
-        '[nLimit((2^n / n^3)^(1/n), oo), nLimit(n*(e - (1 + 1/n)^n), oo), nLimit((1 + 1/n)^(n^2) * exp(-n), oo), nLimit((n!)^(1/n)/n, oo)]'
+        '[nLimit(n => (2^n / n^3)^(1/n), oo), nLimit(n => n*(e - (1 + 1/n)^n), oo), nLimit(n => (1 + 1/n)^(n^2) * exp(-n), oo), nLimit(n => (n!)^(1/n)/n, oo)]'
       ),
       [2, Math.E / 2, Math.exp(-1 / 2), 1 / Math.E]
     );
@@ -1278,7 +1284,7 @@ describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
   test('the ratio test on a user function', () => {
     expectClose(
       values(
-        'let a = n => n^3 / 2^n\nlet b = n => n! / n^n\n[nLimit(a(n+1)/a(n), oo), nLimit(b(n+1)/b(n), oo)]'
+        'let a = n => n^3 / 2^n\nlet b = n => n! / n^n\n[nLimit(n => a(n+1)/a(n), oo), nLimit(n => b(n+1)/b(n), oo)]'
       ),
       [1 / 2, 1 / Math.E]
     );
@@ -1287,7 +1293,7 @@ describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
   test('a limit at 0, at -oo, and of a binomial coefficient', () => {
     expectClose(
       values(
-        '[nLimit((1+x)^(1/x^2) * exp(-1/x), 0), nLimit((1+x)^(1/x^2) * exp(-1/x), 0, 0), nLimit((1 - 1/n)^(n^2) * exp(n), -oo), nLimit(binomial(2n, n) * sqrt(n) / 4^n, oo)]'
+        '[nLimit(x => (1+x)^(1/x^2) * exp(-1/x), 0), nLimit(x => (1+x)^(1/x^2) * exp(-1/x), 0, 0), nLimit(n => (1 - 1/n)^(n^2) * exp(n), -oo), nLimit(n => binomial(2n, n) * sqrt(n) / 4^n, oo)]'
       ),
       [
         Math.exp(-1 / 2),
@@ -1308,7 +1314,7 @@ describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
       // before the slow term is small: the samples from there are 1.
       '1 + (1 + 1/n)^(n^3) * exp(-n^2 + n/2) * (1 + n^(-0.3))',
     ])
-      expect(run(`nLimit(${f}, oo)`).re).toBeNaN();
+      expect(run(`nLimit(n => ${f}, oo)`).re).toBeNaN();
   });
 
   test('a slow convergence with an asymptotic expansion has its value', () => {
@@ -1322,14 +1328,14 @@ describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
       // CE-4097: even the last finite sample misses the transition.
       ['(n!)^(1/n)/n * (1 + n/(10^20 + n))', 2 / Math.E],
     ] as const)
-      expect(run(`nLimit(${f}, oo)`).re).toBeCloseTo(value, 12);
+      expect(run(`nLimit(n => ${f}, oo)`).re).toBeCloseTo(value, 12);
   });
 
   test('an exponentially small term is not lost', () => {
     // At n = 150, `1 + e^(-n)` needs 66 digits.
     expectClose(
       values(
-        '[nLimit(2 + exp(2n) * (1 - tanh(n)), oo), nLimit((1 - tanh(n + 1000)) / exp(-2 * (n + 1000)), oo), nLimit((1 + 1/n^n)^(n^n), oo), nLimit(erfc(n) * exp(n^2) * n, oo)]'
+        '[nLimit(n => 2 + exp(2n) * (1 - tanh(n)), oo), nLimit(n => (1 - tanh(n + 1000)) / exp(-2 * (n + 1000)), oo), nLimit(n => (1 + 1/n^n)^(n^n), oo), nLimit(n => erfc(n) * exp(n^2) * n, oo)]'
       ),
       [4, 2, Math.E, 1 / Math.sqrt(Math.PI)]
     );
@@ -1338,13 +1344,13 @@ describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
   test('a power with a very large exponent is not computed', () => {
     // It would take about 10 s for one sample.
     for (const f of ['(1 + 1/n)^(n^n)', '(1 + 1/n)^(n!)'])
-      expect(run(`nLimit(${f}, oo)`).re).toBeNaN();
+      expect(run(`nLimit(n => ${f}, oo)`).re).toBeNaN();
   });
 
   test('the samples at a raised precision leave the engine unchanged', () => {
     const ce = new ComputeEngine();
     const pi = ce.expr('Pi').N().toString();
-    executeEpsil(ce, 'nLimit((n!)^(1/n)/n, oo)');
+    executeEpsil(ce, 'nLimit(n => (n!)^(1/n)/n, oo)');
     expect(ce.precision).toBe(new ComputeEngine().precision);
     expect(ce.expr('Pi').N().toString()).toBe(pi);
   });

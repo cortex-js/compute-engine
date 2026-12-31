@@ -48,6 +48,7 @@ import {
   createSysRuntime,
   engineRuntimeSource,
   makeSysHelpers,
+  sampledMaker,
   twoStageRunner,
   type SysHelpers,
 } from '../javascript-runtime.js';
@@ -111,6 +112,7 @@ import {
   LOGIC,
   expressionOf,
   printProgram,
+  printSampled,
   spellingOf,
   type Printed,
   type RegionSpelling,
@@ -124,6 +126,7 @@ import {
   TEXT_REGIONS,
   TEXT_REGIONS_BIGINT,
 } from './print-js-text.js';
+import { MAX_LIST_RECURSION } from './list-recursion.js';
 import { arrayEntryCheck } from './lower-arrays.js';
 import { staleArrays } from '../../boxed-expression/boxed-array.js';
 
@@ -708,6 +711,7 @@ export const JS: Syntax = deepFreeze({
     'rows.symmetric': '_SYS.matrixIsSymmetric($0, $1)',
     'rows.diagonal': '_SYS.matrixIsDiagonal($0, $1)',
     'rows.extent': { text: '_extent($0)', helpers: ['_extent'] },
+    'recursion.next': { text: '_recurs($0)', helpers: ['_recurs'] },
     'mrowreduce': '_SYS.matrixRowReduce($0, $1)',
     'binomial': '_SYS.binomial($0, $1)',
     // A count that is NaN (a bound with no value) is an empty list.
@@ -1003,6 +1007,7 @@ export const JS: Syntax = deepFreeze({
       'const _lookup = (d, k, missing) => k !== undefined && Object.hasOwn(d, k) ? d[k] : missing;',
     // `AssertPresent`: the interpreter's value is the error
     // `expected-present`.
+    _recurs: `const _recurs = (k) => { if (!(k < ${MAX_LIST_RECURSION})) throw new RangeError("a recursion of more than ${MAX_LIST_RECURSION} calls"); return false; };`,
     _present:
       "const _present = (m, x) => { if (m) throw new Error('expected-present: AssertPresent of an absent value'); return x; };",
     // The value of a store in a channel of a `color` cell, whose typed array
@@ -1243,6 +1248,7 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'sigma1': '_SYS.bint.sigma1($0)',
     'nextprime': '_SYS.bint.nextprime($0)',
     'nextprimek': '_SYS.bint.nextprimek($0, $1)',
+    'ackermann': '_SYS.bint.ackermann($0, $1)',
     'lucas': '_SYS.bint.lucas($0)',
     'catalan': '_SYS.bint.catalan($0)',
     'subfactorial': '_SYS.bint.subfactorial($0)',
@@ -1312,6 +1318,7 @@ export const JS_BIGINT: Syntax = deepFreeze({
     // Of a matrix of a size known at run time, of the order `rows.order`.
     'rows.power': '_SYS.bmatrixPower($0, $1)',
     'rows.extent': JS.ops['rows.extent'],
+    'recursion.next': JS.ops['recursion.next'],
     // A list local written in place: the index of `get` and `set` is the
     // position from 0 of `wix`, a `bigint`.
     'copy': JS.ops.copy,
@@ -1559,6 +1566,12 @@ export type JavaScriptResult = {
    *  `run-async.ts`) over `preambleOnce`, which gives the promise of the
    *  value. */
   readonly asyncCode?: string;
+  /** The code of the option `sampled` (`printSampled()`), over
+   *  `preambleOnce`, and the functions that it gives. */
+  readonly sampled?: {
+    readonly code: string;
+    readonly make: () => (vars: unknown) => unknown;
+  };
 };
 
 /** The runtime `_SYS` of the code: over the engine `ce` (its draws, its
@@ -3076,8 +3089,7 @@ export function printJavaScript(
           `(${previous}_boxed ? ${fallback} : (+${previous}))`,
       },
     };
-  const printed = printProgram(
-    p,
+  const counted: Syntax =
     budget === undefined
       ? syntax
       : {
@@ -3094,10 +3106,8 @@ export function printJavaScript(
             ),
             ...(passes ? [`  _SYS.countLoopPass(${budget});`] : []),
           ],
-        },
-    rows,
-    once
-  );
+        };
+  const printed = printProgram(p, counted, rows, once);
   // The asynchronous text: the `async` copies of the functions that wait,
   // and the entry, each of which restores the caller's state when it ends.
   let asyncCode: string | undefined;
@@ -3141,6 +3151,18 @@ export function printJavaScript(
     ...(syntax.entry?.(printed.body) ?? printed.body),
   ].join('\n');
   const literal = entry.literal === true;
+  // A kept part would not count its passes again, so nothing is kept.
+  const sampledCode =
+    lazy || counts
+      ? undefined
+      : printSampled(
+          p,
+          counted,
+          syntax.entry === undefined ? rows : bigintRows(rows),
+          once,
+          (lines) => syntax.entry?.(lines) ?? lines,
+          syntax.entry !== undefined
+        );
   const expression =
     !literal && !counts && syntax.entry === undefined
       ? expressionOf(printed.body)
@@ -3216,5 +3238,13 @@ export function printJavaScript(
     run,
     printed,
     ...(asyncCode === undefined ? {} : { asyncCode }),
+    ...(sampledCode === undefined
+      ? {}
+      : {
+          sampled: {
+            code: sampledCode,
+            make: sampledMaker(runtimeOf(ce), preambleOnce, sampledCode),
+          },
+        }),
   };
 }

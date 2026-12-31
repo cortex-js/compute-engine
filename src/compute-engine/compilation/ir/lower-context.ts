@@ -202,21 +202,29 @@ export class WidenList extends LowerAgain {
   }
 }
 
-/** The constant length of the list result of each recursive user function
- *  whose signature states none: by its binding, then by its `laneKey()`. */
-export type ResultLengths = ReadonlyMap<object, ReadonlyMap<string, number>>;
+/** What an earlier lowering found about the list result of a user function
+ *  and its signature does not state: a constant length, or that its elements,
+ *  declared `number`, are complex. */
+export type SettledResult = { length?: number; complex?: true };
 
-/** The decline of a user function whose body is a list of the constant
- *  length `length`, where its recursive call took the declared list of a
- *  run-time length (`define()` of `lower-functions.ts`): `lower()` lowers
- *  the program again with that length as the one of the result
- *  (`ResultLengths`). `key` and `lane` name the function. */
-export class SettleLength extends LowerAgain {
+/** The settled results, by the binding of the function, then by its
+ *  `laneKey()`. */
+export type SettledResults = ReadonlyMap<
+  object,
+  ReadonlyMap<string, SettledResult>
+>;
+
+/** The decline of a user function whose body is not the list that its
+ *  signature gives, which leaves `found` open (`define()` of
+ *  `lower-functions.ts`): `lower()` lowers the program again with `found` as
+ *  a part of the signature (`SettledResults`). `key` and `lane` name the
+ *  function. */
+export class SettleResult extends LowerAgain {
   constructor(
     d: Decline,
     readonly key: object,
     readonly lane: string,
-    readonly length: number
+    readonly found: SettledResult
   ) {
     super(d);
   }

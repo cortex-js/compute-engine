@@ -32,7 +32,7 @@ describe('CE-3878 limits at infinity from an asymptotic expansion', () => {
     'truncate(x^2-1)/(x^2+5)',
   ])('CE-4010: the rounding error of %s vanishes', (body) => {
     expect(run('limit(' + body + ',x,oo)')).toBe('1');
-    expect(run('nLimit(' + body + ',oo)')).toBe('1');
+    expect(run('nLimit(x => ' + body + ',oo)')).toBe('1');
   });
 
   test('the witness of the issue', () => {

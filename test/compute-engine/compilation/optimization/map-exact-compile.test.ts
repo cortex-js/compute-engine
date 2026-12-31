@@ -366,7 +366,7 @@ describe('exact Map compile — symbol-valued sources (amendment R6)', () => {
     ce.assign('L6', ce.box(['List', ...integers(200)]));
     const m = ce.box(['Add', 'L6', 1]).evaluate();
     expect(m.operator).toBe('Map');
-    expect(m.op2.symbol).toBe('L6'); // the source really is the SYMBOL
+    expect(m.op2.json).toEqual(['List', ...integers(200)]);
 
     const compiled = drain(m);
     expect(stats.attempts).toBe(1);

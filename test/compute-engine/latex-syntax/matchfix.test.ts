@@ -242,43 +242,21 @@ describe('EVALUATEAT LATEX ROUND TRIP', () => {
         .json
     ).toEqual(2);
     expect(
-      engine.parse('\\left.\\frac{x^3}{3}\\right|_0^1').evaluate().toString()
+      engine.parse('\\left.\\frac{x^3}{3}\\right|_{x=0}^1').evaluate().toString()
     ).toBe('1/3');
   });
 
-  test('the bounds of an expression of several variables are for x', () => {
-    expect(
-      engine.parse('\\left.kx\\right|_{2}^{5}').evaluate().toString()
-    ).toBe('3k');
-    expect(
-      engine.parse('\\left.\\frac{ax^2}{2}\\right|_0^1').evaluate().toString()
-    ).toBe('1/2 * a');
-    // One point is for `x` too, and never a partial application.
-    expect(
-      engine.parse('\\left.\\left(kx\\right)\\right|_{2}').evaluate().toString()
-    ).toBe('2k');
-    expect(
-      engine.parse('\\left.\\left(ab\\right)\\right|_{2}').evaluate().operator
-    ).toBe('EvaluateAt');
-    // A tuple point gives one coordinate per variable.
-    expect(
-      engine
-        .box(['EvaluateAt', ['Multiply', 'x', 'y'], ['Tuple', 1, 2]])
-        .evaluate().json
-    ).toEqual(2);
-    expect(
-      engine.parse('\\left.\\left(xy\\right)\\right|_{(1,2)}').evaluate().json
-    ).toEqual(2);
-    // A bound is not a tuple: the form keeps the parse it had.
-    expect(
-      engine.parse('\\left.\\left(x^2\\right)\\right|_{(1,2)}^{3}', {
-        form: 'raw',
-      }).operator
-    ).toBe('Power');
-    // With no `x`, the variable is not known: the form stays unevaluated.
-    expect(engine.parse('\\left.ab\\right|_{2}^{5}').evaluate().operator).toBe(
-      'EvaluateAt'
-    );
+  test('a bar applied to a formula must name its variable', () => {
+    for (const body of ['kx', 'ab', 'x^2']) {
+      expect(engine.parse(`\\left.${body}\\right|_{2}^{5}`).evaluate().isValid)
+        .toBe(false);
+    }
+    expect(engine.parse('\\left.kx\\right|_{x=2}^{5}').evaluate().toString())
+      .toBe('3k');
+    // A tuple with a superscript is not a pair of bounds.
+    expect(engine.parse('\\left.\\left(x^2\\right)\\right|_{(1,2)}^{3}', {
+      form: 'raw',
+    }).operator).toBe('Power');
   });
 
   test('two points in a list with no name are the bounds', () =>

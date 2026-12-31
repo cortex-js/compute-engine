@@ -2781,7 +2781,10 @@ export function prepareDocument(
          * Run and consume results synchronously before the next input change. */
         createValuePass(names: ReadonlySet<string>) {
           if (disposed) throw new Error('Document revision is disposed');
-          const owned = new Map<BoxedValueDefinition, PreparedDocumentDefinition>();
+          const owned = new Map<
+            BoxedValueDefinition,
+            PreparedDocumentDefinition
+          >();
           for (const row of preparedDefinitions) {
             if (
               row.role !== 'value' ||

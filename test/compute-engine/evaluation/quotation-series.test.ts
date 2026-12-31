@@ -23,11 +23,7 @@ describe.each(['sync', 'async'])('Series quotation (%s)', (mode) => {
     // `p` alone is the name of a function, and its value is not one.
     expect(((await run('series(p)')) as unknown[])[0]).toBe('Error');
     expect(await run('series(p,x,0,1)')).toEqual(['BigO', ['Power', 'x', 2]]);
-    expect(await run('series(evaluate(p))')).toEqual([
-      'Function',
-      ['Block', ['Power', 'x', 2]],
-      'x',
-    ]);
+    expect(((await run('series(evaluate(p))')) as unknown[])[0]).toBe('Error');
     expect(await run('series(evaluate(p),x,0,1)')).toEqual([
       'BigO',
       ['Power', 'x', 2],

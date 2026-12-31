@@ -1,6 +1,13 @@
 import { BigDecimal } from '../../big-decimal/index.js';
 import { bitLength } from '../../big-decimal/utils.js';
 
+/** The largest decimal exponent of an integer that `bigint()` expands to its
+ * digits. Above about 3·10^8 digits a bigint cannot hold the integer, and
+ * below that the conversion can take seconds that no time limit can stop. */
+export const MAX_EXPANDED_EXPONENT = 1_000_000;
+
+/** The integer `a`, or `null` when `a` is not an integer or is too large to
+ * expand (see `MAX_EXPANDED_EXPONENT`). */
 export function bigint(
   a: BigDecimal | number | bigint | string
 ): bigint | null {
@@ -30,7 +37,7 @@ export function bigint(
       typeof (a as any).toFixed === 'function')
   ) {
     const bd = a as BigDecimal;
-    if (!bd.isInteger()) return null;
+    if (!bd.isInteger() || bd.exponent > MAX_EXPANDED_EXPONENT) return null;
     // Use toFixed(0) to get the full integer representation without
     // scientific notation (which would have a decimal point like "3.14e+10")
     return BigInt(bd.toFixed(0));
@@ -56,7 +63,7 @@ export function bigint(
     // throws `RangeError: Invalid string length`). A 1M-digit integer still
     // works today and stays supported; anything larger has no exact reading
     // here, so bail like the `exp < 0` case (the caller falls back to a float).
-    if (exp > 1_000_000) return null;
+    if (exp > MAX_EXPANDED_EXPONENT) return null;
     s = m[1] + '0'.repeat(exp);
   }
 

@@ -1822,6 +1822,9 @@ or a list declines where an operator reads it with no test:
   settles the shape for both `Sum` and `Mean` of real points. A tuple-typed
   `Mean` also compiles for a variable length, giving a tuple of NaNs
   when empty.
+- a recursive function whose list result is declared with elements of type
+  `complex`. Declared with elements of type `number`, which admits a complex
+  value, it compiles in the mode `complex`;
 - a recursive function whose list or tuple result has no stated element
   type (the point function `Q(i) = \operatorname{PointList}(1, 0)` for
   `i ≤ 0` and
@@ -3118,8 +3121,10 @@ answers the projective infinity `~oo` at run time — a division pole, a Gamma
 or Factorial pole — a float-only target answers the IEEE `Infinity`. The
 projection keeps the infinite magnitude and drops the direction `~oo` never
 had. A pole that the compiler finds at compile time (an embedded `~oo`
-constant, a constant `1/0`) declines: `x + 1/0`, `x = 1/0` and `x < 1/0`
-decline. `NaN` remains reserved for the
+constant, a constant `1/0`) declines as an operand: `x + 1/0`, `x = 1/0` and
+`x < 1/0` decline. As an arm of a conditional on JavaScript it is `Infinity`
+(`Which(x = 0, 1/0, True, x)`), the value that `1/x` in its place gives at 0.
+`NaN` remains reserved for the
 genuinely indeterminate (`0/0`, `0 · ∞`) and for NaN propagation under
 Contract B's `propagate` policy.
 
@@ -3209,7 +3214,11 @@ evaluated by the interpreter when the code is generated, so `0 < 1/0` and
 2026-10-21). An operation of an input and an operand whose exact value is
 `~oo` (`1/0`) declines, with the cause "a complex number with an infinite
 part", so the interpreter gives its value: `x < 1/0` declines on the three
-targets, and `x = 1/0` and `x + 1/0` on `javascript`.
+targets, and `x = 1/0` and `x + 1/0` on `javascript`. An arm of a conditional
+that is a constant pole is `Infinity` in the modes `strict` and `complex` of
+`javascript`, and declines on the other targets and in the mode `bigint`. An
+operation that reads the value of the conditional then reads `Infinity`, as in
+the table: `5 < If(x = 0, 1/0, x)` is `true` at 0.
 
 A point (a tuple of numbers) divided by zero is the same case, coordinate by
 coordinate. The interpreter gives `~oo` for each nonzero coordinate, and the
@@ -4138,6 +4147,35 @@ or a worker. A smaller `chunk` can repeat more preparation. No table stays
 active across a yield. The hint leaves `run()`, stored and reloaded code,
 GLSL and interval results unchanged. See the IR README, “Batch preparation”.
 
+**Sampled inputs.** `sampled` is an array of names: the inputs whose value
+changes at each call, on `javascript` (every mode) and `interval-js`. The
+result of an expression then has `prepare(inputs)`, which takes the other
+inputs and gives the function of the sampled ones. The value of a call is that
+of `run()` with the inputs of both. A part of the code that depends on no
+sampled input is computed at its first use and kept by that function:
+
+- A part under a condition is computed when a call first needs it, and not
+  before. A part that throws is computed again at the next call.
+- A part with an effect is never kept: a random draw, a call of a function of
+  the host, a name read through `vars`.
+- An argument of a user function is fixed when every call of that function in
+  the code gives it the same value. The parameters of a recursive function are
+  not fixed, but a call of it with fixed arguments is kept.
+- A sampled input is read from the second object, any other input from the
+  first one only. `prepare()` reads the values of its object once; a list in
+  it must not change in place while the function is in use.
+
+A batch whose columns and index axes are all sampled computes such a part once
+(once in each slice of `broadcastAsync()`, on a worker too). `prepare()` is
+also there when nothing is kept: when the code has no such part, counts
+`Loop` passes (`iterationBudget`), has a `vars` text that is not a read of one
+key of the inputs object, reads or
+writes an array of the engine, calls a function of the host, has a reference
+(the option `references`), or was declined (the interpreter). It then calls
+`run()`. A function literal has no `prepare()`, and the option has no effect on
+`glsl`. `loadPrepared()` of the two runtimes gives `prepare()` for stored code,
+from the field `sampled` of the result. See the IR README, “Sampled inputs”.
+
 With `to: 'glsl'` the compiler takes a scalar
 or a list result of stated length (a point `vec2(cos(t), sin(t))`; a list of
 2 to 4 numbers is a `vecN`, another length a `float[n]`) of real, integer or
@@ -4596,6 +4634,14 @@ operations: with `p := k ↦ |√k|`, `p(x)` at `x = -4` is `2`, as the
 interpreter computes it. An argument on the complex lane at a parameter
 declared `real` declines with `lane-mismatch`: with `p` declared
 `(real) -> real`, `p(√y)` declines in the `complex` mode.
+
+In JavaScript's `complex` mode, an inferred numeric point or list of points
+keeps its tuple dimensions and uses the numeric representation of the
+compiled body when the result is settled before callers use it. For example,
+`A(p) = (1, arccos(p.z))` with `p: broadcastable<tuple<number, number, number>>`
+returns a point with inferred type `tuple<integer, number>`. At `p.z = 3`,
+`PointX(A(p))` gives `1` and `PointY(A(p))` gives `arccos(3)` as a complex
+number. The same rule applies when `A` broadcasts over a list of points.
 
 A function whose result jumps at a point (`Floor`, `Ceil`, `Round`,
 `Sign`, a comparison) of an exact rational constant that no double holds

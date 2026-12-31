@@ -54,7 +54,7 @@ describe('SOLVE: A COMPUTED COLLECTION IS AN INCOMPATIBLE-TYPE ERROR', () => {
   test('Linspace with the unknown omitted (box route)', () => {
     const r = solveBox(['Solve', ['Linspace', 'a', 0, 3]]);
     expect(r.toString()).toBe(
-      `Error(ErrorCode("incompatible-type", "boolean | number", "list<number>"), Linspace(a, 0, 3))`
+      `Error(ErrorCode("incompatible-type", "function", "list<number>"), Linspace(a, 0, 3))`
     );
   });
 
@@ -63,7 +63,7 @@ describe('SOLVE: A COMPUTED COLLECTION IS AN INCOMPATIBLE-TYPE ERROR', () => {
       '\\operatorname{Solve}(\\operatorname{Linspace}(a, 0, 3))'
     );
     expect(r.toString()).toBe(
-      `Error(ErrorCode("incompatible-type", "boolean | number", "list<number>"), Linspace(a, 0, 3))`
+      `Error(ErrorCode("incompatible-type", "function", "list<number>"), Linspace(a, 0, 3))`
     );
   });
 

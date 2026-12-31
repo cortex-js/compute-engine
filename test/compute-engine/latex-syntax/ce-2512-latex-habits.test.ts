@@ -723,16 +723,14 @@ describe('CE-2512 GROUP C', () => {
     expect(writes(open)).toBe('\\rbrack a, b\\lbrack');
     expect(writes(['Element', 'x', open])).toBe('x\\in\\lparen a, b\\rparen');
     const reversed = { openIntervalStyle: 'reversed-brackets' } as const;
-    // Only an open interval has reversed brackets: `\lbrack a, b\lbrack`
-    // would read as the start of a list.
-    expect(writes(halfOpen, reversed)).toBe('\\lparen a, b\\rbrack');
-    expect(writes(rightOpen, reversed)).toBe('\\lbrack a, b\\rparen');
+    expect(writes(halfOpen, reversed)).toBe('\\rbrack a, b\\rbrack');
+    expect(writes(rightOpen, reversed)).toBe('\\lbrack a, b\\lbrack');
     expect(writes(open, reversed)).toBe('\\rbrack a, b\\lbrack');
     expect(writes(['Element', 'x', open], reversed)).toBe(
       'x\\in\\rbrack a, b\\lbrack'
     );
     expect(writes(['Union', rightOpen, halfOpen], reversed)).toBe(
-      '\\lbrack a, b\\rparen\\cup\\lparen a, b\\rbrack'
+      '\\lbrack a, b\\lbrack\\cup\\rbrack a, b\\rbrack'
     );
     // Two open intervals in a row read as two intervals: `b\\lbrack\\cup\\rbrack`
     // is not an index of `b`.

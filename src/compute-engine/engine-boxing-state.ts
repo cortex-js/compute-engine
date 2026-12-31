@@ -53,9 +53,38 @@ export class EngineBoxingState<Scope extends object> {
     return trials.length === 0 ? undefined : trials[trials.length - 1];
   }
 
+  /** The number of trials in progress that test a hypothesis (`withTrial()`). */
+  private _hypotheses = 0;
+
+  /** True in a trial that tests a hypothesis: a result computed now can
+   * depend on it, so a cache does not keep it (`_resultMayBeDiscarded()`). */
+  get testsHypothesis(): boolean {
+    return this._hypotheses > 0;
+  }
+
   /** Run `fn`, a trial (see `_trials`), in an environment of its own, which
-   * is thrown away at the end, also on a throw. */
+   * is thrown away at the end, also on a throw. The trial tests a hypothesis:
+   * the operands of an arm of an overload have the types of that arm. */
   withTrial<T>(fn: () => T): T {
+    this._hypotheses += 1;
+    try {
+      return this._inTrialEnvironment(fn);
+    } finally {
+      this._hypotheses -= 1;
+    }
+  }
+
+  /** Run `fn`, an evaluation that the program does not contain, such as the
+   * search of a closed form: what it requires of a name is not a requirement
+   * of the program, and is thrown away as in a trial. It tests no hypothesis,
+   * so the caches keep its results, as those of any evaluation. Without them,
+   * the signature of each function in a chain of calls is derived again at
+   * each read, in a time exponential in the length of the chain. */
+  withSearch<T>(fn: () => T): T {
+    return this._inTrialEnvironment(fn);
+  }
+
+  private _inTrialEnvironment<T>(fn: () => T): T {
     const enclosing = this.trialEnvironment();
     const env =
       enclosing === undefined
@@ -269,15 +298,18 @@ export class EngineBoxingState<Scope extends object> {
       completed = true;
       return result;
     } finally {
-      // An exception: the writes of the failed pass are not kept.
-      if (!completed) this._discardUnitWrites();
-      for (const env of this._journaled) env.endJournal();
+      // Reset the root state before any call: near the stack limit a call
+      // here can throw, and the state must not stay active.
+      const journaled = this._journaled;
       this._journaled = [];
       this._rootActive = false;
       this._isPersistentScope = null;
       this._persistentScopeOf = null;
       this._unitEnvironment = null;
       this._madeDefinitions = null;
+      // An exception: the writes of the failed pass are not kept.
+      if (completed) for (const env of journaled) env.endJournal();
+      else discardUnitWrites(journaled);
     }
   }
 
@@ -301,17 +333,16 @@ export class EngineBoxingState<Scope extends object> {
     if (!this._rootActive || !this._isPersistentScope) return undefined;
     return this._isPersistentScope(scope);
   }
+}
 
-  /** Undo all the writes of the root construction in each journaled
-   * environment, and close the journals. The undo sends no engine-wide
-   * event: it moves the counter of the environment
-   * (`UnitEnvironment.undoJournal()`), and a type cached from an entry of
-   * the environment keeps that counter (rule 9 of
-   * `docs/plans/2026-11-09-binding-units-slice-1-spec.md`). */
-  private _discardUnitWrites(): void {
-    if (this._journaled.length === 0) return;
-    for (const env of this._journaled) env.undoJournal(0);
-    for (const env of this._journaled) env.endJournal();
-    this._journaled = [];
-  }
+/** Undo all the writes of the root construction in each journaled
+ * environment, and close the journals. The undo sends no engine-wide
+ * event: it moves the counter of the environment
+ * (`UnitEnvironment.undoJournal()`), and a type cached from an entry of
+ * the environment keeps that counter (rule 9 of
+ * `docs/plans/2026-11-09-binding-units-slice-1-spec.md`). Called by
+ * `withRootRepair()` after its state is reset. */
+function discardUnitWrites(journaled: UnitEnvironment[]): void {
+  for (const env of journaled) env.undoJournal(0);
+  for (const env of journaled) env.endJournal();
 }

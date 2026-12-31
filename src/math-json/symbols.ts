@@ -76,7 +76,7 @@ function isRecommendedScripts(text: string): boolean {
  *
  * Check for symbols matching a profile of [Unicode UAX31](https://unicode.org/reports/tr31/)
  *
- * See https://cortexjs.io/math-json/#symbols for a full definition of the
+ * See https://epsil.dev/math-json/#symbols for a full definition of the
  * profile.
  */
 

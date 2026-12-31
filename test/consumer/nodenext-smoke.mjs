@@ -40,14 +40,14 @@ if (!existsSync(entryDts)) {
   process.exit(1);
 }
 
-// Resolve the CLI entry (lib/tsc.js) of the module aliased as `typescript`.
-// This is the TS 6 API package (@typescript/typescript6), which the tooling
-// keeps for programmatic use; its bin is named `tsc6` (the native TS 7 package
-// owns the `tsc` bin), so we resolve lib/tsc.js directly rather than by bin
-// name. This must be TS 6: the smoke test type-checks with skipLibCheck:false
-// under nodenext, which needs the full programmatic compiler.
+// The native compiler (@typescript/native, npm:typescript@7), the same one that
+// `npm run typecheck` uses. Its `exports` map does not list lib/tsc.js, so the
+// path is built from the package directory.
 const require = createRequire(import.meta.url);
-const tsc = join(dirname(require.resolve('typescript')), 'tsc.js');
+const tsc = join(
+  dirname(require.resolve('@typescript/native/package.json')),
+  'lib/tsc.js'
+);
 if (!existsSync(tsc)) {
   console.error(`nodenext-smoke: TypeScript not found at ${tsc}.`);
   process.exit(1);

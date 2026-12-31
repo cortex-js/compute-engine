@@ -987,8 +987,12 @@ export function lowerMachineProgram(
         // A bounded stream consumer emits its own source. Reaching this
         // branch means we would allocate the entire range before printing.
         if (args.some((x) => Math.abs(machineValue(x) ?? 0) === Infinity))
-          return fail(node, 'Expected a finite range. Use take to select a prefix.');
-        if (needsRangeText) return 'R.rangeOf(' + args.map(read).join(',') + ')';
+          return fail(
+            node,
+            'Expected a finite range. Use take to select a prefix.'
+          );
+        if (needsRangeText)
+          return 'R.rangeOf(' + args.map(read).join(',') + ')';
         break;
       case 'Take':
       case 'TakeWhile':
@@ -1587,13 +1591,7 @@ export function lowerMachineProgram(
       // Canonical arithmetic can reorder two terms. Preserve argument
       // positions even when the written operator is subtraction.
       return (
-        '((r,l)=>' +
-        callee + '(l,r)' +
-        ')(' +
-        read(b) +
-        ',' +
-        read(a) +
-        ')'
+        '((r,l)=>' + callee + '(l,r)' + ')(' + read(b) + ',' + read(a) + ')'
       );
     }
     if (args.some((x) => operator(x) === 'NamedArgument')) {
@@ -1904,7 +1902,9 @@ export function lowerMachineProgram(
               `if(${cell})R.store(...${cell},${value});else ` +
               pattern(root, env, false) +
               '=' +
-              'R.store(' + [read(root), ...indices, value].join(',') + ')' +
+              'R.store(' +
+              [read(root), ...indices, value].join(',') +
+              ')' +
               ';';
           };
           const write = resolve(a);

@@ -352,20 +352,10 @@ describe('Program uses one sequence on every execution route', () => {
     expect(executeEpsil(ce, 'let z=z+1; z').value.json).toBe(21);
   });
 
-  test('the names of a limit that names no variable are its parameters', () => {
-    const value = (source: string) =>
-      executeEpsil(new ComputeEngine(), source).value.toString();
-    // A list is a parameter as any other name.
-    expect(value('function f(){let L=[1,2];limit(sum(L),1)};f()')).toBe('1');
-    expect(value('let L=[1,2]; limit(sum(L),4)')).toBe('4');
-    expect(value('let a=5; limit(a+h,1)')).toContain('callback-arity');
-    expect(value('let a=5; limit(a+h,h,1)')).toBe('6');
-  });
-
-  test('a hoisted const is excluded from implicit calculus variables', () => {
+  test('a function reads a hoisted constant in its limit', () => {
     const result = executeEpsil(
       new ComputeEngine(),
-      'const a=5; function g(){limit(a+h,1)}; g()'
+      'const a=5; function g(){limit(h => a+h,1)}; g()'
     );
     expect(result.value.json).toBe(6);
     expect(result.diagnostics).toEqual([]);

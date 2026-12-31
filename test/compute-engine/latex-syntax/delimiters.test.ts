@@ -1,4 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { LatexSyntax } from '../../../src/compute-engine/latex-syntax/latex-syntax';
+import { _Parser } from '../../../src/compute-engine/latex-syntax/parse';
 import { engine as ce } from '../../utils';
 
 describe('DELIMITERS', () => {
@@ -381,5 +383,51 @@ describe('Fence-less Delimiter around a fenced collection (Tycho item 230)', () 
     expect(JSON.stringify(reparsed.json)).toEqual(
       '["InvisibleOperator","q",["Delimiter",["Delimiter",["Sequence","x","y"],"\'(,)\'"]]]'
     );
+  });
+});
+
+describe('NESTED DELIMITERS THAT DO NOT CLOSE', () => {
+  // An enclosure that does not close is read again by each enclosure around
+  // it. The time must not be exponential in the nesting depth (GitHub #738).
+  const parses = (latex: string): number => {
+    const spy = jest.spyOn(_Parser.prototype, 'parseExpression');
+    try {
+      new LatexSyntax().parse(latex);
+      return spy.mock.calls.length;
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  test.each<[string, (n: number) => string]>([
+    ['\\sin(', (n) => '\\sin('.repeat(n) + 'x+' + ')'.repeat(n)],
+    ['|', (n) => '|'.repeat(2 * n)],
+    ['\\left|', (n) => '\\left|'.repeat(n) + 'x'],
+    ['[', (n) => '['.repeat(n) + 'x+' + ']'.repeat(n)],
+    // Valid input: the bars pair only after a second reading of each body
+    ['|x-', (n) => '|x-'.repeat(2 * n) + '1' + '|'.repeat(2 * n)],
+    // Each level declares a symbol in a scope of its own
+    [
+      '\\sum_{i=1}^{n}(',
+      (n) => '\\sum_{i=1}^{n}('.repeat(n) + 'x+' + ')'.repeat(n),
+    ],
+    ['(x\\mapsto(', (n) => '(x\\mapsto('.repeat(n) + 'x+' + ')'.repeat(n)],
+  ])('%s: the work is polynomial in the depth', (_, latex) => {
+    // Twice the depth, at most 2^3 = 8 times the parses. The depths are small
+    // so that an exponential parser fails this test and does not hang.
+    expect(parses(latex(6))).toBeLessThan(8 * parses(latex(3)));
+  });
+
+  test('the error and the nested absolute values are the same', () => {
+    const syntax = new LatexSyntax();
+    expect(syntax.parse('|x-|y-|z-1|||')).toEqual([
+      'Abs',
+      [
+        'Subtract',
+        'x',
+        ['Abs', ['Subtract', 'y', ['Abs', ['Subtract', 'z', 1]]]],
+      ],
+    ]);
+    expect(JSON.stringify(syntax.parse('\\sin(\\sin(x+))'))).toContain('Error');
   });
 });

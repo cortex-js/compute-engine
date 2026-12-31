@@ -558,10 +558,7 @@ describe('A NUMBER COMPUTED FROM AN ABSENT POINT OF A LIST', () => {
   });
 });
 
-// A default fills only an argument that the call leaves out (item 3.4.5 of
-// the CE language release, user decision 2026-11-02): an absent argument
-// supplied at a parameter with a default reaches the call, which is
-// `Missing`.
+// The type describes successful results. Only omission selects the default.
 test('an absent argument at a parameter with a default', () => {
   const f = new ComputeEngine();
   f.declare('g', 'function');
@@ -570,7 +567,7 @@ test('an absent argument at a parameter with a default', () => {
     f.box(['Function', 'x', ['Optional', ['Typed', 'x', "'integer'"], 2]])
   );
   const e = f.box(['g', ['First', ['List']]]);
-  expect(e.type.toString()).toBe('missing');
+  expect(e.type.toString()).toBe('integer');
   expect(e.evaluate().json).toBe('Missing');
   expect(f.box(['g']).evaluate().json).toBe(2);
 });
@@ -663,17 +660,13 @@ test('a coordinate of an absent point cell is NaN', () => {
   expect(W.evaluate().json).toEqual(['List', 2, 'NaN']);
 });
 
-// A default of the declared signature fills only an argument that the call
-// leaves out (item 3.4.5 of the CE language release, user decision
-// 2026-11-02): a supplied absent argument at the numeric parameter reaches
-// the call, which is typed `missing` and gives `Missing`.
 describe('A DECLARED DEFAULT AT A NUMERIC PARAMETER', () => {
-  test('a supplied absent argument: the call is typed missing', () => {
+  test('supplying an absent argument preserves the declared result type', () => {
     const f = new ComputeEngine();
     f.declare('g', '(integer, integer = 2) -> integer');
     f.assign('g', f.box(['Function', ['Add', 'x', 'k'], 'x', 'k']));
     const call = f.box(['g', 1, ['First', ['List']]]);
-    expect(call.type.toString()).toBe('missing');
+    expect(call.type.toString()).toBe('integer');
     expect(call.evaluate().json).toBe('Missing');
     expect(f.box(['g', 1]).evaluate().json).toBe(3);
   });
@@ -690,7 +683,7 @@ describe('A LITERAL DEFAULT AT A DECLARED NUMERIC PARAMETER', () => {
     f.declare('g', '(number) -> number');
     f.assign('g', f.box(D as any));
     const call = f.box(['g', ['First', ['List']]]);
-    expect(call.type.toString()).toBe('missing');
+    expect(call.type.toString()).toBe('number');
     expect(call.evaluate().json).toBe('Missing');
     expect((await call.evaluateAsync()).json).toBe('Missing');
   });
@@ -707,35 +700,21 @@ describe('A LITERAL DEFAULT AT A DECLARED NUMERIC PARAMETER', () => {
   });
 });
 
-// A function literal under a declared signature, held as an operator
-// definition, gives `Missing` for an absent argument at a numeric parameter
-// without running its body, as it does when it is held as a value.
-describe('AN ABSENT ARGUMENT AT A NUMERIC PARAMETER OF AN OPERATOR', () => {
-  const setup = (): ComputeEngine => {
-    const f = new ComputeEngine();
-    f.declare('g', {
+test.each(['Missing', 3])(
+  'a declared function can ignore an argument that evaluates to %s',
+  async (value) => {
+    const ce = new ComputeEngine();
+    ce.declare('g', {
       signature: '(number) -> unknown',
-      evaluate: f.box(['Function', 7, 'x']),
+      evaluate: ce.box(['Function', 7, 'x']),
     });
-    f.declare('u', 'unknown');
-    return f;
-  };
-  test('an argument that evaluates to Missing', async () => {
-    const f = setup();
-    const call = f.box(['g', 'u']);
-    f.assign('u', f.box('Missing'));
-    expect(call.evaluate().json).toBe('Missing');
-    expect((await call.evaluateAsync()).json).toBe('Missing');
-  });
-
-  test('a present argument runs the body', async () => {
-    const f = setup();
-    const call = f.box(['g', 'u']);
-    f.assign('u', 3);
+    ce.declare('u', 'unknown');
+    const call = ce.box(['g', 'u']);
+    ce.assign('u', ce.box(value));
     expect(call.evaluate().json).toBe(7);
     expect((await call.evaluateAsync()).json).toBe(7);
-  });
-});
+  }
+);
 
 // A false restriction of a point is the point of `NaN` coordinates, the
 // absent value of the domain of a point (user decision of 2026-11-03), on the

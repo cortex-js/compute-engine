@@ -36,9 +36,11 @@ import {
   MAX_EXACT_RESULT_DIGITS,
   MAX_DIGIT_ITERATION_DIGITS,
   MAX_VALUE_SCALED_ITERATIONS,
+  ackermann,
   approximateDigitCount,
   bigintDigitsLSB,
   catalanNumber,
+  conwayChain,
   digitSum,
   digitsOf,
   distinctPrimes,
@@ -50,6 +52,7 @@ import {
   isPerfect,
   isPerfectPower,
   isSquareFree,
+  knuthUpArrow,
   log10Factorial,
   lucasNumber,
   moebius,
@@ -1264,6 +1267,103 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         if (k === null || k < 1n) return undefined;
         return ce.number(carmichaelLambda(k, ce._deadlineFrame));
       }),
+    },
+
+    KnuthUpArrow: {
+      description:
+        'Knuth up-arrow notation. `KnuthUpArrow(a, k, b)` puts `k` arrows between `a` and `b`. One arrow denotes exponentiation, two denote tetration. Towers beyond the exact size limit stay symbolic.',
+      signature:
+        '(broadcastable<integer>, broadcastable<integer>, broadcastable<integer>) -> integer',
+      examples: ['KnuthUpArrow(2, 2, 4)  // 65536'],
+      parameters: [
+        {
+          description:
+            'The integer base, positive when there are two arrows or more.',
+          sample: '2',
+        },
+        { description: 'The positive number of arrows.', sample: '2' },
+        { description: 'The nonnegative right operand.', sample: '6' },
+      ],
+      evaluate: floatResultIfFloatOperand(
+        ([a, k, b], { engine: ce, numericApproximation }) => {
+          const base = toBigint(a);
+          const rank = toBigint(k);
+          const right = toBigint(b);
+          if (base !== null && rank !== null && right !== null) {
+            const value = knuthUpArrow(base, rank, right);
+            if (value !== undefined) return ce.number(value);
+          }
+          // One arrow is a power. A negative exponent is outside the domain:
+          // its value is not an integer.
+          if (rank !== 1n || b.isNonNegative !== true) return undefined;
+          const power = ce.function('Power', [a, b]);
+          return numericApproximation ? power.N() : power.evaluate();
+        }
+      ),
+    },
+
+    ConwayChain: {
+      description:
+        'A Conway chain of positive integers. Two entries give a power and three give `ConwayChain(a, b, k) = KnuthUpArrow(a, k, b)`. Longer chains stay symbolic unless a 1 ends the chain or the first two entries are both 2.',
+      signature: '(broadcastable<integer>+) -> integer',
+      examples: ['ConwayChain(2, 4, 2)  // 65536'],
+      parameters: [
+        { description: 'The positive entries in chain order.', sample: '2' },
+      ],
+      evaluate: floatResultIfFloatOperand(
+        (ops, { engine: ce, numericApproximation }) => {
+          const chain: bigint[] = [];
+          for (const op of ops) {
+            const entry = toBigint(op);
+            if (entry === null) return undefined;
+            chain.push(entry);
+          }
+          const value = conwayChain(chain);
+          if (value !== undefined) return ce.number(value);
+          // Two entries before the first 1 are a power, also when it is too
+          // large to write out.
+          const one = chain.indexOf(1n);
+          if ((one < 0 ? chain.length : one) !== 2 || chain.some((x) => x < 1n))
+            return undefined;
+          const power = ce.function('Power', [ops[0], ops[1]]);
+          return numericApproximation ? power.N() : power.evaluate();
+        }
+      ),
+    },
+
+    Ackermann: {
+      description:
+        'Return the Ackermann–Péter function of two nonnegative integers. `A(0,n) = n+1`, `A(m+1,0) = A(m,1)`, and `A(m+1,n+1) = A(m,A(m+1,n))`. Beyond a million digits, row 3 gives a symbolic power and the rows above it give Knuth up-arrows.',
+      signature: '(broadcastable<integer>, broadcastable<integer>) -> integer',
+      examples: ['Ackermann(3, 3)  // 61', 'Ackermann(4, 1)  // 65533'],
+      parameters: [
+        { description: 'The nonnegative row index m.', sample: '3' },
+        { description: 'The nonnegative column index n.', sample: '3' },
+      ],
+      evaluate: floatResultIfFloatOperand(
+        ([m, n], { engine: ce, numericApproximation }) => {
+          const row = toBigint(m);
+          const column = toBigint(n);
+          if (row === null || column === null || row < 0n || column < 0n)
+            return undefined;
+          const value = ackermann(row, column);
+          if (value !== undefined) return ce.number(value);
+          // A(m,n) + 3 = 2 ↑^(m-2) (n+3), and one arrow is a power. Keep the
+          // count as an integer even for rows too large to print one glyph
+          // per arrow.
+          const right = ce.number(column + 3n);
+          const tower =
+            row === 3n
+              ? ce.function('Power', [ce.number(2), right])
+              : ce.function('KnuthUpArrow', [
+                  ce.number(2),
+                  ce.number(row - 2n),
+                  right,
+                ]);
+          const result = ce.function('Add', [tower, ce.number(-3)]);
+          return numericApproximation ? result.N() : result;
+        }
+      ),
     },
 
     LucasL: {
@@ -3940,6 +4040,7 @@ registerNumericServices(NUMBER_THEORY_LIBRARY, {
   PartitionsQ: [1, 1, 'mod'],
   IsSquare: [1, 1],
   IsTriangular: [1, 1],
+  Ackermann: [2, 2],
   LucasL: [1, 1, 'mod'],
   BernoulliB: [1, 1],
   CatalanNumber: [1, 1],

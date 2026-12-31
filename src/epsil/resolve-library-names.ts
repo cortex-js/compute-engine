@@ -15,16 +15,6 @@ import type { BoxedDefinition } from '../compute-engine/global-types.js';
 import type { Type } from '../common/type/types.js';
 import { typeToString } from '../common/type/serialize.js';
 
-import { namesOf } from '../compute-engine/boxed-expression/implicit-function.js';
-import { implicitVariableCandidates } from '../compute-engine/boxed-expression/implicit-variable-rule.js';
-import {
-  namesKnownVariable,
-  namesNoVariable,
-} from '../compute-engine/boxed-expression/named-variable.js';
-import {
-  ANONYMOUS_SLOT_NAMES,
-  freeAnonymousSlots,
-} from '../compute-engine/boxed-expression/function-literal.js';
 import {
   UNIT_ALIASES,
   unitSpelling,
@@ -231,165 +221,6 @@ const VARIABLE_GROUP_HEADS = new Set([
   'Triple',
 ]);
 
-/** The operators that read their first operand as a function of one variable when the
- * call names no variable (`docs/SCOPING-MODEL.md`, "Operators that expect a
- * function"). */
-const ONE_VARIABLE_OPERATORS: ReadonlySet<string> = new Set([
-  'D',
-  'Integrate',
-  'Limit',
-  'ND',
-  'NIntegrate',
-  'NLimit',
-  'NSolve',
-  'Series',
-  'Solve',
-]);
-
-/** `node` without its requests: `evaluate(k)` reads `k` outside the function. */
-function withoutRequests(node: MathJsonExpression): MathJsonExpression {
-  const head = operator(node);
-  if (head === '') return node;
-  if ((canonicalLibraryName(head) ?? head) === 'Evaluate') return 0;
-  // A node with no request stays the same node: the sites of a nested call are kept for
-  // its node.
-  const ops = operands(node);
-  const kept = ops.map(withoutRequests);
-  if (kept.every((x, i) => x === ops[i])) return node;
-  return { ...(node as object), fn: [head, ...kept] } as MathJsonExpression;
-}
-
-/**
- * The parameter of the function that `f` stands for, as written in the program, or
- * `undefined` when `f` is a function, or an expression that has not exactly one name.
- *
- * The rule is the one of `implicitFunction()`: the names written in `f`, with or without
- * a value, that `f` does not bind and that are not a constant or a function.
- * `isBound(name)` says whether the program binds `name` at the call, and
- * `declarationOf(name)` gives its declaration when the program fixes it.
- */
-function implicitVariableOf(
-  ce: ComputeEngine,
-  f: MathJsonExpression | undefined,
-  source: string,
-  members: ReadonlyMap<string, ProtocolFunctionMember> | undefined,
-  isBound: (name: string) => boolean,
-  declarationOf: (name: string) => ProgramDeclaration | undefined,
-  memo: BinderSitesMemo
-): string | undefined {
-  if (f === undefined || symbol(f) !== null) return undefined;
-  if (operator(f) === 'Function') return undefined;
-  if (hasFreeAnonymousSlot(ce, f)) return undefined;
-
-  // A nested call sees the bindings of `f` and those of the program around the call. A
-  // name that `f` binds has no fixed declaration.
-  const groups = documentBindings(withoutRequests(f), source, {
-    binderSites: (node, isBoundInF) =>
-      memoizedBinderSites(
-        ce,
-        node,
-        source,
-        members,
-        (name) => isBoundInF(name) || isBound(name),
-        (name) => (isBoundInF(name) ? undefined : declarationOf(name)),
-        memo
-      ),
-  });
-
-  const names = new Set<string>();
-  // The names that the engine reads, with the written name of each. Each occurrence is
-  // read on its own: in `pi + `pi`*x`, the plain `pi` is the constant `Pi` and the
-  // verbatim `pi` is the raw symbol `pi`.
-  const engineNames = new Map<string, string>();
-  for (const group of groups) {
-    const { name } = group;
-    if (group.kind !== 'free' || occursAsHead(f, name)) continue;
-    if (isBound(name)) {
-      const declaration = declarationOf(name);
-      const value = declaration?.value;
-      if (declaration?.constant) continue;
-      if (value !== undefined && operator(value) === 'Function') continue;
-      names.add(name);
-      continue;
-    }
-    for (const { start } of group.occurrences) {
-      const isLibraryName =
-        source[start] !== '`' && ce.lookupDefinition(name) === undefined;
-      const library = isLibraryName ? canonicalLibraryName(name) : undefined;
-      engineNames.set(library ?? name, name);
-    }
-  }
-
-  // Boxing a name declares it in the current scope, so the names are boxed in a scope of
-  // their own.
-  ce.pushScope();
-  try {
-    // The second function gives a name that is also the name of an operator (`N`).
-    const list = ce.box(['List', ...engineNames.keys()]);
-    for (const x of [...namesOf(list), ...implicitVariableCandidates(list)])
-      names.add(engineNames.get(x) ?? x);
-  } finally {
-    ce.popScope();
-  }
-  const [name] = names;
-  if (names.size !== 1) return undefined;
-  // A site binds every occurrence of its written name, and the plain `pi` of
-  // `pi + `pi`*x` must stay free to become `Pi`.
-  const readings = [...engineNames.values()].filter((x) => x === name);
-  return readings.length > 1 ? undefined : name;
-}
-
-/**
- * Whether `f` holds an anonymous slot (`_`, `_1`) that no function literal
- * or pipe stage inside `f` binds, the test of `freeAnonymousSlots()`: the
- * engine then makes the slots the parameters, and the call binds no name. In
- * `limit(h + (1 |> _^2), 0)` the pipe binds the `_`, and the call binds `h`.
- * When the engine cannot box `f` (a recovered parse), any slot counts.
- */
-function hasFreeAnonymousSlot(
-  ce: ComputeEngine,
-  f: MathJsonExpression
-): boolean {
-  try {
-    return freeAnonymousSlots(ce.box(f, { form: 'raw' })).size > 0;
-  } catch {
-    return [...ANONYMOUS_SLOT_NAMES].some((slot) => occursAsValue(f, slot));
-  }
-}
-
-/**
- * The results of `binderSitesOf()` for the nodes of one tree, so that the
- * walk of a nested call (`nd(nd(h^3, 1), 1)`) is made once, not once for
- * each enclosing call that has an implicit variable.
- */
-type BinderSitesMemo = Map<
-  MathJsonExpression,
-  readonly BinderSite[] | undefined
->;
-
-function memoizedBinderSites(
-  ce: ComputeEngine,
-  node: MathJsonExpression,
-  source: string,
-  members: ReadonlyMap<string, ProtocolFunctionMember> | undefined,
-  isBound: (name: string) => boolean,
-  declarationOf: (name: string) => ProgramDeclaration | undefined,
-  memo: BinderSitesMemo
-): readonly BinderSite[] | undefined {
-  if (memo.has(node)) return memo.get(node);
-  const sites = binderSitesWithMemo(
-    ce,
-    node,
-    source,
-    members,
-    isBound,
-    declarationOf,
-    memo
-  );
-  memo.set(node, sites);
-  return sites;
-}
-
 /**
  * The variables a raw call to a library operator binds, and where each one
  * is visible.
@@ -424,7 +255,7 @@ function memoizedBinderSites(
  * gives the sites of the library `Sum`. The language server's scope model
  * (`documentBindings()`) makes this test before it asks for the sites.
  *
- * Three sources, combined:
+ * Two sources, combined:
  *
  * 1. The engine's binding-site selector of the callee (`Sum`, `Integrate`,
  *    `D`, the quantifiers, `Comprehension`, `Loop`), run in its `'pre'`
@@ -443,11 +274,9 @@ function memoizedBinderSites(
  *    variable is visible in the whole call. An operator that takes no
  *    variable (`Max`, `List`) binds nothing this way: `max(pi, pi)` is two
  *    constants.
- * 3. The parameter of an expression that is read as a function, when the call names no
- *    variable (`implicitVariableOf`): the one name written in it. In
- *    `limit(sin(h)/h, 0)`, the result is `[{ name: 'h', operands: [0] }]`. Such a
- *    variable is visible in the first operand only. An expression with another number
- *    of names gives an error, and no site.
+ *
+ * An operand that supplies a function binds no name in the call. A
+ * function literal introduces its own parameters inside its body.
  *
  * The callee is looked up under its written name first (an engine binding
  * wins), then under the library name its spelling stands for — unless it
@@ -469,10 +298,7 @@ function memoizedBinderSites(
  * `pi` is read as bound.
  *
  * `isBound(name)`, when given, says whether the program binds `name` at the
- * call, and `declarationOf(name)` gives its declaration when the program fixes it
- * (`ProgramDeclaration`); `documentBindings()` gives both to its `binderSites`
- * callback. Only the third source reads them: a `const` and a function are not
- * parameters, and any other name is one, with or without a value.
+ * call. The optional declaration callback remains for existing callers.
  */
 export function binderSitesOf(
   ce: ComputeEngine,
@@ -480,37 +306,10 @@ export function binderSitesOf(
   source: string,
   members?: ReadonlyMap<string, ProtocolFunctionMember>,
   isBound: (name: string) => boolean = () => false,
-  declarationOf: (name: string) => ProgramDeclaration | undefined = () =>
-    undefined
-): readonly BinderSite[] | undefined {
-  return binderSitesWithMemo(
-    ce,
-    node,
-    source,
-    members,
-    isBound,
-    declarationOf,
-    new Map()
-  );
-}
-
-/** `binderSitesOf()`, with the results already computed for the nodes of
- * the same tree. */
-function binderSitesWithMemo(
-  ce: ComputeEngine,
-  node: MathJsonExpression,
-  source: string,
-  members: ReadonlyMap<string, ProtocolFunctionMember> | undefined,
-  isBound: (name: string) => boolean,
-  declarationOf: (name: string) => ProgramDeclaration | undefined,
-  memo: BinderSitesMemo
+  _declarationOf?: (name: string) => ProgramDeclaration | undefined
 ): readonly BinderSite[] | undefined {
   const head = operator(node);
   if (head === '') return undefined;
-  // A callee that the program binds (`function sum(…)` above the call) is
-  // not the library operator. `documentBindings()` makes this test itself
-  // before it asks; the walk of the operand of an implicit-variable call
-  // starts inside that operand, so it does not see the bindings around it.
   if (isBound(head)) return undefined;
   const offsets = (node as { sourceOffsets?: [number, number] }).sourceOffsets;
   const verbatim = offsets !== undefined && source[offsets[0]] === '`';
@@ -534,9 +333,8 @@ function binderSitesWithMemo(
   const bound = new Set<string>();
 
   const selector = def.operator.bindingSites;
-  const isFunctionPlace = ONE_VARIABLE_OPERATORS.has(name);
   let boxed: Expression[] | undefined;
-  if (selector !== undefined || isFunctionPlace) {
+  if (selector !== undefined) {
     try {
       boxed = ops.map((op) => ce.box(op, { form: 'raw' }));
     } catch {
@@ -591,25 +389,6 @@ function binderSitesWithMemo(
       sites.push({ name: candidate, operands: 'all' });
     }
   });
-
-  // A call that names no variable: the first operand is a function.
-  if (
-    isFunctionPlace &&
-    boxed !== undefined &&
-    namesNoVariable(name, boxed) &&
-    !namesKnownVariable(name, boxed)
-  ) {
-    const variable = implicitVariableOf(
-      ce,
-      ops[0],
-      source,
-      members,
-      isBound,
-      declarationOf,
-      memo
-    );
-    if (variable !== undefined) sites.push({ name: variable, operands: [0] });
-  }
 
   return sites;
 }

@@ -530,7 +530,7 @@ describe('CE-3451: an equation that reads a variable with no value', () => {
   test.each([
     ['an assigned variable', 'let a: real\na = 3\nsolve(u == a, u)', '[3]'],
     ['the unknown', 'let u: real\nsolve(u^2 == 4, u)', '[2,-2]'],
-    ['an unknown that is not written', 'let a: real\nsolve(a == 2)', '[2]'],
+    ['a callback parameter shadows an uninitialized name', 'let a: real\nsolve(a => a - 2)', '[2]'],
     ['a name with no declaration', 'solve(u == a, u)', '[a]'],
     [
       'the index of a sum',

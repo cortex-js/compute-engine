@@ -2,7 +2,7 @@
   "name": "epsil",
   "displayName": "Epsil",
   "description": "Language support for Epsil — syntax highlighting, diagnostics, and run commands for .epsil files",
-  "version": "0.238.0",
+  "version": "0.240.0",
   "publisher": "FarfieldStudio",
   "license": "MIT",
   "icon": "icon.png",
@@ -227,7 +227,7 @@
     "@vscode/debugprotocol": "^1.68.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.1",
-    "typescript": "^6.0.0",
+    "typescript": "^7.1.2",
     "vscode-languageserver": "^9.0.1",
     "vscode-languageserver-textdocument": "^1.0.12"
   },
@@ -235,5 +235,9 @@
     "@vscode/vsce": {
       "minimatch": "^11.0.8"
     }
+  },
+  "allowScripts": {
+    "@vscode/vsce-sign@2.1.1": true,
+    "esbuild@0.28.2": true
   }
 }

@@ -41,13 +41,13 @@ describe('A name that holds a formula', () => {
     [['ND', 'G', 'x', 1], Math.cos(1)],
     [['NIntegrate', 'G', ['Limits', 'x', 0, 1]], ONE_MINUS_COS_1],
     [['Integrate', 'G', ['Limits', 'x', 0, 1]], ONE_MINUS_COS_1],
-    // `evaluate(G)` is replaced by the formula, which is read as a function.
-    [['Limit', ['Evaluate', 'G'], 0], 0],
-    [['NLimit', ['Evaluate', 'G'], 0], 0],
-    [['ND', ['Evaluate', 'G'], 1], Math.cos(1)],
-    [['NIntegrate', ['Evaluate', 'G'], 0, 1], ONE_MINUS_COS_1],
+    // An explicit read supplies the same formula for a named variable.
+    [['Limit', ['Evaluate', 'G'], 'x', 0], 0],
+    [['NLimit', ['Evaluate', 'G'], 'x', 0], 0],
+    [['ND', ['Evaluate', 'G'], 'x', 1], Math.cos(1)],
+    [['NIntegrate', ['Evaluate', 'G'], ['Limits', 'x', 0, 1]], ONE_MINUS_COS_1],
     [
-      ['Integrate', ['Evaluate', 'G'], ['Limits', 'Nothing', 0, 1]],
+      ['Integrate', ['Evaluate', 'G'], ['Limits', 'x', 0, 1]],
       ONE_MINUS_COS_1,
     ],
   ])('%j', (json, expected) => {
@@ -65,16 +65,16 @@ describe('A name that holds a formula', () => {
     const ce = engineWithG();
     const text = (latex: string) => ce.parse(latex).evaluate().toString();
     expect(text('\\int_0^1 G\\,dx')).toBe('1 - cos(1)');
-    expect(text('\\int_0^1 \\operatorname{Evaluate}(G)')).toBe('1 - cos(1)');
-    expect(text('\\int \\operatorname{Evaluate}(G)')).toBe('(x) => -cos(x)');
+    expect(text('\\int_0^1 \\operatorname{Evaluate}(G)\\,dx')).toBe('1 - cos(1)');
+    expect(text('\\int \\operatorname{Evaluate}(G)\\,dx')).toBe('-cos(x)');
     // `G` is the variable, and its value is not read.
     expect(text('\\int_0^1 G\\,dG')).toBe('1/2');
   });
 
   test('the value is read at evaluation: boxed before the assignment', () => {
     const ce = new ComputeEngine();
-    const integral = ce.parse('\\int_0^1 \\operatorname{Evaluate}(G)');
-    const limit = ce.box(['Limit', ['Evaluate', 'G'], 0]);
+    const integral = ce.parse('\\int_0^1 \\operatorname{Evaluate}(G)\\,dx');
+    const limit = ce.box(['Limit', ['Evaluate', 'G'], 'x', 0]);
     const nd = ce.box(['ND', 'G', 'x', 1]);
     ce.assign('G', ce.parse('\\sin(x)'));
     expect(integral.N().re).toBeCloseTo(ONE_MINUS_COS_1, 12);
@@ -87,11 +87,11 @@ describe('A name that holds a formula', () => {
     ce.assign('x', 4);
     ce.assign('G', ce.hold(['Sin', 'x']));
     expect(
-      ce.parse('\\int_0^1 \\operatorname{ReleaseHold}(G)').N().re
+      ce.parse('\\int_0^1 \\operatorname{ReleaseHold}(G)\\,dx').N().re
     ).toBeCloseTo(ONE_MINUS_COS_1, 12);
   });
 
-  test('two limits with no variable take two variables of the value', () => {
+  test('two named variables bind both names of a stored value', () => {
     const ce = new ComputeEngine();
     ce.assign('P', ce.parse('x y'));
     // ∫₀² ∫₀¹ x·y dx dy = 1/2 · 2 = 1
@@ -100,8 +100,8 @@ describe('A name that holds a formula', () => {
         .box([
           'Integrate',
           ['Evaluate', 'P'],
-          ['Limits', 'Nothing', 0, 1],
-          ['Limits', 'Nothing', 0, 2],
+          ['Limits', 'x', 0, 1],
+          ['Limits', 'y', 0, 2],
         ])
         .N().re
     ).toBeCloseTo(1, 12);

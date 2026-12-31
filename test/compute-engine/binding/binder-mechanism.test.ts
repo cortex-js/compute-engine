@@ -331,10 +331,10 @@ describe('quantifiers: the quantified variable is bound by the quantifier', () =
 describe('Limit: all three canonical paths bind the variable uniformly', () => {
   const body = ['Divide', ['Sin', 'x'], 'x'];
 
-  test('the To-form, the Wolfram form and the inferred form agree', () => {
+  test('the To-form, the Wolfram form and the function form agree', () => {
     const ce = new ComputeEngine();
     const parsed = ce.parse('\\lim_{x\\to 0}\\frac{\\sin x}{x}');
-    const inferred = ce.box(['Limit', body, 0]);
+    const literal = ce.box(['Limit', ['Function', body, 'x'], 0]);
     const wolfram = ce.box(['Limit', body, 'x', 0]);
     const toForm = ce.box(['Limit', body, ['To', 'x', 0]]);
     const applied = ce.function('Limit', [
@@ -345,8 +345,8 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
     for (const e of [wolfram, toForm, applied])
       expect(parsed.isSame(e)).toBe(true);
     // With no variable named, the limit holds a function.
-    expect(inferred.op1.operator).toBe('Function');
-    expect(inferred.evaluate().toString()).toEqual('1');
+    expect(literal.op1.operator).toBe('Function');
+    expect(literal.evaluate().toString()).toEqual('1');
     expect(parsed.evaluate().toString()).toEqual('1');
   });
 
@@ -370,222 +370,18 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
     expect(ce.box('x').evaluate().re).toEqual(5);
   });
 
-  // The implicit form `Limit(expr, point)` does not write its variable. The
-  // variable comes from the symbols written in the body, assigned or not, so
-  // the order of boxing and assignment does not change it. Before, an
-  // assignment made before boxing removed `x` from the unknowns of the body,
-  // and `Limit(√x, a)` was the limit of the constant `√4 = 2`.
-  describe('the implicit variable ignores an assigned value', () => {
-    const make = () => {
+  describe('Explicit function parameters', () => {
+    test.each(['before', 'after'])('assignment %s boxing leaves the parameter local', (when) => {
       const ce = new ComputeEngine();
-      ce.declare('x', 'real');
-      ce.declare('a', 'real');
-      ce.declare('y', 'real');
-      return ce;
-    };
-    const assign = (ce: ComputeEngine) => {
-      ce.assign('x', 4);
-      ce.assign('a', 3);
-      ce.assign('y', 5);
-    };
-    const cases: [string, any, number][] = [
-      ['Limit(√x, a)', ['Limit', ['Sqrt', 'x'], 'a'], Math.sqrt(3)],
-      // With a symbol in second position, `Limit(√x, a, 1)` names its
-      // variable `a` (CE-1433): the point with a direction is not a symbol.
-      [
-        'Limit(√x, 2a, 1)',
-        ['Limit', ['Sqrt', 'x'], ['Multiply', 2, 'a'], 1],
-        Math.sqrt(6),
-      ],
-      ['NLimit(√x, a)', ['NLimit', ['Sqrt', 'x'], 'a'], Math.sqrt(3)],
-      // A parenthesized operand is the expression it holds.
-      [
-        'Limit((√x), a)',
-        ['Limit', ['Delimiter', ['Sqrt', 'x']], 'a'],
-        Math.sqrt(3),
-      ],
-      [
-        'NLimit((√x), a)',
-        ['NLimit', ['Delimiter', ['Sqrt', 'x']], 'a'],
-        Math.sqrt(3),
-      ],
-      // The coefficient is supplied explicitly before choosing x.
-      [
-        'Limit(x·Evaluate(y), a)',
-        ['Limit', ['Multiply', 'x', ['Evaluate', 'y']], 'a'],
-        15,
-      ],
-      // A constant is not a candidate.
-      ['Limit(π·x, a)', ['Limit', ['Multiply', 'Pi', 'x'], 'a'], 3 * Math.PI],
-      // The index of a `Sum` is bound in the body: not a candidate.
-      [
-        'Limit(Σ n^x, a)',
-        ['Limit', ['Sum', ['Power', 'n', 'x'], ['Limits', 'n', 1, 3]], 'a'],
-        36,
-      ],
-    ];
-    // The compiler declines these limits: only the interpreter is checked.
-    const check = (e: ReturnType<ComputeEngine['box']>, expected: number) => {
-      expect(e.N().re).toBeCloseTo(expected, 10);
-    };
-    for (const [label, json, expected] of cases) {
-      test(`${label}: assign, then box`, () => {
-        const ce = make();
-        assign(ce);
-        check(ce.box(json), expected);
-      });
-      test(`${label}: box, then assign`, () => {
-        const ce = make();
-        const e = ce.box(json);
-        assign(ce);
-        check(e, expected);
-      });
-    }
-
-    test('the exact value and the LaTeX parse', () => {
-      const ce = make();
-      assign(ce);
-      expect(
-        ce
-          .box(['Limit', ['Sqrt', 'x'], 'a'])
-          .evaluate()
-          .toString()
-      ).toBe('sqrt(3)');
-      const parsed = ce.parse('\\lim_{x\\to a}\\sqrt{x}');
-      expect(parsed.json).toEqual(
-        ce.box(['Limit', ['Sqrt', 'x'], 'x', 'a']).json
-      );
-      expect(parsed.evaluate().toString()).toBe('sqrt(3)');
-    });
-  });
-
-  // `Integrate`, `D`, `Series`, `NIntegrate` and `ND` read a formula with no
-  // named variable as `Limit` does: as a function of the name written in it,
-  // with or without a value. The result is the same whether the value is
-  // assigned before or after boxing, and it is the result of the written
-  // function.
-  describe('the implicit variable of the other calculus operators ignores an assigned value', () => {
-    const assign = (ce: ComputeEngine) => {
-      ce.assign('x', 4);
-      ce.assign('y', 5);
-    };
-    // The implicit form, the form with the function written, and the value of
-    // `evaluate()`.
-    const cases: [string, any, any, string][] = [
-      [
-        'Integrate(√x, Limits(0, 1))',
-        ['Integrate', ['Sqrt', 'x'], ['Limits', 0, 1]],
-        ['Integrate', ['Function', ['Sqrt', 'x'], 'x'], ['Limits', 0, 1]],
-        '2/3',
-      ],
-      // Two limits, two symbols: `x`, then `y`.
-      [
-        'Integrate(x·y, Limits(0, 1), Limits(0, 2))',
-        [
-          'Integrate',
-          ['Multiply', 'x', 'y'],
-          ['Limits', 0, 1],
-          ['Limits', 0, 2],
-        ],
-        [
-          'Integrate',
-          ['Multiply', 'x', 'y'],
-          ['Limits', 'x', 0, 1],
-          ['Limits', 'y', 0, 2],
-        ],
-        '1',
-      ],
-      // A constant is not a candidate.
-      [
-        'Integrate(π·x, Limits(0, 1))',
-        ['Integrate', ['Multiply', 'Pi', 'x'], ['Limits', 0, 1]],
-        ['Integrate', ['Multiply', 'Pi', 'x'], ['Limits', 'x', 0, 1]],
-        '1/2 * pi',
-      ],
-      [
-        'D(x^3)',
-        ['D', ['Power', 'x', 3]],
-        ['D', ['Function', ['Power', 'x', 3], 'x']],
-        '(x) => 3x^2',
-      ],
-      [
-        'Series(sin x)',
-        ['Series', ['Sin', 'x']],
-        ['Series', ['Function', ['Sin', 'x'], 'x']],
-        '(x) => x - 1/6 * x^3 + 1/120 * x^5 + BigO(x^7)',
-      ],
-      [
-        'NIntegrate(√x, 0, 1)',
-        ['NIntegrate', ['Sqrt', 'x'], 0, 1],
-        ['NIntegrate', ['Function', ['Sqrt', 'x'], 'x'], 0, 1],
-        '',
-      ],
-      [
-        'ND(x^3, 1)',
-        ['ND', ['Power', 'x', 3], 1],
-        ['ND', ['Function', ['Power', 'x', 3], 'x'], 1],
-        '',
-      ],
-    ];
-    // The compiled value of `e`, or `'declined'` when the compilation
-    // declines (`success: false`). An exception, at compile time or at run
-    // time, is not caught: it fails the test.
-    const run = (e: ReturnType<ComputeEngine['box']>): unknown => {
-      const c = compile(e, { to: 'javascript' });
-      return c.success ? c.run!({}) : 'declined';
-    };
-    for (const [label, implicit, written, value] of cases) {
-      for (const assignFirst of [true, false]) {
-        test(`${label}: ${assignFirst ? 'assign, then box' : 'box, then assign'}`, () => {
-          const ce = new ComputeEngine();
-          if (assignFirst) assign(ce);
-          const e = ce.box(implicit);
-          if (!assignFirst) assign(ce);
-          const w = ce.box(written);
-          if (value !== '') expect(e.evaluate().toString()).toBe(value);
-          // `NIntegrate` gives a float and `Integrate` a measurement: the
-          // numeric values are compared.
-          const numeric = (x: ReturnType<ComputeEngine['box']>) =>
-            x.operator === 'Measurement' ? x.op1.re : x.re;
-          const [n, nw] = [e.N(), w.N()];
-          if (Number.isNaN(numeric(n)) || Number.isNaN(numeric(nw)))
-            expect(n.toString()).toBe(nw.toString());
-          else expect(numeric(n)).toBeCloseTo(numeric(nw), 10);
-          const compiled = run(e);
-          const compiledWritten = run(w);
-          // A decline is always sound: the values are compared when both
-          // forms compile.
-          if (compiled === 'declined' || compiledWritten === 'declined') return;
-          if (typeof compiled === 'number')
-            expect(compiled).toBeCloseTo(compiledWritten as number, 10);
-          else expect(compiled).toEqual(compiledWritten);
-        });
-      }
-    }
-
-    // The operator does not choose one of the names, with or without a value.
-    test('a formula with two names is an error', () => {
-      const ab = ['Multiply', 'a', 'b'];
-      const forms: any[] = [
-        ['D', ab],
-        ['D', ['Multiply', 'x', 'y']],
-        ['Series', ab],
-        ['Limit', ab, 1],
-        ['NIntegrate', ab, 0, 1],
-        ['ND', ab, 1],
-        ['Integrate', ab, ['Limits', 0, 1]],
-        // A name counts whatever its type.
-        ['Limit', ['Multiply', ['Sum', 'L'], 'a'], 1],
-      ];
-      for (const order of ['none', 'assign, then box', 'box, then assign']) {
-        const ce = new ComputeEngine();
-        ce.declare('L', 'list<integer>');
-        if (order === 'assign, then box') ce.assign('a', 2);
-        const boxed = forms.map((x) => ce.box(x));
-        if (order === 'box, then assign') ce.assign('a', 2);
-        for (const e of boxed)
-          expect(e.evaluate().toString()).toContain('callback-arity');
-      }
+      if (when === 'before') ce.assign('x', 9);
+      const square = ['Function', ['Power', 'x', 2], 'x'];
+      const limit = ce.box(['Limit', square, 3]);
+      const derivative = ce.box(['D', square]);
+      if (when === 'after') ce.assign('x', 9);
+      expect(limit.evaluate().re).toBe(9);
+      expect(ce.box(['Apply', derivative, 3]).evaluate().re).toBe(6);
+      const c = compile(limit, { to: 'javascript' });
+      if (c.success) expect(c.run!({})).toBe(9);
     });
 
     test('a name alone whose value is not a function is a type error', () => {
@@ -610,99 +406,24 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
       expect(ce.box(['Integrate', xy, ['Limits', 'x', 0, 1]]).unknowns).toEqual(
         ['y']
       );
-      expect(
-        ce.box(['Integrate', xy, ['Limits', 0, 1], ['Limits', 0, 1]]).unknowns
-      ).toEqual([]);
-      expect(ce.box(['NIntegrate', ['Sqrt', 'x'], 0, 1]).unknowns).toEqual([]);
+      const f = ['Function', ['Sqrt', 'x'], 'x'];
+      expect(ce.box(['NIntegrate', f, 0, 1]).unknowns).toEqual([]);
       // The variable of an indefinite integral is not bound.
       expect(ce.box(['Integrate', xy, 'x']).unknowns).toEqual(['x', 'y']);
     });
 
-    // A non-canonical `Integrate` holds its integrand as written, not as a
-    // function literal. It binds the parameters of its canonical form, so
-    // `subs()` replaces the same symbols in the two forms.
-    describe('a non-canonical Integrate binds the variable of its canonical form', () => {
-      const xy = ['Multiply', 'x', 'y'];
-      const xx = ['Power', 'x', 2];
-      const cases: [string, any][] = [
-        [
-          'Limits(Nothing, 0, 1)',
-          ['Integrate', xx, ['Limits', 'Nothing', 0, 1]],
-        ],
-        ['Limits(0, 1)', ['Integrate', xx, ['Limits', 0, 1]]],
-        ['Tuple(Nothing, 0, 1)', ['Integrate', xx, ['Tuple', 'Nothing', 0, 1]]],
-        ['Range(0, 1)', ['Integrate', xx, ['Range', 0, 1]]],
-        ['two limits', ['Integrate', xy, ['Limits', 0, 1], ['Limits', 0, 2]]],
-        // A written variable, and a function literal: unchanged.
-        ['Limits(y, 0, 1)', ['Integrate', xy, ['Limits', 'y', 0, 1]]],
-        [
-          'Function(x·y, x)',
-          ['Integrate', ['Function', xy, 'x'], ['Limits', 0, 1]],
-        ],
-      ];
-      for (const [label, json] of cases) {
-        test(label, () => {
-          const ce = new ComputeEngine();
-          const raw = ce.box(json, { form: 'raw' });
-          const canonical = ce.box(json);
-          expect(raw.isCanonical).toBe(false);
-          expect(raw.freeVariables).toEqual(canonical.freeVariables);
-          for (const v of ['x', 'y']) {
-            expect(raw.subs({ [v]: 3 }).canonical.evaluate().json).toEqual(
-              canonical.subs({ [v]: 3 }).evaluate().json
-            );
-          }
-        });
-      }
-
-      // A symbol with a value is a parameter, as in the canonical form: after
-      // `x := 4`, `x` is the parameter of `√x`, and `subs()` keeps it.
-      test('a symbol with a value', () => {
-        const ce = new ComputeEngine();
-        ce.assign('x', 4);
-        const raw = ce.box(['Integrate', ['Sqrt', 'x'], ['Limits', 0, 1]], {
-          form: 'raw',
-        });
-        expect(raw.freeVariables).toEqual([]);
-        expect(raw.subs({ x: 9 }).canonical.evaluate().toString()).toBe('2/3');
-      });
-
-      // A slot that a nested literal binds is not a free
-      // slot of the integrand: the raw form binds `x`, as the canonical form
-      // does.
-      test('a slot bound inside the integrand', () => {
-        const ce = new ComputeEngine();
-        const bodies: any[] = [
-          [
-            'Multiply',
-            'x',
-            ['Apply', ['Function', ['Multiply', '_1', '_1'], '_1'], 2],
-          ],
-        ];
-        for (const body of bodies) {
-          const json = ['Integrate', body, ['Limits', 0, 1]];
-          const raw = ce.box(json, { form: 'raw' });
-          expect(raw.freeVariables).toEqual(ce.box(json).freeVariables);
-          expect(raw.freeVariables).not.toContain('x');
-          expect(raw.subs({ x: 3 }).isSame(raw)).toBe(true);
-        }
-      });
-
-      // The names of each raw integral are read with the memo of the walk: with
-      // new walks at each level, a chain of 10 nested raw integrals took about
-      // 26 s. The per-test timeout catches a return of that cost.
+    describe('An integrand without a parameter list binds no names', () => {
       test('a chain of 20 nested raw integrals', () => {
         const ce = new ComputeEngine();
         let json: any = ['Integrate', ['Power', 'x', 2], ['Limits', 0, 1]];
         for (let k = 0; k < 20; k++)
           json = ['Integrate', ['Multiply', json, `a${k}`], ['Limits', 0, 1]];
         const raw = ce.box(json, { form: 'raw' });
-        expect(raw.freeVariables).toEqual([]);
-        expect(raw.subs({ a3: 3 }).isSame(raw)).toBe(true);
+        expect(raw.freeVariables).toHaveLength(21);
+        expect(raw.subs({ a3: 3 }).freeVariables).not.toContain('a3');
       });
 
-      // The free slots of the integrand are read once per node and set of
-      // bound names (`freeAnonymousSlots()`): a body that shares one node at
+      // A body that shares one node at
       // each level (`Add(d, d)`) inside a `Function` literal is walked once
       // per node, not once per path (2^30 paths for 30 levels).
       test('a shared subtree inside a function literal of the integrand', () => {
@@ -732,13 +453,13 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
         };
         const deep = integral(30);
         expect(deep.isCanonical).toBe(false);
-        expect(deep.freeVariables).toEqual([]);
+        expect(deep.freeVariables).toEqual(['x']);
         // `subs()` of a raw expression rebuilds a shared subtree once per
         // path, with or without an integral, so it is read at a smaller
         // depth.
         const shallow = integral(8);
         expect(shallow.subs({ x: 3 }).freeVariables).toEqual([]);
-        expect(shallow.subs({ x: 3 }).isSame(shallow)).toBe(true);
+        expect(shallow.subs({ x: 3 }).isSame(shallow)).toBe(false);
       });
     });
 
@@ -746,7 +467,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
       const ce = new ComputeEngine();
       const single = ce.box([
         'Integrate',
-        ['Multiply', 'x', 'y'],
+        ['Function', ['Multiply', 'x', 'y'], 'x', 'y'],
         ['Limits', 0, 1],
         ['Limits', 0, 1],
       ]);
@@ -754,12 +475,12 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
       expect(ce.parse(single.latex).evaluate().toString()).toBe('1/4');
     });
 
-    test('the canonical form of Integrate(x·y, Limits(0, 1), Limits(0, 2))', () => {
+    test('two limits take the variables of a function in order', () => {
       const ce = new ComputeEngine();
       expect(
         ce.box([
           'Integrate',
-          ['Multiply', 'x', 'y'],
+          ['Function', ['Multiply', 'x', 'y'], 'x', 'y'],
           ['Limits', 0, 1],
           ['Limits', 0, 2],
         ]).json
@@ -794,7 +515,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
         ['Multiply', 'x', 'y'],
         ['Limits', 'x', 0, 1],
       ];
-      const e = ce.box(['D', integral]);
+      const e = ce.box(['D', ['Function', integral, 'y']]);
       expect(e.op1.operator).toBe('Function');
       expect(e.op1.op2.toString()).toBe('y');
       expect(e.evaluate().toString()).toBe('(y) => 1/2');
@@ -1045,7 +766,7 @@ describe('Function call frames are activations of the literal binding', () => {
     expect(ce.expr(['bm_g', 10]).evaluate().re).toEqual(13);
   });
 
-  test('a literal that Integrate makes from an expression is sampled in its own frame', () => {
+  test('an explicit NIntegrate function is sampled in its own frame', () => {
     const ce = new ComputeEngine();
     const frames: unknown[] = [];
     ce.declare('BmIntProbe', {
@@ -1058,7 +779,7 @@ describe('Function call frames are activations of the literal binding', () => {
     });
     const integral: any = ce.box([
       'NIntegrate',
-      ['Add', ['Power', 'x', 2], ['BmIntProbe', 'x']],
+      ['Function', ['Add', ['Power', 'x', 2], ['BmIntProbe', 'x']], 'x'],
       0,
       1,
     ]);

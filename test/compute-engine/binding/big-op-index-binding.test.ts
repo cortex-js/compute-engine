@@ -130,7 +130,7 @@ describe('a binder with no binding site pushes no scope', () => {
 
   test('`Series` with no variable reads its operand as a function', () => {
     const ce = new ComputeEngine();
-    const series = ce.box(['Series', ['Sin', 'x']]);
+    const series = ce.box(['Series', ['Function', ['Sin', 'x'], 'x']]);
     expect(series.toString()).toEqual('Series((x) => sin(x))');
     // The function binds the variable, and `Series` has no scope of its own.
     expect([...(series.localScope?.bindings.keys() ?? [])]).toEqual([]);

@@ -108,9 +108,10 @@ import {
   type Fn,
   type Listed,
   type Lowering,
-  type ResultLengths,
+  type SettledResults,
   Decline,
-  SettleLength,
+  SettleResult,
+  LowerAgain,
   text,
   readsNoProgramName,
   localCallSource,
@@ -786,6 +787,20 @@ function settlesNoResultType(r: Type, wide: 'real' | 'complex'): boolean {
     openList(r) === undefined &&
     rowsElementLane(r, wide) === undefined &&
     rowsElement(r) === undefined
+  );
+}
+
+/** `t` is a list of numbers, or of tuples of numbers, of the type `number`,
+ *  which admits a complex value. */
+function listsNumbers(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (typeof r !== 'object' || r.kind !== 'list') return false;
+  const x = resolveTypeAlias(r.elements);
+  return (
+    x === 'number' ||
+    (typeof x === 'object' &&
+      x.kind === 'tuple' &&
+      x.elements.every((y) => resolveTypeAlias(y.type) === 'number'))
   );
 }
 
@@ -1770,9 +1785,8 @@ export function functionLowering(
     assumed: false,
     refuted: false,
   },
-  /** The lengths of list results that an earlier lowering found
-   *  (`SettleLength`). */
-  resultLengths: ResultLengths = new Map()
+  /** What an earlier lowering found about list results (`SettleResult`). */
+  settledResults: SettledResults = new Map()
 ) {
   const { b, type } = cx;
   /** The IR functions of each binding, one per lane key (`laneKey()`). */
@@ -3151,10 +3165,18 @@ export function functionLowering(
     // recursive function of a result of no stated length: the result has
     // it, as a stated one, and the body is checked against it below. So the
     // length is proved by induction on the calls (CE-3054).
+    const found = settledResults.get(key)?.get(lane);
     const settledLength =
-      stated?.shape[0] === 'run-time'
-        ? resultLengths.get(key)?.get(lane)
-        : undefined;
+      stated?.shape[0] === 'run-time' ? found?.length : undefined;
+    // In the mode `complex`, a list of elements declared `number` is first
+    // taken as a list of reals. When that lowering declines, the elements are
+    // taken as complex, and the body is checked against that.
+    const mayBeComplex =
+      cx.can.complex &&
+      found?.complex === undefined &&
+      stated?.lane === 'real' &&
+      r !== undefined &&
+      listsNumbers(r);
     // The bigint mode computes integers: an inferred result that is a list
     // of numbers is a list of integers, which a recursive call takes, and
     // which the body must give (below), as for a scalar (`fn.result`).
@@ -3163,10 +3185,14 @@ export function functionLowering(
       sig.inferredResult &&
       (stated?.lane === 'real' || stated?.lane === 'complex');
     const list =
-      stated !== undefined && (settledLength !== undefined || ofIntegers)
+      stated !== undefined && (found !== undefined || ofIntegers)
         ? {
             ...stated,
-            lane: ofIntegers ? ('integer' as const) : stated.lane,
+            lane: ofIntegers
+              ? ('integer' as const)
+              : found?.complex
+                ? ('complex' as const)
+                : stated.lane,
             shape:
               settledLength === undefined
                 ? stated.shape
@@ -3814,7 +3840,11 @@ export function functionLowering(
             (open && !listed && !recordList && t.shape.length > 0)) &&
           (cx.tuples.get(body) !== 0 ||
             t.shape.length !== 1 ||
-            (t.lane !== 'real' && t.lane !== 'integer') ||
+            // A point of an open result has the lane of its body, which can
+            // be complex (`(1, arccos(x))` in the complex mode).
+            (t.lane !== 'real' &&
+              t.lane !== 'integer' &&
+              !(points === undefined && t.lane === 'complex')) ||
             (points !== undefined && t.shape[0] !== points))
         )
           decline(
@@ -3840,6 +3870,17 @@ export function functionLowering(
           fn.recursive.length === 0 &&
           !fn.guess &&
           !fn.assumed;
+        // A point uses one representation for all coordinates. If a
+        // coordinate is complex, the real coordinates use that representation
+        // too. Keep the inferred dimensions and use the body's representation
+        // when no recursive call has already assumed one.
+        const complexBody =
+          cx.can.fullRuntime &&
+          cx.can.complex &&
+          sig.inferredResult &&
+          tuple !== undefined &&
+          t.lane === 'complex' &&
+          !fn.assumed;
         // The shape of the body, past a run-time length.
         const fixed = list?.shape[0] === 'run-time' ? 1 : 0;
         if (
@@ -3848,6 +3889,7 @@ export function functionLowering(
             t.shape.length !== list.shape.length ||
             !(
               isSubLane(t.lane, list.lane) ||
+              (complexBody && isSubLane(list.lane, 'real')) ||
               (realBody && list.lane === 'integer')
             ) ||
             !sameShape(
@@ -3879,7 +3921,7 @@ export function functionLowering(
             undefined,
             literal
           );
-          throw length > 0 ? new SettleLength(d, key, lane, length) : d;
+          throw length > 0 ? new SettleResult(d, key, lane, { length }) : d;
         }
         if (
           realBody &&
@@ -3938,6 +3980,14 @@ export function functionLowering(
               c,
               `a recursive call of \`${e.operator}\` whose value can be an absent list, read by other than \`At\`, \`First\`, \`Last\`, a point coordinate, an arithmetic operator or a reduction`
             );
+    } catch (error) {
+      if (
+        mayBeComplex &&
+        error instanceof Decline &&
+        !(error instanceof LowerAgain)
+      )
+        throw new SettleResult(error, key, lane, { complex: true });
+      throw error;
     } finally {
       if (scope !== undefined) cx.scopes.pop();
       cx.frames.splice(0, cx.frames.length, ...outer);

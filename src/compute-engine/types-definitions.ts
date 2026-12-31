@@ -3386,6 +3386,9 @@ export type OperatorDefinitionFlags = {
    * carries an error, which is what stops an error at the first strict
    * consumer.
    *
+   * Only the operands that the signature declares are inspected. The error of
+   * a surplus operand is the value of the call.
+   *
    * **Default**: `false`
    */
   inspectsErrors: boolean;
@@ -4062,10 +4065,9 @@ export interface BoxedOperatorDefinition
   refusesAbsentOperandAt(i: number): boolean;
 
   /** True for a function literal whose parameter annotations are enforced at
-   * a call (at least one annotated parameter). Such a function admits an
-   * argument typed `missing | T` at boxing, and answers an
-   * `incompatible-type` error when the value is absent at a parameter whose
-   * annotation has no `missing` member. */
+   * a call (at least one annotated parameter). For an argument typed
+   * `missing | T`, the annotation constrains T. The function binds
+   * `Missing` as supplied. */
   readonly enforcesParameterAnnotations: boolean;
 
   /** True if the `threadsConditionals` flag of

@@ -446,6 +446,33 @@ export interface CompilationOptions {
   frameInputs?: readonly string[];
 
   /**
+   * JavaScript and interval-js. The names of the inputs whose value changes
+   * at each call, such as the coordinates of a plot. The other inputs keep
+   * their value for many calls, such as the value of a slider:
+   *
+   * ```typescript
+   * const f = compile(expr, { sampled: ['x'] });
+   * const at = f.prepare({ N: 200 }); // when `N` changes
+   * for (const x of xs) at({ x });
+   * ```
+   *
+   * The function that `prepare()` gives computes a part that depends on no
+   * sampled input once (`\sum_{k=1}^{N} k^{-2}` in `x + \sum_{k=1}^{N}
+   * k^{-2}`), at its first use: a part under a condition is computed only
+   * when the condition needs it. A part that draws a random number, or that
+   * calls a function of the host, is computed at each call. The values are
+   * those of `run()`, which this option does not change.
+   *
+   * A batch (`broadcast()`, `broadcastAsync()`, on a worker too) computes
+   * such a part once in each batch, or in each slice of it, when its columns
+   * and index axes are sampled inputs.
+   *
+   * No effect on the code of a function literal (`calling: 'lambda'`) and on
+   * a shader, whose host computes such a part and gives it as a uniform.
+   */
+  sampled?: readonly MathJsonSymbol[];
+
+  /**
    * Where the values of a free symbol live on a SHADER target, per symbol
    * name. Today one kind exists, `'sampler2D'` (see {@link StorageKind}): the
    * symbol is a fixed-length numeric list (`list<number^1600>`) whose values
@@ -1215,6 +1242,16 @@ export type StoredBatchBody = {
   preamblePerCall?: string;
 };
 
+/** The option `sampled` in a compilation result and in stored code. */
+export type StoredSampled = {
+  /** The names of the sampled inputs. */
+  names: string[];
+  /** The text of a function of no argument that gives the function of the
+   *  inputs object, over the definitions of `preambleOnce`. Absent when the
+   *  code has no part to keep: `code` is then the function. */
+  code?: string;
+};
+
 /**
  * Result of compiling an expression.
  *
@@ -1627,6 +1664,29 @@ export type CompilationResult<
 
   /** Executable function (present for JS-executable targets only). */
   run?: CompiledRunner<R, V>;
+
+  /**
+   * With the option `sampled`, on a result called with a vars object (also
+   * after a decline). `prepare(inputs)` takes the inputs that are not
+   * sampled and gives the function of the sampled ones, with the value of
+   * `run({ ...inputs, ...sampled })`.
+   *
+   * It reads the values of `inputs` once: call it again for new values, and
+   * do not change a list of `inputs` in place while the function is in use.
+   * An input that is not sampled is read from `inputs` only. A list that a
+   * call returns can be the same array at each call: do not change it. Each
+   * function
+   * keeps its own values, so several can be in use.
+   */
+  prepare?: (inputs: Record<string, V>) => (sampled: Record<string, V>) => R;
+
+  /**
+   * With the option `sampled`, on a result called with a vars object: the
+   * form of `prepare()` in stored code, which `loadPrepared()` and the batch
+   * loaders of the runtimes read. `names` are the sampled inputs, and
+   * `code` is absent when no part is kept.
+   */
+  sampled?: StoredSampled;
 
   /**
    * JavaScript only, on a result called with a vars object. The count of

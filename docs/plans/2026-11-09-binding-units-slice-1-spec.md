@@ -336,6 +336,10 @@ findings of round 2 and was not reviewed again.
       rollback frame journals no write in an environment. The frames stay
       in slice 1 only for the registry of waiting definitions, and are
       removed with it in slice 2.
+      The search of a closed form for compiled code (`withSearch()`) also
+      runs in an environment that is thrown away. It tests no hypothesis, so
+      the caches keep what it computes; a trial of an overload arm keeps
+      nothing.
     - **Checkpoints are deprecated.** `ce.checkpoint()`, `ce.restore()` and
       `ce.discard()` keep working in slice 1 and are marked deprecated in
       their documentation and in `CHANGELOG.md`, with `ce.withValues()` and

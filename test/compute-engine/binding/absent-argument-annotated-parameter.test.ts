@@ -1,25 +1,3 @@
-/**
- * An absent argument at a parameter of a function literal (user decisions of
- * 2026-09-30).
- *
- * 1. At evaluation, an absent value (`Missing`) at a parameter ANNOTATED
- *    with a type that has no `missing` member is an `incompatible-type`
- *    error. At a numeric annotation (`number`, `integer`, `real`) the call
- *    gives `Missing` without running the body, and the parameter accepts
- *    `NaN`. At a bare parameter the body runs with the absent value.
- *    Before,
- *    a function whose parameters were all numeric or collections answered
- *    the absence marker (`NaN`, `Missing`) without running, and the type of
- *    the call gained a `missing` member.
- * 2. At boxing, the engine admits an argument that may be absent at a
- *    parameter annotated `T`: its value is usually present.
- *
- * Since `Missing` is a result only (`docs/ERROR-MODEL.md`, user decision of
- * 2026-11-02): a parameter annotation or a signature cannot name `missing`,
- * the Epsil pre-pass no longer reports an argument that may be absent, and a
- * read out of range in a list of points is a `NaN` point, which is a member
- * of `tuple<number, number>`.
- */
 import { ComputeEngine } from '../../../src/compute-engine';
 import { compile } from '../../../src/compile';
 import {
@@ -60,21 +38,16 @@ describe('an absent value at an annotated parameter', () => {
       'a list parameter',
       'function f(xs: list<number>) { length(xs) }',
       'f(first(filter([[1, 2]], c => c[1] > 9)))',
-      '"list<number>"',
     ],
     [
       'a string parameter',
       'function f(s: string) { length(s) }',
       'f(first(filter(["a"], c => c == "z")))',
-      '"string"',
     ],
-  ])('%s answers an incompatible-type error', (_label, fn, call, expected) => {
+  ])('%s passes a failed lookup to the body', (_label, fn, call) => {
     const src = `${fn}\n${call}`;
-    const error = `Error(ErrorCode("incompatible-type", ${expected}, "missing"), "Missing")`;
-    // Whole program boxed and evaluated (the route a compile request takes).
-    expect(box(src).expr.evaluate().toString()).toBe(error);
-    // Statement by statement (the interpreter).
-    expect(run(src).value).toBe(error);
+    expect(box(src).expr.evaluate().json).toBe('Missing');
+    expect(run(src)).toEqual({ value: '"Missing"', diagnostics: [] });
   });
 
   test('a present value is computed', () => {
@@ -83,12 +56,7 @@ describe('an absent value at an annotated parameter', () => {
     expect(run(src).value).toBe('2');
   });
 
-  // A call with `Missing` at a point parameter gives `Missing` without
-  // running the body, as at a numeric parameter.
   test('a restricted point whose condition fails is a NaN point', () => {
-    // A false restriction of a point is the point of `NaN` coordinates
-    // (user decision 2026-11-03): the body runs with it, as with `NaN` at a
-    // number parameter.
     const src =
       'function f(p: tuple<number, number>) { p[1] + 1 }\nlet a = -1\nf(If(a > 0, (1, 2)))';
     expect(run(src).value).toBe('NaN');
@@ -98,11 +66,8 @@ describe('an absent value at an annotated parameter', () => {
     expect(run('function f(v: number) { v + 1 }\nf(NaN)').value).toBe('NaN');
   });
 
-  // `nan` is not a member of `integer` or `real`, but a user function accepts
-  // `NaN` at every numeric parameter (user decision 2026-09-30). An absent
-  // value there makes the call give `Missing` without running the body.
   test.each(['integer', 'real'])(
-    'an absent value at a parameter annotated %s gives Missing',
+    'addition propagates Missing at a %s parameter',
     (type) => {
       const src = `function f(v: ${type}) { v + 1 }\nf(Missing)`;
       expect(run(src)).toEqual({ value: '"Missing"', diagnostics: [] });
@@ -172,33 +137,21 @@ describe('an absent value at an annotated parameter', () => {
     expect(run(src).value).toContain('incompatible-type');
   });
 
-  test('an argument typed `missing` alone at a point parameter gives Missing', () => {
+  test('a numeric coordinate read from an absent point gives NaN', () => {
     const src = 'function f(p: tuple<number, number>) { p[1] + 1 }\nf(Missing)';
     expect(box(src).call.isValid).toBe(true);
-    expect(run(src).value).toBe('"Missing"');
+    expect(run(src)).toEqual({ value: 'NaN', diagnostics: [] });
   });
 
-  // A call with `Missing` at a numeric parameter gives `Missing` without
-  // running the body, also when the body would test the parameter. The
-  // pre-pass reports nothing.
-  test('an absent value at a number parameter gives Missing', () => {
-    expect(run('function f(v: number) { v + 1 }\nf(Missing)')).toEqual({
-      value: '"Missing"',
+  test('a numeric parameter can test for absence', () => {
+    expect(run('function f(v: number) { isMissing(v) }\nf(Missing)')).toEqual({
+      value: 'True',
       diagnostics: [],
     });
-    expect(
-      run('function f(v: number) { isMissing(v) }\nf(Missing)').value
-    ).toBe('"Missing"');
   });
 });
 
-// On the MathJSON routes, as on the Epsil route, a call with an absent
-// argument at a numeric parameter gives `Missing` without running the body
-// (`docs/ERROR-MODEL.md`, "`Missing` is a result only"). Before 2026-10-17
-// the literal `Missing` was refused at boxing with `incompatible-type` on
-// these routes; from 2026-10-17 to 2026-11-02 the absent argument was read
-// as `NaN`.
-describe('an absent argument at a numeric parameter on the MathJSON routes', () => {
+describe('an absent argument on the MathJSON routes', () => {
   test('a function literal applied directly', () => {
     const ce = new ComputeEngine();
     for (const [body, type] of [
@@ -238,15 +191,15 @@ describe('an absent argument at a numeric parameter on the MathJSON routes', () 
     );
   });
 
-  test('a non-numeric parameter still refuses the literal `Missing`', () => {
+  test('a string parameter receives Missing in a literal and a declared function', () => {
     const ce = new ComputeEngine();
-    expect(
-      ce.box(['Apply', ['Function', 'x', ['Typed', 'x', "'string'"]], 'Missing'])
-        .isValid
-    ).toBe(false);
+    const body = ['IsMissing', 'x'];
+    const literal = ['Function', body, ['Typed', 'x', "'string'"]];
     ce.declare('t', { signature: '(string) -> unknown' });
-    ce.assign('t', ce.box(['Function', 'x', 'x']));
-    expect(ce.box(['t', 'Missing']).isValid).toBe(false);
+    ce.assign('t', ce.box(['Function', body, 'x']));
+    for (const call of [['Apply', literal, 'Missing'], ['t', 'Missing']]) {
+      expect(ce.box(call).evaluate().json).toBe('True');
+    }
   });
 });
 
@@ -403,19 +356,9 @@ describe('A BARE PARAMETER UNDER A DECLARED PARAMETER', () => {
   });
 });
 
-// An absent argument at an annotated parameter whose type is not numeric and
-// has no `missing` member is an `incompatible-type` error in the
-// interpreter. In compiled code, a function applied to an absent argument
-// has no specified value (`docs/COMPILATION-MODEL.md`, "Caveats of compiled
-// code"), so the compiled call does not test the argument. The tests below
-// pin the values for present arguments.
+// The compiled code caveats leave a call over an absent input unspecified.
 describe('THE COMPILED CALL OF AN ANNOTATED PARAMETER WITH AN ABSENT ARGUMENT', () => {
 
-  // A body that does not compute with the parameter answered `undefined`,
-  // the compiled absent value, before 2026-10-16. The interpreter gives
-  // `Missing` for a call with an absent argument at a numeric parameter;
-  // compiled code gives `NaN` there, as the caveats of compiled code allow
-  // (`docs/COMPILATION-MODEL.md`, "Caveats of compiled code").
   test.each([
     ['a direct call', 'function f(x: number) { x }\nf(Missing)'],
     [

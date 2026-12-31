@@ -476,7 +476,7 @@ program returns an infinite collection, the command line shows a shorter
 preview of its first elements.
 
 ```epsil
-map(x => x^2, 1..oo)
+[x^2 for x in 1..oo]
 // ➔ [1, 4, 9, 16, 25, …]
 ```
 
@@ -492,7 +492,7 @@ For an infinite source that you can index and take from, use `1..oo`. To test
 membership in a number set, use `in`:
 
 ```epsil
-filter(1..30, x => x in primes)
+(1..30)[_ in primes]
 // ➔ [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
 ```
 
@@ -599,9 +599,9 @@ The pipe `|>` passes a collection to the next operation, so a sequence of
 operations reads from left to right. The collection fills the argument slot
 the operation is missing, so the pipe is the same for both orders:
 `xs |> filter(isPrime)` is `filter(xs, isPrime)`, and `xs |> map(f)` is
-`map(f, xs)`. A
-[comprehension](/epsil/syntax/#comprehensions) is another way to make a
-filtered and transformed list:
+`map(f, xs)`. The following pipeline and
+[comprehension](/epsil/syntax/#comprehensions) both square the primes
+from 1 through 10.
 
 ```epsil
 1..10 |> filter(isPrime) |> map(x => x^2)
@@ -609,8 +609,8 @@ filtered and transformed list:
 ```
 
 ```epsil
-[x^2 for x in 1..10 if x % 2 == 1]
-// ➔ [1, 9, 25, 49, 81]
+[x^2 for x in 1..10 if isPrime(x)]
+// ➔ [4, 9, 25, 49]
 ```
 
 See [Pipe](/epsil/operators/#pipe) for the complete rules of the pipe.
@@ -922,7 +922,7 @@ MathJSON `Counts` · `(xs: collection) -> dictionary<integer>`
 
 - `xs` — The finite collection whose elements are counted; elements with the same key are counted together. Sample: `["a", "b", "a"]`.
 
-Return a dictionary from each distinct element of the collection to the number of times it occurs, in the order of first occurrence (as in every dictionary, keys that read as non-negative integers come first, in increasing order). The keys of a dictionary are strings: as for `groupBy`, the key of an element is its text, a string or a character as it is, a symbol by its name and another value by its text (`counts([1, 2, 1])` is `{"1": 2, "2": 1}`), so two elements with the same text are counted together. An empty collection gives an empty dictionary. Unlike `tally`, the result is read by key: `counts(xs)["a"]`.
+Return a dictionary from each distinct element of the collection to the number of times it occurs, in the order of first occurrence (as in every dictionary, keys that read as non-negative integers come first, in increasing order). The keys of a dictionary are strings: as for `groupBy`, the key of an element is its text, a string or a character as it is, a constant by its name and another value by its text (`counts([1, 2, 1])` is `{"1": 2, "2": 1}`), so two elements with the same text are counted together. A collection that holds an unknown stays unevaluated. An empty collection gives an empty dictionary. Unlike `tally`, the result is read by key: `counts(xs)["a"]`.
 
 ```epsil
 counts(["a", "b", "a", "c", "a"])

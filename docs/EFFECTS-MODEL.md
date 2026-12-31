@@ -1,168 +1,42 @@
 # Effects Model — Effects in the Type System
 
-**Status**: DRAFT v5 (2026-07-31). Stages 0–3 implemented. Stage 4 is
-implemented for the `console` capability (2026-09-18): the `ce.effects`
-registry, `ce.withEffects`, the per-evaluation registry and `null`
-denial exist, and `Print`/`Input` use them. The other capability
-handlers are added with their first operator (see "Host capabilities",
-"What is implemented", and "Migration and sequencing").
-v6 (2026-08-08) adds **no rulings and no roster change** — only one
-recorded disposition: **`mutable`** is examined and deferred (it collides
-with `scope` on all four metadata axes; the want it expresses is
-per-argument and belongs in type position, not on the arrow; admissible
-only if a confined-mutation `region` frame kind ever ships). See "Label
-admission".
-2026-08-14: the roster gains **`state`** (a minor-version event per
-"Labels and lattice") — the v6 `mutable` deferral is **resolved** by it;
-the distinguishing consumers arrived with mutable objects
-(`docs/TYPE_SYSTEM_ROADMAP.md` Appendix B). Inert until the object
-phases emit it; see the resolution paragraph under "Label admission".
-Same day, two **recorded dispositions** (no rulings, no roster or
-grammar change): the **echo marker** — the sanctioned shape should the
-reopen boundary of "Sets, not rows" ever be crossed — and **resource
-frames** — lifetime management via delimited lifecycle frames, with the
-settlement-vs-revocation fork for escaped lazy values named as the
-decision to rule first (see "Resource frames") — plus one
-**exploration** (weaker still): user-declared effect labels as
-taxonomy-plus-bounds marker effects (see "Label admission").
-A follow-up round the same day unified both threads into **Appendix A**
-(the `with` frame + `effect` declaration) with three rulings: the
-declaration fuses type/label/lifecycle registration; no `init`
-(acquisition = evaluation); escape = static diagnostics + dynamic
-revocation (settlement not chosen). A round-4 dual spec review of the
-additions was folded the same day: resource lifecycle is a **separate dimension, not a
-`frameProtocol` kind**, and handles ride a per-evaluation frame stack,
-NOT the `ce.effects` snapshot (mechanism recorded as a lean pending
-ratification); the round-4 review also respecified the label-emission rule
-(intrinsic-to-the-consumer, ordinary projection); `finish`'s own
-effects joined the `with` projection rule; resource types are
-object-backed by definition; `with` is an expression, adding a third
-static escape case.
-A ruling round 2026-08-15 ratified the R4 leans: the tracking
-mechanism is **scope-attached finalization** (the `with` scope's
-evaluation context runs an optional `finish` handler at removal — no
-new stack; the eval-context stack IS the frame stack); namespacing is
-**builtin-wins**; `with`-as-expression and unconditional `finish`
-effects stand; the declaration keyword is **`resource`** (protocol
-stays `Resource`; `effect` reserved for a possible marker-label
-route); object backing applies to the **handle wrapper**, the payload
-`T` is unconstrained. The ambient-form declaration mechanism was
-**reopened** the same day and **ruled 2026-08-17**: the
-declared-ambient-symbol desugaring — `with random(seed)` ≡ the named
-form over the delimiter-declared symbol, spelling by per-declarer
-convention (`__ambient_<label>`, shadowing = deliberate
-interposition). The discharge-surface open question is closed
-(declaration-site only, never use sites).
-v5 folds in the 16-finding round-3 dual review; every ruling was validated.
-Headline v5 rulings, each specified in its section:
-the seed frame has **three participation modes** (draws / delimits /
-reads — `readsRandomFrame` survives as the third); the `random` kernel is
-**index-addressed** (`draw(seed, n)`, compile fails closed on non-default
-kernels); confinement is **inference-only** (runtime accounting stays
-conservative); `any` **never pins frames**; per-position **`invokes`**
-metadata; quote positions are **inert**; discharge from `any` yields an
-**internal co-finite** result; the **dependency-order ruling is made**
-(unresolved named head → `{any}`; explicit annotation → trusted);
-**`effectsDeclared`** provenance; `ce.effects` is **snapshot-scoped** with
-**`null` = denial**; `environment` pragmas stay parse-time.
-v3 incorporated the round-2 review. Ratified decisions:
-**(a)** application effects come from *projection with declared discharge*
-(v3 respecifies the mechanism per review findings 2–4);
-**(b′ — supersedes v2's (b))** `RandomExpression` keeps raw `Math.random()`
-and is represented by the new `entropy` label — the v2 ruling to migrate it
-onto the seeded stream is **withdrawn**, deferring to
-`docs/RANDOMNESS-MODEL.md` §7 (see "Randomness shapes");
-**(c)** unannotated function parameters keep the optimistic ruling —
-*annotation gets the contract*.
+## Observable effects
 
-v4 (2026-07-31) adds the capability round:
-**(d)** the state label is renamed `write` → `scope` and narrowed to
-*escaping* writes — mutation of a scope that outlives the application —
-resolving v3's local/global open question by confinement inference (see
-"Scope writes");
-**(e)** six host-capability labels are admitted — `network`, `fs_read`,
-`fs_write`, `time`, `environment`, `console` — their admission-test
-consumer being the new `ce.effects` capability registry (see "Host
-capabilities"); the speculative `host` label is superseded by this split
-and `time` no longer folds into `entropy`;
-**(f)** `assert` is examined and **rejected** as a label;
-**(g)** syntax **ruled**: the Swift-style specifier slot — bare labels
-between the argument list and the arrow, `(int) random -> int` — is
-adopted; the v3 arrow-attached brace form `->{random}` is superseded
-(see "Grammar and AST");
-**(h)** the frame axis is generalized — `frameProtocol` names a **frame
-kind** (sole kind today: `seed`; `clock` anticipated) — and `random` is
-ruled **handler-backed** at the kernel boundary
-(`ce.effects.random`), revising the earlier internal-only note (see
-"Label kinds" and "Host capabilities").
+An effect happens when the program evaluates the operation that causes
+it. Evaluating an ordinary argument completes its effects before the next
+argument. A skipped branch does no work. A held computation runs on each
+demand. A quotation runs only its active escapes during construction.
 
-Stage 0 (assignment-time flag inference,
-`inferLambdaFlags`) shipped in `503728ed` (implementation + pinning tests,
-verified). Companions: `RANDOMNESS-MODEL.md` (frames, replay, lazy
-materialization) and `docs/RANDOMNESS-MODEL.md` (the
-estimator sub-stream design this document defers to for Monte-Carlo
-integration, `stochasticEqual`, and `RandomExpression`).
+A bounded collection evaluates its effectful elements once in order.
+Reading the same result twice reuses those values. Calling the producer
+twice performs the effects twice. An endless or unknown source is read
+on demand. See [collection evaluation](COLLECTIONS-MODEL.md#evaluation-of-collection-values)
+and [random draws](RANDOMNESS-MODEL.md#5-the-draw-consumption-contract).
+
+A rewrite, cache or change of execution mode must preserve the values,
+number and order of observable operations. Compare a direct call and a
+saved argument with the same [trace of writes](../test/epsil/semantics-names.test.ts).
+An unchosen branch and a second read of the same result must add no writes.
+For the order in a parallel loop see [parallel loops](EPSIL-LANGUAGE-MODEL.md#parallel-loops-and-compound-assignment).
 
 ## Purpose and scope
 
-Represent computational effects — randomness, unseeded entropy, scope
-writes, and host-capability access (network, filesystem, clock,
-environment, console) — in **function signature types**, so that:
-
-- an **opaque declaration** (`ce.declare('f', …)`, a host-provided function,
-  a serialized contract crossing the Tycho boundary) can state its effects
-  where the engine cannot infer them from a body;
-- effect information is **compositional**: any function value — inline
-  literal, named reference, or opaque declaration — reports its effects to
-  an enclosing application through one channel, its signature;
-- there is **one source of truth**: the `pure` / `drawsRandom` definition
-  flags become derived views of the signature plus one runtime field.
-
-Out of scope, deliberately: general algebraic effects and handlers, effect
-*rows* and effect variables (see "Sets, not rows"). The runtime accounting
-mechanisms are refined in specified ways (the expression-level effect-set
-computation; the frame-protocol field split) but their exception structure
-(Hold, lazy views, value position) is unchanged.
+A function signature describes what a call may do. [Inference](#inference)
+derives this information from a body. An opaque host declaration supplies
+it explicitly. [Projection and discharge](#projection-and-discharge--how-applications-get-their-effects)
+describe how an application accounts for callbacks, held operands and
+effects handled inside the call. This model covers effect sets on
+functions. Proposals for resources and additional labels are marked
+separately below.
 
 ## Current state
 
-Effects live entirely outside the type system today, in three mechanisms:
-
-| Mechanism | Where | Behavior |
-|---|---|---|
-| Definition flags | `pure`, `drawsRandom`, `readsRandomFrame` (`types-definitions.ts`) | Per-operator declarations; `pure` defaults `true`, the other two default `false`. `readsRandomFrame` (set by `Integrate`/`NIntegrate`, `library/calculus.ts`) marks frame-*reading* without drawing — the derived-sub-stream shape — and is consulted by the pending-draw walk with equal weight (`library/core.ts` ~172) |
-| Expression recursion | `BoxedFunction.isPure` (`boxed-expression/boxed-function.ts`) | Application pure iff operator flag pure **and** every operand pure; unknown operator ⇒ impure (`?? false`); bare symbols always pure |
-| Assignment-time inference | `inferLambdaFlags` (`boxed-expression/boxed-operator-definition.ts`, `503728ed`) | When `Assign`/`Declare` binds a `Function` literal, flags derive from the heads its body applies, unless the caller stated them |
-
-Consumers: `isConstant` and derived caches; `Add`/`Multiply` keeping impure
-operands evaluated under `.N()` (`library/arithmetic.ts`); the `Map`
-lowering gate (`isImpureHead`, `library/map-broadcast-shape.ts` — note
-the stale comment at `boxed-operator-definition.ts` ~616 citing
-`map-lowering.ts`; fix in passing during Stage 1); and
-`WithRandomSeed`'s pending-draw gate (`hasPendingImpureApplication`,
-`library/core.ts`).
-
-Three known holes, each addressed below:
-
-1. **Named callbacks are invisible** — `Map(f, xs)` with `f` bound to an
-   impure function reports pure: bare symbols are always pure and neither
-   the `isPure` conjunction nor the pending-draw walk resolves through the
-   binding. (→ "Projection and discharge", including its label-aware
-   runtime channel.)
-2. **Optimistic inference is unchecked** — `inferLambdaFlags` rules an
-   unknown head pure (deliberately: treating unknowns as impure would
-   forfeit `isConstant` and the fast paths for most user functions). The
-   assumption is not a contract. (→ ruling (c): an *annotated* parameter
-   turns the assumption into a checked boundary.)
-3. **Dependency-order inference is unsound** — `f() := g()` defined before
-   an impure `g` keeps a falsely-pure installed signature; only reassigning
-   `f` itself re-runs inference. **Ruled in v5** (see "Inference"): an
-   *unresolved named head* infers `{any}` until the head is defined, and
-   the inferred set is derived again when it is, while *applied
-   unannotated parameters* keep optimism; an **explicit** annotation on a
-   definition whose inference saw an unresolved head is installed as a
-   *trusted* contract (same trust class as an opaque declaration),
-   enabling mutual recursion with stated effects.
+The [inference code](../src/compute-engine/boxed-expression/effects-inference.ts)
+tracks effect contracts. At run time `BoxedFunction._effectsOf()` computes
+the effects of an application and `isPure` reads that result.
+[Host capabilities](#host-capabilities--the-ceeffects-registry) describe
+access through `ce.effects`. [Randomness](RANDOMNESS-MODEL.md) specifies
+the stream, its frames and reproducibility.
 
 ## Randomness shapes — three shapes, two labels
 
@@ -619,8 +493,9 @@ variable declared by the surrounding block therefore escapes, even if the
 block is about to return.
 
 In this walk an unresolved mathematical head contributes no known effect.
-Its arguments still contribute their effects. Quoted syntax contributes
-nothing until released. Ordinary signature inference keeps its conservative
+Its arguments still contribute their effects. In a quotation, only
+[active escapes](OPERAND-EVALUATION-MODEL.md#explicit-evaluation-and-quotation)
+contribute effects during construction. Ordinary signature inference keeps its conservative
 rules for unresolved calls and quotes. Neither the signature of a function
 nor the runtime effect set of a branch changes as a result of this check.
 
@@ -1239,7 +1114,7 @@ The **contribution** of operand `aᵢ` separates *producing* the operand from
   does. The declaration also says that no function made by the function
   value while the operator applies it is applied after the operator
   returned.
-- **Held (lazy) operand position** — two classes *(v5, finding 8)*:
+- **Held (lazy) operand position**
   - **May-evaluate** (the default for `lazy` positions: a `Sum` body, the
     `WithRandomSeed` body): the operand is not evaluated at application
     time but the operator may evaluate it *under* itself; contribution
@@ -1253,12 +1128,11 @@ The **contribution** of operand `aᵢ` separates *producing* the operand from
     canonical comparison, free reads and pending draws. Ordinary release
     of a stored quotation follows its binding at runtime. A function
     whose future binding is unknown retains unknown effects.
-  - **Symbolic calculus** counts active requests in the formula and
-    computed names of `D`, `Integrate`, `Limit`, `Series`, `JacobianMatrix`,
-    `Solve` and `NSolve`. A solver also reads a bare first name and the
-    domains of the unknowns. Counting a quoted call as a
-    draw would conflate inspecting syntax with running it. Orders,
-    integral bounds and numerical callbacks retain their value effects.
+  - **Symbolic calculus** accounts for evaluating the formula and any
+    requests for computed variable names. The variable itself is a name.
+    Orders, points and bounds contribute their value effects.
+    Constructing a function and invoking it are separate steps.
+    See [mathematical variables](OPERAND-EVALUATION-MODEL.md#scope-of-the-decisions).
   - **Replacement** charges `Rule` construction for the active escapes
     in its pattern. A stored rule pays no further construction cost.
     `ReplaceAll` also accounts for rule providers, possible predicate

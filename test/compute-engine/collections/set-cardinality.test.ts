@@ -579,14 +579,9 @@ describe('EVALUATION OF A SET OPERATION WITH AN UNDECIDED MEMBERSHIP', () => {
       ['Set', 1, 2],
     ],
     [
-      'Intersection({a, b, c}, {d, c, b}, {b, f}): different symbols are different elements',
-      [
-        'Intersection',
-        ['Set', 'a', 'b', 'c'],
-        ['Set', 'd', 'c', 'b'],
-        ['Set', 'b', 'f'],
-      ],
-      ['Set', 'b'],
+      'Intersection({1, x}, {1, 2}): x may be 2',
+      ['Intersection', ['Set', 1, 'x'], ['Set', 1, 2]],
+      ['Intersection', ['Set', 1, 'x'], ['Set', 1, 2]],
     ],
     [
       'Intersection(Z/5Z, {1}): an integer is not an element of Z/5Z',
@@ -604,9 +599,9 @@ describe('EVALUATION OF A SET OPERATION WITH AN UNDECIDED MEMBERSHIP', () => {
       ['SetMinus', ['Set', 1, 'x'], 'Integers'],
     ],
     [
-      'SetMinus({1, x}, {1}): different symbols are different elements',
+      'SetMinus({1, x}, {1}): x may be 1',
       ['SetMinus', ['Set', 1, 'x'], ['Set', 1]],
-      ['Set', 'x'],
+      ['SetMinus', ['Set', 1, 'x'], ['Set', 1]],
     ],
     [
       'SetMinus({1, 2, 3}, Integers)',
@@ -619,9 +614,9 @@ describe('EVALUATION OF A SET OPERATION WITH AN UNDECIDED MEMBERSHIP', () => {
       ['Set', 1, 2],
     ],
     [
-      'SymmetricDifference({1, x}, {1})',
+      'SymmetricDifference({1, x}, {1}): x may be 1',
       ['SymmetricDifference', ['Set', 1, 'x'], ['Set', 1]],
-      ['Set', 'x'],
+      ['SymmetricDifference', ['Set', 1, 'x'], ['Set', 1]],
     ],
   ])('%s', (_label, json, value) => {
     expect(evaluated(json)).toEqual(value);
@@ -689,14 +684,11 @@ describe('A SET OPERATION WITH AN UNDECIDED MEMBERSHIP IS NOT WALKED', () => {
     expect(box(json).evaluate().json).toEqual(json);
   });
 
-  test('Intersection(I, {1, 2, 3, 4}): x is not one of 1, 2, 3, 4', () => {
-    // The nested intersection is flattened to `Intersection(Integers,
-    // Set(1, x), Set(1, 2, 3, 4))`. The symbol `x` is not one of the
-    // elements of the finite set `Set(1, 2, 3, 4)` (different symbols are
-    // different elements), so it is not in the intersection.
+  test('Count(Intersection(I, {1, 2, 3, 4})) stays unevaluated: x may be 2', () => {
     expect(
-      box(['Count', ['Intersection', I, ['Set', 1, 2, 3, 4]]]).evaluate().json
-    ).toBe(1);
+      box(['Count', ['Intersection', I, ['Set', 1, 2, 3, 4]]]).evaluate()
+        .operator
+    ).toBe('Count');
   });
 
   test('Intersection({x}, SetMinus({x}, Integers)) stays unevaluated', () => {

@@ -1,5 +1,5 @@
-import { engine } from '../../../utils';
-import { ComputeEngine, compile } from '../../../../src/compute-engine';
+import { engine } from '../../../utils.js';
+import { ComputeEngine, compile } from '../../../../src/compute-engine.js';
 import type { Expression as MathJson } from '../../../../src/math-json/types.ts';
 
 function evaluate(expr: string): string {
@@ -447,11 +447,7 @@ describe('INTEGRATE: .N() keeps the integration variable free of an assigned val
   });
 });
 
-describe('INTEGRATE: a limit that names no variable', () => {
-  // `Limits(Nothing, a, b)`: the variable is the parameter of the integrand.
-  // An integrand with no parameter is a constant `c`, and the integral is
-  // `c·(b − a)`. It was `0` under `evaluate()` (the integrand was integrated
-  // with respect to the symbol `Nothing`) and stayed unevaluated under `N()`.
+describe('INTEGRATE: the variable belongs to the limit or the function', () => {
   const both = (ce: ComputeEngine, json: MathJson): [string, number] => {
     const e = ce.box(json);
     const n = e.N();
@@ -482,14 +478,13 @@ describe('INTEGRATE: a limit that names no variable', () => {
   test('∫_0^1 √x is 2/3 under evaluate() and N()', () => {
     const [exact, numeric] = both(new ComputeEngine(), [
       'Integrate',
-      ['Sqrt', 'x'],
+      ['Function', ['Sqrt', 'x'], 'x'],
       ['Limits', 0, 1],
     ]);
     expect(exact).toBe('2/3');
     expect(numeric).toBeCloseTo(2 / 3, 12);
   });
 
-  // A constant has no name to read as a parameter.
   test('a constant with no variable is an error', () => {
     const ce = new ComputeEngine();
     const one: MathJson = ['Integrate', 2, ['Limits', 0, 1]];
@@ -513,31 +508,27 @@ describe('INTEGRATE: a limit that names no variable', () => {
     expect(w.N().re).toBeCloseTo(0.5, 12);
   });
 
-  // With `x := 4`, the variable of `∫_0^1 √x` is still `x`: the implicit
-  // variable is chosen from the symbols of the integrand, with or without a
-  // value, and as a parameter of the integrand it hides the value. The
-  // integral is 2/3, as when `x` gets its value after boxing. NIntegrate
-  // gives the same value.
+  // An explicit parameter shadows an assignment in the enclosing scope.
   test('with x := 4, ∫_0^1 √x is 2/3 under evaluate(), N() and NIntegrate', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 4);
     const [exact, numeric] = both(ce, [
       'Integrate',
-      ['Sqrt', 'x'],
+      ['Function', ['Sqrt', 'x'], 'x'],
       ['Limits', 0, 1],
     ]);
     expect(exact).toBe('2/3');
     expect(numeric).toBeCloseTo(2 / 3, 12);
     expect(
-      ce.box(['NIntegrate', ['Sqrt', 'x'], 0, 1]).evaluate().re
+      ce.box(['NIntegrate', ['Function', ['Sqrt', 'x'], 'x'], 0, 1]).evaluate().re
     ).toBeCloseTo(2 / 3, 12);
   });
 
-  test('two limits: ∫∫ x·y with no variable, and ∫∫ 2 dx dy, agree under N()', () => {
+  test('two limits: exact and numeric integrals agree for functions and formulas', () => {
     const ce = new ComputeEngine();
     const xy: MathJson = [
       'Integrate',
-      ['Multiply', 'x', 'y'],
+      ['Function', ['Multiply', 'x', 'y'], 'x', 'y'],
       ['Limits', 0, 1],
       ['Limits', 0, 2],
     ];
@@ -581,12 +572,12 @@ describe('INTEGRATE: a limit that names no variable', () => {
     expect(both(ce, ['Integrate', 't', ['Limits', 'x', 0, 2]])[0]).toBe('8');
   });
 
-  test('two names for two limits are the variables, also with a value', () => {
+  test('two parameters supply two variables even when one has a value', () => {
     const ce = new ComputeEngine();
     ce.assign('t', 4);
     const [exact, numeric] = both(ce, [
       'Integrate',
-      ['Multiply', 't', 'x'],
+      ['Function', ['Multiply', 't', 'x'], 't', 'x'],
       ['Limits', 0, 1],
       ['Limits', 0, 2],
     ]);
@@ -617,16 +608,18 @@ describe('INTEGRATE: a limit that names no variable', () => {
         ['Limits', 'y', 0, 2],
       ])
     ).toEqual(['2', expect.closeTo(2, 12)]);
-    // The first limit takes `b`, the parameter that `Limits(a, 0, 2)` does
-    // not use: ∫_0^2 ∫_0^1 b db da = 1.
-    expect(
-      both(ce, [
-        'Integrate',
-        ['Function', 'b', 'a', 'b'],
-        ['Limits', 'Nothing', 0, 1],
-        ['Limits', 'a', 0, 2],
-      ])
-    ).toEqual(['1', expect.closeTo(1, 12)]);
+    // The function returns its second argument. The second limit
+    // runs from 0 to 2, whatever the parameters are called.
+    for (const [u, v] of [['a', 'b'], ['b', 'a'], ['s', 't']]) {
+      expect(
+        both(ce, [
+          'Integrate',
+          ['Function', v, u, v],
+          ['Limits', 'Nothing', 0, 1],
+          ['Limits', 'a', 0, 2],
+        ])
+      ).toEqual(['2', expect.closeTo(2, 12)]);
+    }
   });
 
   test('a bound with the value NaN leaves the integral unevaluated', () => {

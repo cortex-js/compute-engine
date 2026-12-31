@@ -90,13 +90,14 @@ describe('CE-1266: a lazy result of a block names the values of its locals', () 
     expect(elements(value)).toEqual(doubles());
   });
 
-  test('a global source keeps its name', () => {
+  test('a global source keeps its value', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.box(range() as never).evaluate());
     const value = ce
       .box(['Block', local('x'), ['Add', 'x', 'g']] as never)
       .evaluate();
-    expect(value.has('g')).toBe(true);
+    ce.assign('g', ce.box(range(N + 1) as never).evaluate());
+    expect(value.has('g')).toBe(false);
     expect(value.has('x')).toBe(false);
     expect(elements(value)).toEqual(doubles());
   });

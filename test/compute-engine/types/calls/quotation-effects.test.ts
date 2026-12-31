@@ -127,7 +127,7 @@ describe('quotation construction', () => {
       inner,
       ['Limits', 'x', 0, 1],
     ];
-    const implicit = [
+    const unbound = [
       'Apply',
       ['Module', 'Integrate'],
       ['Multiply', 2, 'x'],
@@ -135,7 +135,7 @@ describe('quotation construction', () => {
     ];
     for (const form of ['canonical', 'raw'] as const) {
       expect(ce.box(nested, { form }).references).toEqual(['Integrate', 'y']);
-      expect(ce.box(implicit, { form }).freeVariables).toEqual([]);
+      expect(ce.box(unbound, { form }).freeVariables).toEqual(['x']);
     }
   });
 

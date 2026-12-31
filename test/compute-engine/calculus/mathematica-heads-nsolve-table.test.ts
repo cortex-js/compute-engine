@@ -94,9 +94,12 @@ describe('NSolve', () => {
     ).toBe(true);
   });
 
-  test('the unknown can be omitted, as in Solve', () => {
+  test('a function supplies its own unknown, as in Solve', () => {
     const roots = reals(
-      ce.box(['NSolve', ['Subtract', ['Power', 'x', 2], 2]]).evaluate()
+      ce.box([
+        'NSolve',
+        ['Function', ['Subtract', ['Power', 'x', 2], 2], 'x'],
+      ]).evaluate()
     ).sort((a, b) => a - b);
     expect(roots[1]).toBeCloseTo(Math.SQRT2, 14);
   });

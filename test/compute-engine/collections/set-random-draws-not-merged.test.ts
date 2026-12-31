@@ -82,12 +82,8 @@ describe('a set keeps two random draws', () => {
 
   test('SymmetricDifference keeps both draws of its second operand', () => {
     expect(
-      evalJson([
-        'SymmetricDifference',
-        ['Set', 1],
-        ['Set', ['r', 't'], ['r', 't']],
-      ])
-    ).toEqual(['Set', 1, ['r', 't'], ['r', 't']]);
+      evalJson(['SymmetricDifference', ['Set', 1], ['Set', ['r', 5], ['r', 5]]])
+    ).toEqual(['Set', 1, ['r', 5], ['r', 5]]);
   });
 
   test('control: pure and undeclared calls are kept once', () => {

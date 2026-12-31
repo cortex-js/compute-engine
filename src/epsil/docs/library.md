@@ -11,7 +11,7 @@ date: Last Modified
 ---
 # Epsil Standard Library
 
-The 787 functions and constants of the standard library, by category.
+The 790 functions and constants of the standard library, by category.
 Each row gives a name, its signature (for a function) or its kind and type
 (for a constant or variable), and the first sentence of its description —
 the same description `epsil doc <name>` prints in full and the editor
@@ -35,7 +35,7 @@ To search the library by concept rather than by name, use
 - [Calculus](#calculus) — 24 definitions · [full reference](/epsil/reference/calculus/)
 - [Polynomials](#polynomials) — 24 definitions · [full reference](/epsil/reference/polynomials/)
 - [Combinatorics](#combinatorics) — 12 definitions · [full reference](/epsil/reference/combinatorics/)
-- [Number theory](#number-theory) — 81 definitions · [full reference](/epsil/reference/number-theory/)
+- [Number theory](#number-theory) — 84 definitions · [full reference](/epsil/reference/number-theory/)
 - [Special functions](#special-functions) — 27 definitions · [full reference](/epsil/reference/special-functions/)
 - [Linear algebra](#linear-algebra) — 49 definitions · [full reference](/epsil/reference/linear-algebra/)
 - [Statistics](#statistics) — 43 definitions · [full reference](/epsil/reference/statistics/)
@@ -708,6 +708,7 @@ The [Number theory reference](/epsil/reference/number-theory/) has the full desc
 
 | Epsil | MathJSON | Signature | Summary |
 |:------|:---------|:----------|:--------|
+| `ackermann` | `Ackermann` | `(broadcastable<integer>, broadcastable<integer>) -> integer` | Return the Ackermann–Péter function of two nonnegative integers. |
 | `algebraicNumberNorm` | `AlgebraicNumberNorm` | `(broadcastable<number>) -> number` | The norm of a over ℚ in the field ℚ(a): (−1)ᵈ times its minimal polynomial’s constant term over its leading one. |
 | `algebraicNumberTrace` | `AlgebraicNumberTrace` | `(broadcastable<number>) -> number` | The trace of a over ℚ in the field ℚ(a): minus its minimal polynomial’s second coefficient over its leading one. |
 | `bernoulliB` | `BernoulliB` | `(broadcastable<integer>) -> rational` | Return the nth Bernoulli number Bₙ as an exact rational, using the convention B₁ = -1/2. |
@@ -726,6 +727,7 @@ The [Number theory reference](/epsil/reference/number-theory/) has the full desc
 | `catalanNumber` | `CatalanNumber` | `(broadcastable<real>) -> number` | Return the nth Catalan number `C(n) = (2n)! / ((n+1)! · n!)`: 1, 1, 2, 5, 14, 42, … Defined for `n ≥ 0`. |
 | `chineseRemainder` | `ChineseRemainder` | `(residues: collection<integer>, moduli: collection<integer>, lower: integer?) -> integer` | Solve a system of simultaneous congruences: return the smallest non-negative integer `x` such that `x ≡ residues[i] (mod moduli[i])` for every `i`. |
 | `continuedFraction` | `ContinuedFraction` | `(x: broadcastable<real>, count: integer?) -> list<integer \| list<integer>>` | Return the continued-fraction expansion of `x` as a list of integer terms `[a0, a1, …]`. |
+| `conwayChain` | `ConwayChain` | `(broadcastable<integer>+) -> integer` | A Conway chain of positive integers. |
 | `digitCount` | `DigitCount` | `(n: broadcastable<integer>, base: integer?, digit: broadcastable<integer>?, length: integer?) -> integer \| list<integer>` | Count digits of `n` in the given `base` (default 10); the sign of `n` is ignored. |
 | `digitSum` | `DigitSum` | `(n: broadcastable<integer>, base: integer?, count: broadcastable<integer>?) -> integer` | Return the sum of the digits of `n` in the given `base` (default 10). |
 | `dirichletCharacter` | `DirichletCharacter` | `(k: integer, j: integer, n: broadcastable<integer>) -> number` | The Dirichlet character χ_j(n) modulo `k`, the `j`-th of the φ(k) characters (Wolfram's indexing, `j = 1` the principal character). |
@@ -753,6 +755,7 @@ The [Number theory reference](/epsil/reference/number-theory/) has the full desc
 | `isSquareFree` | `IsSquareFree` | `(broadcastable<rational>) -> boolean` | Return `"True"` if `n` is square-free (not divisible by any perfect square &gt; 1). |
 | `isTriangular` | `IsTriangular` | `(broadcastable<integer>) -> boolean` | True if n is a triangular number. |
 | `jacobiSymbol` | `JacobiSymbol` | `(a: broadcastable<integer>, n: broadcastable<integer>) -> integer` | The Jacobi symbol (a/n) for an odd `n > 0`. |
+| `knuthUpArrow` | `KnuthUpArrow` | `(broadcastable<integer>, broadcastable<integer>, broadcastable<integer>) -> integer` | Knuth up-arrow notation. |
 | `legendreSymbol` | `LegendreSymbol` | `(a: broadcastable<integer>, p: broadcastable<integer>) -> integer` | The Legendre symbol (a/p) for an odd prime `p`. |
 | `lucas` | `Lucas` | `(broadcastable<integer>) -> integer` | `lucas` is an alias for `lucasL`, which is the preferred name. |
 | `lucasL` | `LucasL` | `(broadcastable<integer>) -> integer` | Return the nth Lucas number: `lucasL(0)` is 2, `lucasL(1)` is 1, and `LucasL(n) = LucasL(n-1) + LucasL(n-2)`. |

@@ -386,14 +386,9 @@ and [parameter list tests](../test/compute-engine/calculus/parameter-lists.test.
     whose coordinates are `NaN` for a point cell:
     `If([True, False, False], (1, 2))` is `[(1, 2), (NaN, NaN), (NaN, NaN)]`,
     and `If([1, 5] < 3, 7)` is `[7, NaN]`. A number cell or a point cell
-    is never `undefined` or `Missing`, and no such cell needs `IsMissing` or
-    `Coalesce` to be read; an
-    operator that maps over the list reads the `NaN` point as a point
-    (`Sin(If([1, 2] > 1, [(1, 2), (3, 4)]))` is
-    `[(NaN, NaN), (sin(3), sin(4))]`). This reverses the decision of
-    2026-10-18 that a point or a string cell with no match is absent
-    (`Missing`, `undefined` in compiled JavaScript) and is read by
-    `IsMissing` or `Coalesce`. The compiled JavaScript gives `[NaN, NaN]`
+    is never `undefined` or `Missing`, and a point remains one item under
+    broadcasting. Use an explicit function to transform its coordinates.
+    Compiled JavaScript gives `[NaN, NaN]`
     for such a point. A cell read from a held restriction
     whose condition is not decided is itself a restriction
     (`If([0 < t], [(1, 2)])` read at position 1 is `If(0 < t, (1, 2))`).
@@ -450,11 +445,10 @@ and [parameter list tests](../test/compute-engine/calculus/parameter-lists.test.
     absent cells. A partial application does
     not lift it: its residual holds the restricted list whole. A generic
     signature (`where T`) does not lift it either: the bound of `T` can
-    admit `Missing`, which the body discharges. A user function
-    whose body can receive `Missing` (an unannotated parameter, a parameter
-    whose type admits `missing`, a parameter with a default, a declared
-    function whose absence behavior is not `propagate`) is not lifted over:
-    the condition is evaluated once, and the function receives the list when
+    admit `Missing`, which the body discharges. A list that fails its restriction has no cells
+    to map. In contrast, an explicit `Missing` or a missing cell reaches the
+    body. A parameter that takes the entire list also receives an absent
+    list directly. In that case the condition is evaluated once, and the function receives the list when
     it is `True`, `Missing` when it is `False`, and the restriction over the
     evaluated condition when it is not decided. With
     `f(xs) = Coalesce(xs, [0])`, `f(If(0 < t, [1, 2]))` is `[0]` at

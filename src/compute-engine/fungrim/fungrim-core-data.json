@@ -20,25 +20,25 @@
     "entries": 1648
   },
   "counts": {
-    "rules": 1500,
+    "rules": 1499,
     "byPurpose": {
       "expand": 82,
-      "simplify": 1410,
+      "simplify": 1409,
       "transform": 8
     },
     "byClass": {
-      "identity": 1158,
+      "identity": 1157,
       "specific-value": 342
     },
     "byTarget": {
-      "simplify": 1490,
+      "simplify": 1489,
       "solve": 10
     }
   },
   "ledger": {
     "box-error": 12,
     "compat-signature": 3,
-    "curated-exclude": 4,
+    "curated-exclude": 5,
     "duplicate-undirected": 15,
     "guard-uncompilable": 11,
     "lhs-not-value-form": 85,
@@ -586,7 +586,6 @@
 {"id":"fungrim:4d26ec","match":["Add",["Multiply",16,["Sum",["Divide",["Multiply",["Power","n",3],["Power",-1,"n"],["Power","ExponentialE",["Multiply",["Complex",0,1],"Pi","_tau","n"]]],["Add",["Negate",["Power","ExponentialE",["Multiply",["Complex",0,1],"Pi","_tau","n"]]],1]],["Limits","n",1,"PositiveInfinity"]]],1],"replace":["Power",["JacobiTheta",4,0,"_tau"],8],"guards":[{"k":"part-cmp","wc":"_tau","part":"im","op":"gt","bound":0}],"purpose":"simplify","target":"simplify","class":"identity","heads":["Exp","JacobiTheta","Sum"],"topics":["jacobi_theta"]},
 {"id":"fungrim:4d2c10","match":["CarlsonRD",1,2,2],"replace":["Subtract",["Divide",["Multiply",3,"Pi"],8],["Divide",3,4]],"guards":[],"purpose":"simplify","target":"simplify","class":"specific-value","heads":["CarlsonRD"],"topics":["carlson_elliptic"]},
 {"id":"fungrim:4d3127","match":["Multiply",["LCM","_a","_b"],["GCD","_a","_b"]],"replace":["Abs",["Multiply","_a","_b"]],"guards":[{"k":"type","wc":"_a","t":"integer"},{"k":"type","wc":"_b","t":"integer"}],"purpose":"simplify","target":"simplify","class":"identity","heads":["Abs","GCD","LCM"],"topics":["gcd"]},
-{"id":"fungrim:4d6416","match":["Power","ExponentialE",["Multiply","_b",["Ln","_a"]]],"replace":["Power","_a","_b"],"guards":[{"k":"type","wc":"_a","t":"complex"},{"k":"ne","lhs":"_a","rhs":0},{"k":"type","wc":"_b","t":"complex"}],"purpose":"simplify","target":"simplify","class":"identity","heads":["Exp","Ln"],"topics":["powers"]},
 {"id":"fungrim:4d65e5","match":["Add",["Multiply",["Rational",1,2],["AiryBi",0],["Hypergeometric0F1",["Rational",5,3],["Multiply",["Rational",1,9],["Power","_z",3]]],["Power","_z",2]],["Multiply",["Hypergeometric0F1",["Rational",1,3],["Multiply",["Rational",1,9],["Power","_z",3]]],["Apply",["Derivative",["Function",["Block",["AiryBi","_z"]],"_z"],1],0]]],"replace":["Apply",["Derivative",["Function",["AiryBi","_z"],"_z"],1],"_z"],"guards":[{"k":"type","wc":"_z","t":"complex"}],"purpose":"simplify","target":"simplify","class":"identity","heads":["AiryBi","Derivative","Hypergeometric0F1"],"topics":["airy"]},
 {"id":"fungrim:4d7098","match":["CarlsonRG",1,1,2],"replace":["Add",["Divide",["Sqrt",2],2],["Divide",["Ln",["Add",1,["Sqrt",2]]],2]],"guards":[],"purpose":"simplify","target":"simplify","class":"specific-value","heads":["CarlsonRG","Ln"],"topics":["carlson_elliptic"]},
 {"id":"fungrim:4da2cd","match":["Add",["Multiply",256,["Divide",["Power",["DedekindEta",["Multiply",2,"_tau"]],16],["Power",["DedekindEta","_tau"],8]]],["Divide",["Power",["DedekindEta","_tau"],16],["Power",["DedekindEta",["Multiply",2,"_tau"]],8]]],"replace":["EisensteinE",4,"_tau"],"guards":[{"k":"part-cmp","wc":"_tau","part":"im","op":"gt","bound":0}],"purpose":"simplify","target":"simplify","class":"identity","heads":["DedekindEta","EisensteinE"],"topics":["eisenstein"]},
@@ -1156,7 +1155,7 @@
 {"id":"fungrim:acda23","match":["Conjugate",["Add","_x",["Multiply",["Complex",0,1],"_y"]]],"replace":["Subtract","_x",["Multiply","_y","ImaginaryUnit"]],"guards":[{"k":"type","wc":"_x","t":"real"},{"k":"type","wc":"_y","t":"real"}],"purpose":"simplify","target":"simplify","class":"identity","heads":["Conjugate"],"topics":["complex_parts"]},
 {"id":"fungrim:ace837","match":["IncompleteEllipticF",["Multiply",["Rational",1,2],"Pi"],-1],"replace":["Divide",["Power",["Gamma",["Divide",1,4]],2],["Multiply",4,["Sqrt",["Multiply",2,"Pi"]]]],"guards":[],"purpose":"simplify","target":"simplify","class":"specific-value","heads":["Gamma","IncompleteEllipticF"],"topics":["legendre_elliptic"]},
 {"id":"fungrim:acee1a","match":["DedekindEta",["Add","_tau",24]],"replace":["DedekindEta","_tau"],"guards":[{"k":"part-cmp","wc":"_tau","part":"im","op":"gt","bound":0}],"purpose":"simplify","target":"simplify","class":"identity","heads":["DedekindEta"],"topics":["dedekind_eta"]},
-{"id":"fungrim:acfc1f","match":["SequenceLimitInferior",["Function",["Block",["Divide",["Multiply",["Ln",["Ln","n"]],["Totient","n"]],"n"]],"n"],"PositiveInfinity"],"replace":["Exp",["Negate","EulerGamma"]],"guards":[],"purpose":"simplify","target":"simplify","class":"specific-value","heads":["Exp","Ln","SequenceLimitInferior","Totient"],"topics":["totient"]},
+{"id":"fungrim:acfc1f","match":["SequenceLimitInferior",["Function",["Block",["Divide",["Multiply",["Totient","n"],["Ln",["Ln","n"]]],"n"]],"n"],"PositiveInfinity"],"replace":["Exp",["Negate","EulerGamma"]],"guards":[],"purpose":"simplify","target":"simplify","class":"specific-value","heads":["Exp","Ln","SequenceLimitInferior","Totient"],"topics":["totient"]},
 {"id":"fungrim:ad04bd","match":["ArgMin",["Function",["Block",["Sin","x"]],"x"],"RealNumbers"],"replace":["Map",["Function",["Multiply","Pi",["Subtract",["Multiply",2,"n"],["Divide",1,2]]],"n"],"Integers"],"guards":[],"purpose":"simplify","target":"simplify","class":"specific-value","heads":["ArgMin","Map","Sin"],"topics":["sine"]},
 {"id":"fungrim:ad0d7a","match":["Multiply",["Divide",["Sqrt",5],5],["Add",["Power","GoldenRatio","_n"],["Negate",["Multiply",["Cos",["Multiply","Pi","_n"]],["Power","GoldenRatio",["Negate","_n"]]]]]],"replace":["Fibonacci","_n"],"guards":[{"k":"type","wc":"_n","t":"integer"}],"purpose":"simplify","target":"simplify","class":"identity","heads":["Cos","Fibonacci"],"topics":["fibonacci"]},
 {"id":"fungrim:ad228f","match":["ModularJ",["Complex",0,1]],"replace":1728,"guards":[],"purpose":"simplify","target":"simplify","class":"specific-value","heads":["ModularJ"],"topics":["modular_j"]},
@@ -1248,7 +1247,7 @@
 {"id":"fungrim:bae475","match":["Sin",["Add","_z",["Multiply",["Rational",1,2],"Pi"]]],"replace":["Cos","_z"],"guards":[{"k":"type","wc":"_z","t":"complex"}],"purpose":"simplify","target":"simplify","class":"identity","heads":["Cos","Sin"],"topics":["sine"]},
 {"id":"fungrim:bb4501","match":["EllipticK",0],"replace":["Divide","Pi",2],"guards":[],"purpose":"simplify","target":"simplify","class":"specific-value","heads":["EllipticK"],"topics":["legendre_elliptic"]},
 {"id":"fungrim:bb4f41","match":["Divide",1,["Multiply","_m",["Binomial",["Add","_m","_n",-1],"_m"]]],"replace":["Beta","_m","_n"],"guards":[{"k":"type","wc":"_m","t":"integer"},{"k":"cmp","wc":"_m","op":"gt","bound":0},{"k":"type","wc":"_n","t":"integer"},{"k":"cmp","wc":"_n","op":"gt","bound":0}],"purpose":"simplify","target":"simplify","class":"identity","heads":["Beta","Binomial"],"topics":["beta_function"]},
-{"id":"fungrim:bb5d67","match":["Add",["Negate",["Multiply","_D_var",["Hypergeometric0F1Regularized",["Add",["Negate","_a"],2],"_z"],["Power","_z",["Add",["Negate","_a"],1]]]],["Negate",["Multiply","_C",["Hypergeometric0F1Regularized","_a","_z"]]],["Multiply","_a",["Apply",["Derivative",["Function",["Block",["Add",["Multiply","_D_var",["Hypergeometric0F1Regularized",["Add",["Negate","_a"],2],"_z"],["Power","_z",["Add",["Negate","_a"],1]]],["Multiply","_C",["Hypergeometric0F1Regularized","_a","_z"]]]],"_z"],1],"_z"]],["Multiply","_z",["Apply",["Derivative",["Function",["Block",["Add",["Multiply","_D_var",["Hypergeometric0F1Regularized",["Add",["Negate","_a"],2],"_z"],["Power","_z",["Add",["Negate","_a"],1]]],["Multiply","_C",["Hypergeometric0F1Regularized","_a","_z"]]]],"_z"],2],"_z"]]],"replace":0,"guards":[{"k":"type","wc":"_a","t":"complex"},{"k":"type","wc":"_z","t":"complex"},{"k":"type","wc":"_C","t":"complex"},{"k":"type","wc":"_D_var","t":"complex"},{"k":"or","branches":[[{"k":"ne","lhs":"_z","rhs":0}],[{"k":"eval","pred":["Element",["Subtract",1,"_a"],"NonNegativeIntegers"]}]]}],"purpose":"simplify","target":"simplify","class":"identity","heads":["Derivative","Hypergeometric0F1Regularized"],"topics":["confluent_hypergeometric"]},
+{"id":"fungrim:bb5d67","match":["Add",["Negate",["Multiply","_D_var",["Hypergeometric0F1Regularized",["Add",["Negate","_a"],2],"_z"],["Power","_z",["Add",["Negate","_a"],1]]]],["Negate",["Multiply","_C",["Hypergeometric0F1Regularized","_a","_z"]]],["Multiply","_a",["Apply",["Derivative",["Function",["Block",["Add",["Multiply",["Hypergeometric0F1Regularized",["Add",["Negate","_a"],2],"_z"],"_D_var",["Power","_z",["Add",["Negate","_a"],1]]],["Multiply","_C",["Hypergeometric0F1Regularized","_a","_z"]]]],"_z"],1],"_z"]],["Multiply","_z",["Apply",["Derivative",["Function",["Block",["Add",["Multiply",["Hypergeometric0F1Regularized",["Add",["Negate","_a"],2],"_z"],"_D_var",["Power","_z",["Add",["Negate","_a"],1]]],["Multiply","_C",["Hypergeometric0F1Regularized","_a","_z"]]]],"_z"],2],"_z"]]],"replace":0,"guards":[{"k":"type","wc":"_a","t":"complex"},{"k":"type","wc":"_z","t":"complex"},{"k":"type","wc":"_C","t":"complex"},{"k":"type","wc":"_D_var","t":"complex"},{"k":"or","branches":[[{"k":"ne","lhs":"_z","rhs":0}],[{"k":"eval","pred":["Element",["Subtract",1,"_a"],"NonNegativeIntegers"]}]]}],"purpose":"simplify","target":"simplify","class":"identity","heads":["Derivative","Hypergeometric0F1Regularized"],"topics":["confluent_hypergeometric"]},
 {"id":"fungrim:bb88c8","match":["PolyGamma",2,["Rational",1,6]],"replace":["Subtract",["Negate",["Multiply",182,["Zeta",3]]],["Multiply",["Multiply",4,["Sqrt",3]],["Power","Pi",3]]],"guards":[],"purpose":"simplify","target":"simplify","class":"specific-value","heads":["PolyGamma","Zeta"],"topics":["digamma_function"]},
 {"id":"fungrim:bbf003","match":["Multiply",["Divide",["Multiply",3,"Pi"],["Multiply",4,"_x"]],["Hypergeometric2F1",["Rational",1,2],["Rational",1,2],2,["Add",["Negate","_x"],1]]],"replace":["CarlsonRD",0,1,"_x"],"guards":[{"k":"type","wc":"_x","t":"complex"}],"purpose":"simplify","target":"simplify","class":"identity","heads":["CarlsonRD","Hypergeometric2F1"],"topics":["carlson_elliptic"]},
 {"id":"fungrim:bbfb6c","match":["Divide",["ModularLambda","_tau"],["Add",["ModularLambda","_tau"],-1]],"replace":["ModularLambda",["Add","_tau",1]],"guards":[{"k":"part-cmp","wc":"_tau","part":"im","op":"gt","bound":0}],"purpose":"simplify","target":"simplify","class":"identity","heads":["ModularLambda"],"topics":["modular_lambda"]},

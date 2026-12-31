@@ -253,6 +253,7 @@ import {
   restParameterIndex,
 } from './boxed-expression/function-literal.js';
 import { typeToString } from '../common/type/serialize.js';
+import { checkOpenValue } from './boxed-expression/open-values.js';
 import { assertWritableImport } from './boxed-expression/prepared-import-binding.js';
 import {
   assertNoOwnImportView,
@@ -1040,6 +1041,7 @@ function storeValueAndRepair(
   value: Expression | undefined,
   repair: boolean
 ): void {
+  checkOpenValue(value);
   // State event: emitted by the value SETTER below (`value-write`); the
   // extra G bump on the next line is the enumerated double-bump collapse
   // of the parity gate (design §8) — advancement-invisible, no second

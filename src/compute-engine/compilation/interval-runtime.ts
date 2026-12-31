@@ -33,10 +33,17 @@ import {
   type BroadcastSlice,
   type IntervalSharedLists,
 } from './broadcast.js';
+import {
+  callSampled,
+  mergedRunner,
+  pickInputs,
+  sampledBatch,
+} from './sampled-calls.js';
 import type {
   BroadcastInputs,
   BroadcastOptions,
   IntervalValue,
+  StoredSampled,
 } from './types.js';
 
 /** The fields of an `interval-js` compilation result that the runtime reads. */
@@ -60,6 +67,9 @@ export interface StoredIntervalJavaScript {
    * arguments (`CompilationResult.calling`). Absent or `'expression'`: the
    * code is called with a vars object. */
   calling?: 'expression' | 'lambda';
+  /** The `sampled` field of the compilation result, which `loadPrepared()`
+   * and the batch loaders read. */
+  sampled?: StoredSampled;
 }
 
 export interface IntervalRuntime {
@@ -80,6 +90,16 @@ export interface IntervalRuntime {
   load: (
     stored: StoredIntervalJavaScript
   ) => (...args: unknown[]) => IntervalValue;
+  /**
+   * The `prepare()` of a result compiled with the option `sampled`: a
+   * function of the inputs that are not sampled, which gives the function of
+   * the sampled ones. Throws for another result.
+   */
+  loadPrepared: (
+    stored: StoredIntervalJavaScript
+  ) => (
+    inputs: Record<string, unknown>
+  ) => (sampled: Record<string, unknown>) => IntervalValue;
   /**
    * Rebuild the function of a stored result as a batch evaluator: the
    * `broadcast()` of the result (`compilation/broadcast.ts`), with the same
@@ -103,6 +123,38 @@ export interface IntervalRuntime {
     out: Float64Array,
     slice: BroadcastSlice
   ) => number;
+}
+
+/** The value of `run()` for the raw call `call`. */
+function guarded(call: () => unknown): IntervalValue {
+  try {
+    return freshIntervalValue(call()) as IntervalValue;
+  } catch (e) {
+    // A `ReferenceError` (the code
+    // names something that is not defined, for example a helper that
+    // reads a variable from outside its own body) is a defect of the
+    // code and is thrown, and so is a cancellation (the `iterationBudget`
+    // limit of a `Loop`); any other error answers "cannot bound this"
+    // rather than an exception.
+    if (e instanceof ReferenceError || isCancellationError(e)) throw e;
+    return { kind: 'entire' };
+  }
+}
+
+/** The maker of the functions of the `sampled` code of `stored`, built at
+ * its first call; `undefined` when there is none. */
+function sampledMakerOf(
+  stored: StoredIntervalJavaScript
+): (() => (vars: unknown) => unknown) | undefined {
+  const code = stored.sampled?.code;
+  if (code === undefined) return undefined;
+  let make: (() => (vars: unknown) => unknown) | undefined;
+  return () =>
+    (make ??= (
+      new Function('_IA', `${stored.preambleOnce ?? ''}\nreturn ${code};`) as (
+        ia: typeof IntervalArithmetic
+      ) => () => (vars: unknown) => unknown
+    )(IntervalArithmetic))();
 }
 
 /** Build the raw callable of a stored result: the once-only declarations
@@ -137,6 +189,12 @@ function rawCallOf(
     `${once}\nreturn function (_) { ${perCall}${perCall ? ';' : ''} return ${stored.code}; };`
   ) as (ia: typeof IntervalArithmetic) => (vars: unknown) => unknown;
   return stage(IntervalArithmetic);
+}
+
+/** The choice of the function of a batch of `stored` (`sampledBatch()`). */
+function sampledBatchOf(stored: StoredIntervalJavaScript) {
+  const make = sampledMakerOf(stored);
+  return make && sampledBatch(stored.sampled!.names, make);
 }
 
 /** The `booleanInputs` of a stored result, when it is an array of names
@@ -179,40 +237,49 @@ export function createIntervalRuntime(): IntervalRuntime {
       if (stored.calling === 'lambda')
         return (...args: unknown[]): IntervalValue =>
           runIntervalLambda(raw, args) as IntervalValue;
-      return (vars: unknown): IntervalValue => {
-        try {
-          return freshIntervalValue(raw(processVars(vars))) as IntervalValue;
-        } catch (e) {
-          // A `ReferenceError` (the code
-          // names something that is not defined, for example a helper that
-          // reads a variable from outside its own body) is a defect of the
-          // code and is thrown, and so is a cancellation (the `iterationBudget`
-          // limit of a `Loop`); any other error answers "cannot bound this"
-          // rather than an exception.
-          if (e instanceof ReferenceError || isCancellationError(e)) throw e;
-          return { kind: 'entire' };
-        }
+      return (vars: unknown): IntervalValue =>
+        guarded(() => raw(processVars(vars)));
+    },
+    loadPrepared: (stored) => {
+      const { sampled } = stored;
+      if (sampled === undefined || stored.calling === 'lambda')
+        throw new Error(
+          'The stored interval code was not compiled from an expression with the option `sampled`: load it with `load()`'
+        );
+      const raw = rawCallOf(stored);
+      const make = sampledMakerOf(stored);
+      if (make === undefined)
+        return mergedRunner(sampled.names, (vars) =>
+          guarded(() => raw(processVars(vars)))
+        ) as ReturnType<IntervalRuntime['loadPrepared']>;
+      const names = new Set(sampled.names);
+      const convert = (vars: Record<string, unknown>) =>
+        processVars(vars) as Record<string, unknown>;
+      return (inputs) => {
+        const call = callSampled(
+          sampled.names,
+          make(),
+          convert(pickInputs(inputs, names, true)),
+          (given) => convert(pickInputs(given, names, false))
+        );
+        return (given) => guarded(() => call(given));
       };
     },
-    // The variables declared `boolean` travel with the stored result
-    // (`CompilationResult.booleanInputs`): for them an empty array is an
-    // empty column, as in the `broadcast()` of the result. So do the
-    // variables read as lists (`CompilationResult.listInputs`), the shared
-    // inputs of a batch. A kernel worker is also given the shared names in
-    // the `shared` option of each task.
     loadBroadcast: (stored) => {
       refuseLambdaBatch(stored);
       const raw = rawCallOf(stored);
       const booleans = storedBooleanInputs(stored);
       const lists = storedSharedLists(stored);
+      const prepare = sampledBatchOf(stored);
       return (inputs, options) =>
-        broadcastIntervals(raw, inputs, options, booleans, lists);
+        broadcastIntervals(raw, inputs, options, booleans, lists, prepare);
     },
     loadBroadcastSlice: (stored) => {
       refuseLambdaBatch(stored);
       const raw = rawCallOf(stored);
       const booleans = storedBooleanInputs(stored);
       const lists = storedSharedLists(stored);
+      const prepare = sampledBatchOf(stored);
       return (inputs, options, out, slice) =>
         broadcastIntervalsSlice(
           raw,
@@ -221,7 +288,8 @@ export function createIntervalRuntime(): IntervalRuntime {
           out,
           slice,
           booleans,
-          lists
+          lists,
+          prepare
         );
     },
   };

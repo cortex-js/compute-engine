@@ -171,8 +171,12 @@ export function kernelFacts(
       if (value === undefined) return false;
       n = value;
     }
-    return typeof n === 'object' && 'num' in n &&
-      /[.eE]/.test(String(n.num)) && machineValue(n) !== null;
+    return (
+      typeof n === 'object' &&
+      'num' in n &&
+      /[.eE]/.test(String(n.num)) &&
+      machineValue(n) !== null
+    );
   }
 
   // An exact simplification can erase a division that the machine still

@@ -1,4 +1,3 @@
-import { isForcedOperand } from './operand-evaluation.js';
 import type { TypeString } from '../../common/type/types.js';
 import type {
   Expression,
@@ -8,20 +7,16 @@ import type {
 } from '../global-types.js';
 
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
+import { hasWrittenLimitVariable } from './named-variable.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
+import { isImplicitVariableCandidate } from './implicit-variable-rule.js';
 import {
-  implicitVariableCandidates,
-  isImplicitVariableCandidate,
-} from './implicit-variable-rule.js';
-import {
-  freeAnonymousSlots,
   functionLiteralParameterName,
   functionLiteralParameterNames,
 } from './function-literal.js';
 import { tuplePatternNames } from './tuple-pattern.js';
 import { collectCaptures } from './pattern-utils.js';
 import { isAssignedLocal } from './declared-local.js';
-import { NUMERICAL, variableParts } from './named-variable.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 
 /**
@@ -1009,34 +1004,19 @@ const matchCaseCaptures = new WeakMap<Expression, readonly string[]>();
  * function of `x`: the free-variable walk leaves `x` out and `subs()` keeps
  * it.
  *
- * The conditions are those of the canonical handler of `Limit`
- * (`library/calculus.ts`), read from the syntax. The formula is not a
- * `Function` literal: the parameter of a literal is the variable, and the
- * symbol after it is the point. The symbol is not a constant:
- * `Limit(1/x, Pi, 1)` is the limit at π from above. A user definition of
- * the name `Limit` binds nothing.
+ * Use the same distinction as canonicalization. A constant can be
+ * the variable of a formula or the point of a function.
  */
 function heldLimitVariable(expr: Expression): string | undefined {
   if (!isFunction(expr, 'Limit') || expr.isCanonical) return undefined;
-  const [f, second] = expr.ops;
-  if (f === undefined || isFunction(f, 'Function')) return undefined;
-  const count = expr.ops.length;
-  let variable: Expression & { symbol: string };
-  if (
-    count === 2 &&
-    isFunction(second, 'To') &&
-    second.ops.length === 2 &&
-    isSymbol(second.op1)
-  )
-    variable = second.op1;
-  else if ((count === 3 || count === 4) && isSymbol(second)) variable = second;
-  else return undefined;
-  const name = variable.symbol;
-  // The symbol of a structural node keeps the definition it was boxed with,
-  // which the canonical handler reads; a raw symbol has none, and its name
-  // is read in the current scope.
-  if (isConstantSymbol(variable)) return undefined;
-  return isLibraryOperator(expr, 'Limit') ? name : undefined;
+  const [, second] = expr.ops;
+  if (!isLibraryOperator(expr, 'Limit') || !hasWrittenLimitVariable(expr.ops))
+    return undefined;
+  if (expr.nops === 2 && isFunction(second, 'To') && second.nops === 2)
+    return isSymbol(second.op1) ? second.op1.symbol : undefined;
+  return (expr.nops === 3 || expr.nops === 4) && isSymbol(second)
+    ? second.symbol
+    : undefined;
 }
 
 /**
@@ -1163,157 +1143,6 @@ export function bindsStatementTargets(expr: Expression): boolean {
 }
 
 /**
- * The operators whose implicit form (`Limit(f, a)`, `NLimit(f, a)`,
- * `ND(f, a)`, `NIntegrate(f, a, b)`) names no variable: the variable is the
- * name written in its formula (`implicitVariableCandidates()`).
- */
-const IMPLICIT_LIMIT_OPERATORS: ReadonlySet<string> = new Set([
-  'Limit',
-  'NLimit',
-  'ND',
-  'NIntegrate',
-]);
-
-/**
- * The operators whose application gives a function value, as a raw operand
- * shows them (`isRawFunctionValuedApplication()` and
- * `isQualifiedProtocolMember()`, `function-utils.ts`).
- */
-const FUNCTION_VALUED_OPERATORS: ReadonlySet<string> = new Set([
-  'InverseFunction',
-  'Derivative',
-  'Composition',
-  'Field',
-]);
-
-/**
- * The names that the calculus node `expr` binds in its first operand
- * without naming them, or `undefined` when there is none: the variables of
- * the definite limits of an `Integrate` that name none
- * (`implicitIntegralVariables()`), and the variable of the implicit form of
- * `Limit`, `NLimit`, `ND` and `NIntegrate` when the node is not canonical
- * (`implicitLimitVariable()`). `candidatesOf` gives the candidates of a
- * formula (`implicitVariableCandidates()`), unsorted.
- */
-export function implicitFormulaVariables(
-  expr: Expression,
-  candidatesOf?: (formula: Expression) => string[]
-): ReadonlySet<string> | undefined {
-  if (isFunction(expr, 'Integrate'))
-    return implicitIntegralVariables(expr, candidatesOf);
-  const name = implicitLimitVariable(
-    expr,
-    candidatesOf ?? implicitVariableCandidates
-  );
-  return name === undefined ? undefined : new Set([name]);
-}
-
-/**
- * The variable of the implicit form of `Limit`, `NLimit`, `ND` or
- * `NIntegrate` when the node `expr` is not canonical (a raw or structural
- * node, held content), or `undefined`.
- *
- * The canonical form of `Limit(sin(y)/y, 0)` is
- * `Limit(Function(sin(y)/y, y), 0)`: its variable is the name in the formula
- * (`implicitVariableCandidates()`), and the literal binds it in the formula
- * only. The node as written binds the same
- * name in its first operand, so that the free-variable walk and `subs()`
- * read the two forms the same way: `subs({y: 3})` keeps the `y` of the
- * formula, and replaces a `y` written in the point.
- *
- * A parenthesized formula is read as the expression it holds. There is no
- * variable for a formula that is a `Function` literal (it names
- * its own parameters), a lone symbol (it names a function, or holds a
- * formula that the evaluate handler reads), an operand that denotes a
- * function (`Derivative(Sin, n)`, `FUNCTION_VALUED_OPERATORS`), or a formula
- * with a free anonymous slot (`_`), and for a formula that has no candidate, or
- * several: the canonical form of the second is an error.
- * Limitation: a `Field` that is not a protocol member (`r.x` with `r` of
- * unknown type) binds no name here, where the canonical form binds the
- * first candidate (`r`); its symbols stay free. A `Limit` that
- * writes its variable (`Limit(f, To(x, a))`, `Limit(f, x, a)`) is read by
- * `heldLimitVariable()`. When the symbol after the formula of
- * `Limit(f, x, a)` is not in `f` and is not a constant, the canonical
- * handler tells a variable from a point with the type of the canonical
- * formula, which the syntax does not give: the node then has no variable
- * here, and the symbols of `f` stay free. A user definition of one of these
- * names binds nothing.
- *
- * Limitation, as for `implicitIntegralVariables()`: the candidates are read
- * from the formula as written, and the canonical form reads them from the
- * canonical formula. The two differ when canonicalization removes a
- * candidate (`0·x + y`).
- */
-function implicitLimitVariable(
-  expr: Expression,
-  candidatesOf: (formula: Expression) => string[]
-): string | undefined {
-  if (
-    !isFunction(expr) ||
-    expr.isCanonical ||
-    !IMPLICIT_LIMIT_OPERATORS.has(expr.operator)
-  )
-    return undefined;
-  const second = expr.ops[1];
-  let f: Expression | undefined = expr.ops[0];
-  if (f === undefined || second === undefined) return undefined;
-  // A parenthesized formula is the expression it holds, and a sequence of
-  // one expression is that expression, as in the canonical handler. A
-  // sequence of several expressions keeps the literal of
-  // `canonicalFunctionLiteral()`, which binds every unknown: it is not read
-  // here.
-  while (isFunction(f, 'Delimiter')) {
-    let inner: Expression | undefined = f.op1;
-    if (isFunction(inner, 'Sequence')) {
-      if (inner.nops !== 1) return undefined;
-      inner = inner.op1;
-    }
-    if (inner === undefined) return undefined;
-    f = inner;
-  }
-  // A name alone is the name of a function.
-  if (isFunction(f, 'Function') || isSymbol(f)) return undefined;
-  // An operand that denotes a function (`Derivative(Sin, n)`) is kept by the
-  // canonical form as a function value, which binds no symbol of it
-  // (`canonicalFunctionLiteral()`). It is recognized from its operator, as
-  // for a raw operand there; a `Field` can be a protocol member, and binds
-  // nothing here either.
-  if (FUNCTION_VALUED_OPERATORS.has(f.operator)) return undefined;
-  if (NUMERICAL.has(expr.operator)) {
-    if (variableParts(expr.operator, expr.ops)) return undefined;
-  } else if (expr.operator === 'Limit') {
-    if (
-      expr.nops === 2 &&
-      isFunction(second, 'To') &&
-      (isSymbol(second.op1) || isForcedOperand(second.op1))
-    )
-      return undefined;
-    if (
-      (expr.nops === 3 || expr.nops === 4) &&
-      (isForcedOperand(second) ||
-        (isSymbol(second) && !isConstantSymbol(second)))
-    )
-      return undefined;
-  }
-  if (freeAnonymousSlots(f).size > 0) return undefined;
-  if (!isLibraryOperator(expr, expr.operator)) return undefined;
-  const names = candidatesOf(f);
-  return names.length === 1 ? names[0] : undefined;
-}
-
-/**
- * Is the symbol `x` a constant (`Pi`)? The symbol of a structural node keeps
- * the definition it was boxed with; a raw symbol has none, and its name is
- * read in the current scope.
- */
-function isConstantSymbol(x: Expression & { symbol: string }): boolean {
-  const bound = x.valueDefinition;
-  if (bound !== undefined) return bound.isConstant === true;
-  const def = x.engine.lookupDefinition(x.symbol);
-  return isValueDef(def) && def.value.isConstant === true;
-}
-
-/**
  * The variables that the DEFINITE limits of the `Integrate` node `expr`
  * bind without naming them (`Limits(Nothing, a, b)`, from `\int_a^b f` with
  * no `dx`). `undefined` when there is none.
@@ -1322,26 +1151,18 @@ function isConstantSymbol(x: Expression & { symbol: string }): boolean {
  * (`nameIntegralLimits()`), except the one of an integrand that is a single
  * name. This reads the rule for the forms that are not canonical: the limits
  * that name no variable take, in order, the parameters of the function literal
- * of the integrand that no named limit uses. A bare-symbol integrand is the
- * variable of the first such limit, unless it is not a candidate
- * (`isImplicitVariableCandidate()`): a function name, a constant such as `Pi`,
- * a library symbol, or a symbol that cannot hold a number. These variables are
+ * of the integrand that no named limit uses. These variables are
  * bound in the integrand only: in `Integrate(Function(x·y, x), Limits(Nothing,
  * 0, 1))`, `x` is bound and `y` is free, as in the form with `Limits(x, 0, 1)`.
  * The variable of an indefinite limit (`Limits(Nothing, Nothing, Nothing)`) is
  * not bound (`indefiniteIntegralVariables`).
  *
- * A non-canonical `Integrate` whose integrand is neither a function literal
- * nor a symbol, and whose limits name no variable, binds the variables that
- * its canonical form would choose: the candidates of the integrand in sorted
- * order (`implicitVariableCandidates()`). So `subs()` replaces the same
- * symbols in the two forms.
+ * An expression without a parameter list binds no names.
  */
-function implicitIntegralVariables(
-  expr: Expression,
-  candidatesOf: (integrand: Expression) => string[] = implicitVariableCandidates
+export function implicitFormulaVariables(
+  expr: Expression
 ): ReadonlySet<string> | undefined {
-  const implicit = implicitIntegralNames(expr, candidatesOf);
+  const implicit = implicitIntegralNames(expr);
   if (implicit === undefined) return undefined;
   const { names, limits } = implicit;
   let result: Set<string> | undefined;
@@ -1406,8 +1227,7 @@ function integralLimitParts(l: Expression): IntegralLimitParts | undefined {
  * as it binds a written one, also in the bounds.
  *
  * The operands are returned as they are when the integrand is not a function
- * literal (its variables are chosen from its canonical body, in the `canonical`
- * handler of `Integrate`), when a parameter is not a name, and when an operand
+ * literal, when a parameter is not a name, and when an operand
  * is not a limit. A limit with no parameter left stays as written.
  */
 export function nameIntegralLimits(
@@ -1515,13 +1335,10 @@ function parametersNoLimitNames(
 /**
  * The names that the limits of the `Integrate` node `expr` that name no
  * variable take, in order, with the parts of each limit, as
- * `implicitIntegralVariables()` reads them, or `undefined` when there is
+ * `implicitFormulaVariables()` reads them, or `undefined` when there is
  * none.
  */
-function implicitIntegralNames(
-  expr: Expression,
-  candidatesOf: (integrand: Expression) => string[]
-):
+function implicitIntegralNames(expr: Expression):
   | {
       names: string[];
       limits: (
@@ -1546,29 +1363,12 @@ function implicitIntegralNames(
     // A single name supplies the formula. The variable is chosen only
     // after that read, so subs() can replace the name up to that point.
     if (!expr.isCanonical) return undefined;
-    // The same rule as `implicitVariableCandidates()`: an operator name, a
+    // An operator name, a
     // constant (`Pi`), a library symbol and a symbol that cannot hold a
     // number are not variables.
     if (!isImplicitVariableCandidate(f.engine, f.symbol, false))
       return undefined;
     names = [f.symbol];
-  } else if (
-    !expr.isCanonical &&
-    limits.every((l) => l !== undefined && absent(l.index)) &&
-    freeAnonymousSlots(f).size === 0 &&
-    isLibraryOperator(expr, 'Integrate')
-  ) {
-    // A non-canonical `Integrate` holds its integrand as written
-    // (`Integrate(x·y, Limits(Nothing, 0, 1))`), not as a function literal.
-    // Its canonical form makes the literal from the names of the integrand,
-    // which are as many as the limits, or is an error (`implicitFunction()`).
-    // A free anonymous slot (`_`) is the parameter of the literal, which binds
-    // no symbol here. A user definition of `Integrate` binds nothing.
-    //
-    // Limitation: the names are read from the body as written. The two forms
-    // differ when canonicalization removes a name (`0·2·x + y`).
-    names = candidatesOf(f).sort();
-    if (names.length !== limits.length) return undefined;
   } else return undefined;
   return { names, limits };
 }
@@ -1646,7 +1446,7 @@ function implicitIndefiniteVariables(expr: Expression): string[] {
     f.ops.slice(1).some((p) => functionLiteralParameterName(p) === '')
   )
     return [];
-  const implicit = implicitIntegralNames(expr, () => []);
+  const implicit = implicitIntegralNames(expr);
   if (implicit === undefined || implicit.limits.some((l) => l === undefined))
     return [];
   const result: string[] = [];

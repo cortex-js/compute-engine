@@ -208,14 +208,14 @@ type shape = circle(r: number) | square(s: number)
 type shape is Area {
   function area(self: Self) -> number {
     match self {
-      circle(r) => 3 * r * r
-      square(s) => s * s
+      circle(r) => pi * r^2
+      square(s) => s^2
     }
   }
 }
 
-area(square(3))
-// ➔ 9
+(area(circle(2)), area(square(3)))
+// ➔ (4pi, 9)
 ```
 
 Because the conformance is per variant, dispatch is unchanged: a value of
@@ -445,7 +445,7 @@ function is expected:
 protocol Negatable { function negated(self: Self) -> Self }
 type number is Negatable { function negated(self) -> number { -self } }
 
-map(Negatable.negated, [1, 2, 3])
+[1, 2, 3] |> map(Negatable.negated)
 // ➔ [-1, -2, -3]
 ```
 

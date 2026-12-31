@@ -1491,10 +1491,13 @@ export const SIMPLIFY_RULES: Rule[] = [
       // --- Rational-radical terms: (num/den)·√radical → prime contributions ---
       // ExactNumericValue stores rational (Rational) and radical (number).
       // Decompose as: radical primes get e/2, |num| primes get e, den primes get -e.
+      // A complex value (imaginary part non-zero) is not decomposed: its
+      // prime decomposition would only keep the real part.
       if (isNumber(term)) {
         const nv = term.numericValue;
         if (
           nv instanceof ExactNumericValue &&
+          !nv.isComplex &&
           nv.radical > 1 &&
           canFactor(Number(nv.rational[0])) &&
           canFactor(Number(nv.rational[1]))

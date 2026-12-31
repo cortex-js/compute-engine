@@ -589,7 +589,7 @@ baseForm(23, 2)
 
 Evaluate a sequence of expressions in a local scope, **sequentially**. Each operand is evaluated in order; later operands observe side effects (`Assign`, `Declare`) of earlier operands. The block's value is the value of the last expression. Short-circuiting heads (`Return`, `Break`, `Continue`) terminate the sequence early.
 
-IMPORTANT — consumers translating *simultaneous* action tuples (e.g. Desmos `(a → 1, b → a + 1)` where `b` reads the *pre-action* `a`) must rewrite to a snapshot-then-commit Block: bind each RHS to a fresh temp first, then assign the temps to the LHS symbols. See https://cortexjs.io/compute-engine/reference/control-structures/ for the canonical recipe.
+IMPORTANT — consumers translating *simultaneous* action tuples (e.g. Desmos `(a → 1, b → a + 1)` where `b` reads the *pre-action* `a`) must rewrite to a snapshot-then-commit Block: bind each RHS to a fresh temp first, then assign the temps to the LHS symbols.
 
 ### BuiltinFunction
 
@@ -918,7 +918,7 @@ evaluate(x + x)
 
 MathJSON `EvaluateAt` · `(f: function, lower: expression, upper: expression?) -> unknown`
 
-- `f` — The function or formula. A formula uses its unknowns first. When all names have values, eligible names can still be variables. Sample: `x => x^2`.
+- `f` — A function value. A call returning a function runs once, even with two bounds. Sample: `x => x^2`.
 - `lower` — The lower bound; without `upper`, the point at which `f` is evaluated. Sample: `1`.
 - `upper` — The upper bound: the result is `f(upper) - f(lower)`. Sample: `3`.
 
@@ -1732,7 +1732,7 @@ MathJSON `Solve` · `(any, any*) -> list`
 
 Solve(equation, unknown): the list of solutions of an equation for the unknown. The equation may be an `Equal` expression or a bare expression (read as `= 0`), e.g. `solve(x^2 - 1 == 0, x)` or `solve(x^2 - 1, x)`.
 
-The formulas that the equation reads are formulas in the unknown; the other names have their values. Without the unknown, the equation has one name, which is the unknown: `solve(x^2 == 1)`.
+The formulas that the equation reads are formulas in the unknown; the other names have their values. Without an explicit unknown, supply a function, as in `solve(x => x^2 - 1)`.
 
 If a host function returns an error while reducing a coefficient, Solve stays unevaluated. An empty list means there are no solutions.
 

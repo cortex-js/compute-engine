@@ -1843,14 +1843,11 @@ connection.onPrepareRename(({ textDocument, position }) => {
  * text, with `cooked` in place of the old name at the renamed group.
  *
  * The checks of the rename handler compare scopes and names, which is enough
- * for the bindings of the program itself. A library call that binds a
- * variable without writing it chooses that variable BY NAME: in
- * `limit(sin(h)/h, 0)`, the engine takes the implicit variable among the
- * names that the first operand reads, never a library name (`Pi`), and the
- * first in sorted order when there are several (`limit(sin(x)/x + y, 0)`
- * binds `x`). A rename of such a variable to `Pi`, or to `z`, makes the call
- * bind another name or none, and the value changes. The renamed program is
- * resolved like the current one, and any difference in the groups refuses
+ * for the bindings of the program itself. A library call can bind a variable
+ * that it does not name: in `limit(sin(h)/h, 0)`, the variable is the one
+ * name that the first operand reads, and a constant (`Pi`) does not count. A
+ * rename of `h` to `Pi` leaves the call with no variable. The renamed program
+ * is resolved like the current one, and any difference in the groups refuses
  * the rename. An explicit binder (`sum(k^2, k, 1, 3)`) names its variable in
  * an operand, so its groups do not change and the rename goes through.
  *
@@ -1882,10 +1879,8 @@ function renameKeepsBindings(
       if (o.end <= offset) shift += spelling.length - (o.end - o.start);
     return offset + shift;
   };
-  // The scope is part of the signature: in `limit(limit(K/(K + M), 0), 0)`
-  // the inner limit binds `K` and the outer one `M`; after a rename of `K`
-  // to `N`, the inner one binds `M` and the outer one `N`, with the same
-  // kinds and the same spans, and only the scopes tell the two apart.
+  // The scope is part of the signature: two bindings with the same name, kind
+  // and spans in different scopes are not the same binding.
   const signature = (
     name: string,
     kind: BindingKind,

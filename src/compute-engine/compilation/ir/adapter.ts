@@ -31,6 +31,7 @@ import {
   bigintBroadcastError,
   checkEntry,
   normalizeRunResult,
+  preparedRunner,
   rowsBroadcastError,
   setReconstructionDigits,
   storeEntryPlan,
@@ -54,7 +55,7 @@ import {
   type RunState,
 } from '../run-async.js';
 import { broadcastStrideOfType, declaredTypeText } from '../type-facts.js';
-import { readsVarsObject } from '../vars-inputs.js';
+import { readsVarsObject, sampledKeys } from '../vars-inputs.js';
 import { referencesInForce } from '../references.js';
 import { withIntegralClosedFormBudgets } from '../interval-quadrature.js';
 import { realPowerReconstructionDigits } from '../../numerics/real-power.js';
@@ -71,6 +72,7 @@ import {
   type JavaScriptResult,
 } from './print-js.js';
 import { arrayEntryCheck } from './lower-arrays.js';
+import { sampledBatch, withSampledBatch } from '../sampled-calls.js';
 import type { Outline } from './outline.js';
 import {
   argumentIndex,
@@ -105,6 +107,7 @@ export const IR_OPTIONS = {
   cse: 'mapped',
   constantFold: 'mapped',
   frameInputs: 'mapped',
+  sampled: 'mapped',
   mode: 'mapped',
   storage: 'no-op',
   quadrature: 'mapped',
@@ -124,6 +127,7 @@ export type IrOptions = { readonly [K in IrOptionName]?: unknown } & {
   readonly cse?: boolean;
   readonly constantFold?: boolean;
   readonly frameInputs?: readonly string[];
+  readonly sampled?: readonly string[];
   readonly entryChecks?: boolean;
   readonly iterationBudget?: number;
   readonly mode?: string;
@@ -159,6 +163,7 @@ export const sliceOptions = (options: IrOptions | undefined) => ({
     fold: options?.constantFold !== false,
   },
   constantFold: options?.constantFold !== false,
+  sampled: options?.sampled,
   extend: testExtension,
 });
 
@@ -875,6 +880,23 @@ function compileIr(
       : { parallelLoopFallbacks: slice.parallelLoopFallbacks }),
   };
   if (literal || callable) return result;
+  // The option `sampled` (`sampled.ts`). `compile()` adds the `prepare()` of
+  // a result that keeps no part.
+  const keys = options?.sampled && sampledKeys(options.sampled, vars);
+  const kept = keys && slice.sampled;
+  if (options?.sampled)
+    result.sampled = {
+      names: keys ?? [...options.sampled],
+      ...(kept && { code: kept.code }),
+    };
+  if (kept)
+    result.prepare = preparedRunner(
+      unchecked ? undefined : entryPlan,
+      keys,
+      kept.make,
+      finish,
+      reconstructionDigits
+    ) as CompilationResult<'javascript'>['prepare'];
 
   // The batch and asynchronous members of an expression (README, "Batches
   // and `runAsync()`"), over the raw call `f`: the batch applies the entry
@@ -902,7 +924,7 @@ function compileIr(
     !testExtension
       ? axisGrid(p)
       : undefined;
-  const frame =
+  const inputsFrame =
     options?.frameInputs !== undefined &&
     mode === 'strict' &&
     !testExtension &&
@@ -915,6 +937,10 @@ function compileIr(
           options.iterationBudget
         )
       : undefined;
+  const frame = withSampledBatch(
+    inputsFrame,
+    kept && sampledBatch(keys, kept.make)
+  );
   result.broadcast = (inputs, opts) =>
     inFrame(() =>
       broadcastNumbers(

@@ -571,8 +571,8 @@ print(f([i*t for i in 1..3]))`
       ['nIntegrate(u*sum(p), (u, 0, 1))', 7.5],
       ['nLimit(u*sum(p), u, 2)', 30],
       ['nd(u*sum(p), u, 1)', 15],
-      // An expression that names no variable is a function of `p`.
-      ['nIntegrate(2*sum(p), 0, 1)', 1],
+      // The explicit parameter shadows the lazy collection of the caller.
+      ['nIntegrate(p => 2*sum(p), 0, 1)', 1],
     ])('%s', (body, expected) => {
       const argument = '[1, 2] |> map(x => x*t)';
       const list = `function g(p) { [${body} for k in 1..1] }`;

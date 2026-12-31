@@ -14,9 +14,9 @@
  * Before, the index was replaced: `(k ↦ Deferred(Sum(k·y, Limits(k, 1, 3))))`
  * applied to `5` gave `Deferred(Sum(5·y, Limits(5, 1, 3)))`.
  */
-import { ComputeEngine } from '../../../src/compute-engine';
-import type { MathJsonExpression } from '../../../src/math-json/types';
-import { operand } from '../../../src/math-json/utils';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import type { MathJsonExpression } from '../../../src/math-json/types.js';
+import { operand } from '../../../src/math-json/utils.js';
 
 // This lazy operator leaves a raw operand for parameter substitution.
 // Hold would return a quotation whose names are all literal.
@@ -319,20 +319,14 @@ describe('HELD D, SERIES, INDEFINITE INTEGRATE: THE VARIABLE IS FREE', () => {
     expect(r.operator).toBe('Apply');
   });
 
-  test('D: a parameter in the formula stays literal', () => {
+  test.each([
+    [5, 5],
+    ['y', ['Multiply', 2, 'y']],
+  ] as const)('D retains the coefficient %s across MathJSON', (value, result) => {
     const ce = deferredEngine();
-    const r = apply(ce, ['D', ['Multiply', 'k', 'y'], 'y'], 'k', 5);
-    expect(r.json).toEqual(['Deferred', ['D', ['Multiply', 'k', 'y'], 'y']]);
-    expect(released(ce, r.json)).toEqual('k');
-  });
-
-  test('D: the variable of the formula that the parameter stands for', () => {
-    const ce = deferredEngine();
-    // Known limitation: a lazy operator of the host that writes its operand as
-    // MathJSON loses the `y` that `k` stands for, as it loses the 5 above.
-    const r = apply(ce, ['D', ['Multiply', 'k', 'y'], 'y'], 'k', 'y');
-    expect(r.operator).toBe('Deferred');
-    expect(released(ce, r.json)).toEqual('k');
+    const r = apply(ce, ['D', ['Multiply', 'k', 'y'], 'y'], 'k', value);
+    expect(r.json).toEqual(['Deferred', ['D', ['Multiply', value, 'y'], 'y']]);
+    expect(released(ce, r.json)).toEqual(result);
   });
 
   // Each spelling of a clause with no bounds that `Integrate` accepts makes
@@ -372,7 +366,7 @@ describe('HELD D, SERIES, INDEFINITE INTEGRATE: THE VARIABLE IS FREE', () => {
     expect(r.operator).toBe('Apply');
   });
 
-  test('D: a parameter in the formula stays literal with a Set', () => {
+  test('D: the order is independent of the coefficient', () => {
     const ce = deferredEngine();
     const r = apply(
       ce,
@@ -382,9 +376,9 @@ describe('HELD D, SERIES, INDEFINITE INTEGRATE: THE VARIABLE IS FREE', () => {
     );
     expect(r.json).toEqual([
       'Deferred',
-      ['D', ['Multiply', 'k', ['Power', 'y', 3]], ['Set', 'y', 2]],
+      ['D', ['Multiply', 5, ['Power', 'y', 3]], ['Set', 'y', 2]],
     ]);
-    expect(released(ce, r.json)).toEqual(['Multiply', 6, 'k', 'y']);
+    expect(released(ce, r.json)).toEqual(['Multiply', 30, 'y']);
   });
 
   // A replacement of the variable by the same symbol changes nothing.

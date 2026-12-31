@@ -37,6 +37,8 @@ list literal.
 | `verify.ts`                    | Definitions, dominance (of values and lengths), types from the tables, calls                      | Re-derive a type rule                    |
 | `passes.ts`                    | `scalarize`, `fold`, `strength`, `hoist`, `inline`, `cse`, `invariants`, `dce`                    | Change the effect trace                  |
 | `outline.ts`                   | The pool loops of `runAsync()`: their accumulators, worker programs, the functions that wait      | Change the program                       |
+| `list-recursion.ts`            | The pass that makes a list-building recursion a loop ("Recursions that build a list")             | Read a source expression                 |
+| `sampled.ts`                   | The parts that depend on no sampled input ("Sampled inputs")                                      | Change the program                       |
 | `append.ts`, `prefix.ts`       | The lists of a loop that can keep one array ("Appends in a loop", "Fixed prefix updates")         | Change the program                       |
 | `print.ts`                     | The shared statement printer and the inline policy                                                | Decide anything that depends on a target |
 | `print-js.ts`, `print-glsl.ts` | A `Syntax`: spellings, types, statement forms; the stored code, `run()`                           | Analyse the program                      |
@@ -1816,12 +1818,12 @@ declines.
 The exact functions of integers are the functions of
 `numerics/integer-functions.ts`, which the interpreter calls too: `IntegerSqrt`,
 `Totient`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Sigma0`, `Sigma1`,
-`NextPrime`, `LucasL`, `CatalanNumber`, `Subfactorial`, `BellNumber`,
-`NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`, `PowerMod`,
+`NextPrime`, `Ackermann`, `LucasL`, `CatalanNumber`, `Subfactorial`,
+`BellNumber`, `NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`, `PowerMod`,
 `ModularInverse` and `DigitSum` (`INTEGER_FUNCTIONS`, `_SYS.bint`), and the
 lists `FactorInteger`, `PrimeFactors`, `Divisors` and `IntegerDigits`
 (`INTEGER_LISTS`, `_SYS.blist`). Where the interpreter leaves the call
-unevaluated, a result too large to compute included, the value is the pole
+unevaluated or returns a symbolic tower for `Ackermann`, the value is the pole
 `NaN`. On doubles, the ones with no kernel of their own call the same function
 (`exactly()` of `javascript-runtime.ts`): the operands must be in the safe
 range, and the result is the nearest double. `FactorInteger` is the region
@@ -4485,6 +4487,50 @@ Float64Array, with at most 16,384 elements and 256 roots. A table spans at most
 1,024 consecutive indices. Each refresh overwrites all used slots, including
 when the host reuses the same inputs object.
 
+## Sampled inputs
+
+With the option `sampled` (`Program.sampled`), the printer writes a second text:
+the maker of a function that keeps the parts that depend on no sampled input
+(`printSampled()` of `print.ts`). `fixedInstructions()` of `sampled.ts` finds
+the fixed instructions: no effect, and no read of a sampled input, of a
+parameter of an enclosing loop or of a value that is not fixed. It visits each
+function after its callers, and a parameter is fixed when every call gives it
+one same value or one same constant.
+
+`keptGroups()` puts the fixed instructions of a region that no effect separates
+in one group, before the other instructions. A group with a loop, a call, a
+region, a list or a function of the runtime is kept. It is printed where it is,
+under a flag that the maker declares:
+
+```js
+() => {
+  let _kept0 = false, _kept0_v8;
+  return (_) => {
+    if (!_kept0) { …; _kept0_v8 = v8; _kept0 = true; }
+    return _.x + _kept0_v8;
+  };
+}
+```
+
+Nothing moves out of an arm or a loop. Code that counts `Loop` passes keeps
+nothing (`iterationBudget`), since a kept part would not count its passes again.
+The user functions are printed inside the maker, because they can hold groups.
+In the `bigint` mode the first failure decides the value, so no fixed
+instruction goes before another one that can fail. A list of a group is not
+updated in place by a later loop, which would change it for the next call.
+
+Three passes read `fixedInstructions()` when the program has sampled inputs:
+`fuseLoops` does not fuse a fixed loop with one that is not, and `forward` and
+`filters` do not move a fixed list into a loop that is not fixed and that reads
+all of it (`keptLists()`). They move any other one as they do without the
+option: a list read at one index, or by a loop that can stop, and one whose
+elements can fail, so `prepare()` builds no element that can fail and that
+`run()` does not read. Without the option, no pass and no text changes.
+
+`sampled-calls.ts` has the calls: the inputs of `prepare()` are checked and
+converted once, and the sampled ones at each call. A batch takes a new function
+of the maker when its columns and index axes are sampled.
+
 ## Effects
 
 Default JavaScript lowers a literal string `RuntimeError` in an `If` arm to
@@ -4956,22 +5002,23 @@ stays on the real lane, as it does in place, so `(F(t), t)` is a point on GLSL
 (CE-1588). So is the inferred complex result of a function that declares none:
 `f(u)` with `f(t: real) = sqrt(1 + t)` compiles on `interval-js`, which has no
 complex lane (CE-3760). A result declared `complex` is a complex. The result is
-a scalar, or a point (a tuple of real or integer numbers,
-`Function(Block(PointList(x, y)), x, y)`), and the result of a call is then a
-tuple; a result that is a tuple of such elements or of real or integer scalars
-(`tuple<unknown, unknown>`, `tuple<number, unknown>`, `tuple<any, any>`) takes a
-point body of that length. With an unconstrained result (no result declaration,
-`any`, `unknown` or `value`), the lowered body can also settle a list under the
-same conditions as `list<unknown>` below. So can a union of shapes whose list
-arm admits the list (`list<list<any> | number | tuple> | number | tuple`, the
-result of a function of a point or a list of points, at a call that binds a list
-of points; CE-3032), and a `broadcastable<T>` where a list of `T` or `T` itself
-admits it (CE-3414): a flat list of numbers or booleans, or a list of points. A
-result declared `number` still excludes a list. A result declared `tensor` has
-no stated rank. A flat numeric list in the lowered body settles the rank and the
-lane, as in `G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The
-declaration alone does not settle a recursive call or an input. A result that is
-a list of elements of no stated type (`list<unknown>`, `list<unknown^3>`,
+a scalar, or a point (a tuple of real or integer numbers, or of complex numbers
+when it has no stated type, `Function(Block(PointList(x, y)), x, y)`), and the
+result of a call is then a tuple; a result that is a tuple of such elements or
+of real or integer scalars (`tuple<unknown, unknown>`, `tuple<number, unknown>`,
+`tuple<any, any>`) takes a point body of that length. With an unconstrained
+result (no result declaration, `any`, `unknown` or `value`), the lowered body
+can also settle a list under the same conditions as `list<unknown>` below. So
+can a union of shapes whose list arm admits the list
+(`list<list<any> | number | tuple> | number | tuple`, the result of a function
+of a point or a list of points, at a call that binds a list of points; CE-3032),
+and a `broadcastable<T>` where a list of `T` or `T` itself admits it (CE-3414):
+a flat list of numbers or booleans, or a list of points. A result declared
+`number` still excludes a list. A result declared `tensor` has no stated rank. A
+flat numeric list in the lowered body settles the rank and the lane, as in
+`G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The declaration alone does
+not settle a recursive call or an input. A result that is a list of elements of
+no stated type (`list<unknown>`, `list<unknown^3>`,
 `list<tuple<unknown, unknown>^9>`, as the engine infers it for parameters of no
 stated type: `v(a, b) := [a, b]`) is the shape of the body, lowered with the
 parameter types of the first call: a flat list of numbers or booleans, or a list
@@ -5432,33 +5479,40 @@ local declared a list of tuples (`Declare(out, 'list<tuple<…>>', [])`, which a
 `Loop` grows) declines, as does a write to a list local other than in place
 ("Lists"). A body of another lane (`tuple<integer, integer>` of a real body), a
 tuple body for a list result or the reverse, and complex elements
-(`tuple<complex, complex>`) decline. A run-time length of the result is a value
-of the body: the call has two results, the length and then the list, and the
-JavaScript code reads the length of the returned array (`.length`); the function
-returns one value, as any other. The verifier checks that the type of the list
-result names the length result of the same call. During JavaScript lowering,
-`forwardedLengths` records a separate equality when the completed body returns
-the length of a parameter. At each call the source is the actual length argument
-or its already established source. A nested call can also establish a constant.
-Only the fixed dimensions in the function result check use this evidence. The IR
-still names the call's own length output. A result that can be a parameter
-(`same(L) := L`) is the parameter. A recursive call (made while the body is
-lowered, also through another function on a cycle of calls) of a function with
-such a result has the type of the signature, which settles its shape (R1): the
-stated lane and length, a tuple mark for a point or a list of points, and for a
-run-time length a length result, as any call; the body is then checked against
-the signature as above, and the result of the function is on the stated lane (an
-integer body of `list<real>`). Where the signature states no length and the body
-has a constant one, at least 1, `define()` throws `SettleLength` and
-`lowerWide()` lowers the program again with that length as the stated one
-(`ResultLengths`, by binding and `laneKey()`; CE-3054): the check of the body
-against it proves the length by induction on the calls. With
-`p: (number) -> list<real>`,
+(`tuple<complex, complex>`) decline. In the mode `complex`, a list whose
+elements are declared `number` (`list<number>`, `list<tuple<number, number>>`)
+is first taken as a list of reals. When that lowering declines, `define()`
+throws `SettleResult` and the program is lowered again with the elements on the
+complex lane, against which the body is checked (CE-5504). An inferred point
+or list of points can take the complex lane of its body in this mode. The
+inferred dimensions still apply, and no recursive call can have assumed a
+different lane (CE-5540). A run-time length of the result is a value of the
+body: the call has two results, the length and then
+the list, and the JavaScript code reads the length of the returned array
+(`.length`); the function returns one value, as any other. The verifier checks
+that the type of the list result names the length result of the same call.
+During JavaScript lowering, `forwardedLengths` records a separate equality when
+the completed body returns the length of a parameter. At each call the source is
+the actual length argument or its already established source. A nested call can
+also establish a constant. Only the fixed dimensions in the function result
+check use this evidence. The IR still names the call's own length output. A
+result that can be a parameter (`same(L) := L`) is the parameter. A recursive
+call (made while the body is lowered, also through another function on a cycle
+of calls) of a function with such a result has the type of the signature, which
+settles its shape (R1): the stated lane and length, a tuple mark for a point or
+a list of points, and for a run-time length a length result, as any call; the
+body is then checked against the signature as above, and the result of the
+function is on the stated lane (an integer body of `list<real>`). Where the
+signature states no length and the body has a constant one, at least 1,
+`define()` throws `SettleResult` and `lowerWide()` lowers the program again with
+that length as the stated one (`SettledResults`, by binding and `laneKey()`;
+CE-3054): the check of the body against it proves the length by induction on the
+calls. With `p: (number) -> list<real>`,
 `p(n) := Which(n = 0, [1, 2], True, [p(n − 1)[2], p(n − 1)[1]])` is a function
 of a result of length 2. The constant length 0, and a program past 16 such
 lowerings, decline ("a body of F of a constant length, where its recursive call
 takes a list of a run-time length"). An attempt at one form of a node
-(`trial()`, the steps of a `Reduce`) rethrows `SettleLength`, as it does
+(`trial()`, the steps of a `Reduce`) rethrows `SettleResult`, as it does
 `WidenList` (`LowerAgain`). The signature is the binding's, declared or inferred
 by the engine: with no declaration,
 `rf(u) := Which(u = N − 1, [u], True, Join([u], rf(u + 1)))` is typed
@@ -5799,6 +5853,29 @@ The loop of the elements added from a list of a run-time length counts with the
 number `k_i` from `Number(n)`, and the printer declares the index where the tail
 reads it (`count()`), as in a build. The mode spells no `prefix` ("Fixed prefix
 updates"): such a loop copies the list at each pass.
+
+## Recursions that build a list
+
+On JavaScript, the pass `list recursion` (`list-recursion.ts`) lowers a function
+that builds a list one part at a time to a loop (CE-5504):
+
+```
+F(n) = if (n = D − 1) [p(n)] else [...p(n), ...F(n + 1)]
+```
+
+The recursion uses one stack frame and one copy of the list for each part. The
+loop carries the arguments of the next call and the list made so far, and each
+append is a push ("Appends in a loop"). The pass runs before the others, on the
+form that `joined()` (`lower-lists.ts`) gives. The body is a conditional, nested
+or not, and each arm is a list with no call of the function, or a part followed
+by the result of one call that nothing else reads. An argument that a call
+changes is a number, a boolean or a point. A list that each call passes on is
+read as it is. A body with an effect (a random draw), and a function of another
+form, stay recursive.
+
+A recursion that never reaches its last call throws a `RangeError` after 2^20
+calls (`recursion.next`), where the recursive form throws when the stack is
+full.
 
 ## Grouping a variable number of children
 

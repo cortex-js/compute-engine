@@ -104,6 +104,7 @@ import {
   isGroupProductShape,
   isOperandStartToken,
   layoutOf,
+  matchingBracket,
   numberBeforePercent,
   openingParenthesisBefore,
   operandEnd,
@@ -446,9 +447,9 @@ function isKeywordEntry(def: { latexTrigger?: unknown; parse?: unknown }) {
   );
 }
 
-/** The number of keyword handler results that a parser keeps before it
- * clears them. See `recordKeywordResult()`. */
-const MAX_KEYWORD_RESULTS = 100_000;
+/** The number of results of `_knownResults` that a parser keeps before it
+ * clears them. See `recordResult()`. */
+const MAX_KNOWN_RESULTS = 100_000;
 
 /** The terminator of the look-ahead calls of `wouldMatchTextInfix()`. */
 const LOOK_AHEAD_TERMINATOR: Readonly<Terminator> = { minPrec: 0 };
@@ -967,6 +968,46 @@ function isBarBoundary(tokens: LatexToken[]): boolean {
   return tokens.every((tok) => tok === '|' || BAR_DELIMITER_COMMANDS.has(tok));
 }
 
+function isOpenBracket(token: LatexToken | undefined): boolean {
+  return token === '[' || token === '\\lbrack';
+}
+
+function isCloseBracket(token: LatexToken | undefined): boolean {
+  return token === ']' || token === '\\rbrack';
+}
+
+/** Is `token` a closing delimiter, or the prefix of one (`\right`)? */
+function isClosingToken(token: LatexToken): boolean {
+  return (
+    token === '<}>' ||
+    isCloseBracket(token) ||
+    DELIMITER_SHORTHAND[')'].includes(token) ||
+    DELIMITER_SHORTHAND['}'].includes(token) ||
+    (CLOSE_DELIMITER_PREFIX.has(token) && !OPEN_DELIMITER_PREFIX[token])
+  );
+}
+
+/** Is `def` an interval with a reversed bracket: `[a, b[`, `]a, b]` or
+ * `]a, b[`? */
+function isReversedIntervalEntry(def: IndexedMatchfixEntry): boolean {
+  const { openTrigger: open, closeTrigger: close } = def;
+  if (!Array.isArray(open) || !Array.isArray(close)) return false;
+  if (open.length !== 1 || close.length !== 1) return false;
+  return isOpenBracket(open[0])
+    ? isOpenBracket(close[0])
+    : isCloseBracket(open[0]) &&
+        (isOpenBracket(close[0]) || isCloseBracket(close[0]));
+}
+
+/** Is `boundary` that of an interval with a reversed bracket, the only one
+ * except a bar that has a `minIndex`? */
+function isIntervalBoundary(boundary: {
+  tokens: LatexToken[];
+  minIndex?: number;
+}): boolean {
+  return boundary.minIndex !== undefined && !isBarBoundary(boundary.tokens);
+}
+
 function describeTypeCallbackResult(value: unknown): string {
   if (value === null) return 'null';
   if (value === undefined) return 'undefined';
@@ -1048,32 +1089,6 @@ export class _Parser implements Parser {
     return this._applicationPolicy?.has(expr) ?? false;
   }
 
-  /** @internal See {@link Parser._atInfixInReversedInterval}. */
-  _atInfixInReversedInterval(): boolean {
-    // Only at the level of the body itself: inside a group or an enclosure
-    // nested in the body (`x_{v[\cdot]}`), the bracket cannot close the
-    // interval.
-    if (
-      this._reversedIntervalDepth === 0 ||
-      this._boundaries.length !== this._reversedIntervalBodyLevel
-    )
-      return false;
-    const start = this.index;
-    this.skipSpace();
-    // A token that can also start an expression (`\ldots`, a prefix `-`, an
-    // opening `|`) is read as the start of the index, not as an operator
-    // after the interval.
-    const result =
-      this.peekDefinitions('infix').length > 0 &&
-      this.peekDefinitions('prefix').length === 0 &&
-      this.peekDefinitions('expression').length === 0 &&
-      this.peekDefinitions('symbol').length === 0 &&
-      this.peekDefinitions('function').length === 0 &&
-      !this._dictionary.matchfixByOpen.has(this.peek);
-    this.index = start;
-    return result;
-  }
-
   /** See `ApplicationPolicy.copied()`. */
   _applicationCopied(before: object, after: MathJsonExpression): void {
     this._applicationPolicy?.copied(before, after);
@@ -1086,41 +1101,55 @@ export class _Parser implements Parser {
     ids: newSymbolIds(),
   };
 
+  /** For each table from the root to `symbolTable`, a number that stands for
+   * the declarations in it and in its parents. Two tables with the same
+   * declarations, made in the same order, have the same number, so a result
+   * kept for one parse of a scope is found again by the next parse of it. */
+  private _scopeStates: number[] = [0];
+  private _scopeStateIds = new Map<string, number>();
+
+  private get scopeState(): number {
+    return this._scopeStates[this._scopeStates.length - 1];
+  }
+
+  private nextScopeState(change: string): number {
+    const key = `${this.scopeState}|${change}`;
+    let id = this._scopeStateIds.get(key);
+    if (id === undefined) {
+      id = this._scopeStateIds.size + 1;
+      this._scopeStateIds.set(key, id);
+    }
+    return id;
+  }
+
   pushSymbolTable(): void {
-    this._symbolTableGen += 1;
+    this._scopeStates.push(this.nextScopeState(''));
     this.symbolTable = { parent: this.symbolTable, ids: newSymbolIds() };
   }
 
   popSymbolTable(): void {
-    this._symbolTableGen += 1;
-    this.symbolTable = this.symbolTable.parent ?? this.symbolTable;
+    if (this.symbolTable.parent === null) return;
+    this._scopeStates.pop();
+    this.symbolTable = this.symbolTable.parent;
   }
 
   addSymbol(id: string, type: BoxedType | TypeString): void {
-    this._symbolTableGen += 1;
     if (typeof type === 'string') type = new BoxedType(type);
     // Conflict only when re-declaring with a *different* type. The check was
     // inverted (`.is()` is type-equality), so re-declaring with the same type
     // threw while a genuinely different type silently overwrote.
     if (id in this.symbolTable.ids && !this.symbolTable.ids[id].is(type.type))
       throw new Error(`Symbol ${id} already declared as a different type`);
+    if (!(id in this.symbolTable.ids))
+      this._scopeStates[this._scopeStates.length - 1] = this.nextScopeState(
+        `${id}:${type}`
+      );
     this.symbolTable.ids[id] = type;
   }
 
-  // Track whether we're currently speculatively parsing the body of a
-  // reversed-bracket ISO interval (`]a, b[`, open `]`/`\rbrack`). Because that
-  // matchfix opens on `]` — a token that also closes ordinary index brackets
-  // (`a[6]`) — a stray `]` triggers a speculative body parse of everything
-  // ahead. Left unbounded, nested `]` tokens make each speculation spawn
-  // another over the same tail: exponential. A genuine `]a, b[` body holds only
-  // its two endpoints (no inner `]`), so forbidding re-entry caps the nesting
-  // at depth 1 without rejecting any valid interval. See parseEnclosure.
-  private _reversedIntervalDepth = 0;
-
-  // The length of `_boundaries` when the body of the innermost reversed
-  // interval started, or -1 outside such a body. A longer stack means that
-  // the parser is inside a group or an enclosure nested in the body.
-  private _reversedIntervalBodyLevel = -1;
+  // The result of `reversedIntervalEnd()` for each index of an opening
+  // delimiter. The token stream is immutable.
+  private _reversedIntervalEnds = new Map<number, number>();
 
   // A run of two or more letters that `tryParseBareRun()` left to the
   // per-letter path, so that `parsePrimary()` can report it as a
@@ -1143,17 +1172,14 @@ export class _Parser implements Parser {
    * See `matchingCloseBrace()`. */
   private _closeBraceOf: Map<number, number> | undefined = undefined;
 
-  /** For each token index, the keys (`keywordCallKey()`) of the keyword
-   * handler calls made there, each with true when the call gave an
-   * expression and false when it declined. Cleared when the symbol table
-   * changes (`_keywordResultsGen` is not `_symbolTableGen`), because a
-   * declaration can change how the tokens parse, and when it holds more
-   * than `MAX_KEYWORD_RESULTS` results (`_keywordResultCount`). See
-   * `keywordResult()`. */
-  private _keywordResults = new Map<number, Map<string, boolean>>();
-  private _keywordResultsGen = -1;
-  private _keywordResultCount = 0;
-  /** A number for each object in a key of `_keywordResults`. */
+  /** For each token index, the keys of the calls made there of a keyword
+   * handler (`keywordCallKey()`) or of `parseEnclosure()`, each with true
+   * when the call gave an expression and false when it declined. Cleared
+   * when it holds more than `MAX_KNOWN_RESULTS` results
+   * (`_knownResultCount`). See `knownResult()`. */
+  private _knownResults = new Map<number, Map<string, boolean>>();
+  private _knownResultCount = 0;
+  /** A number for each object in a key of `_knownResults`. */
   private _objectIds = new WeakMap<object, number>();
   private _nextObjectId = 1;
 
@@ -1317,13 +1343,12 @@ export class _Parser implements Parser {
   // Cache for the speculative `parseSymbol()` performed by the
   // `symbolTrigger` path of `peekDefinitions()`. The parsed candidate
   // depends only on the (immutable) token stream, the position, and the
-  // symbol table (tracked by `_symbolTableGen` — the ambient environment
+  // symbol table (tracked by `scopeState` — the ambient environment
   // consulted via `options.resolveSymbol` is stable for the duration of a
   // parse), so it can be reused across the several
   // `peekDefinitions()` calls made at the same position (once per kind).
-  private _symbolTableGen = 0;
   private _symCandidateIndex = -1;
-  private _symCandidateGen = -1;
+  private _symCandidateScope = -1;
   private _symCandidate: string | null = null;
   private _symCandidateCount = 0;
 
@@ -2254,13 +2279,6 @@ export class _Parser implements Parser {
     )
       return true;
 
-    // `]a, b[` — reversed-bracket ISO interval, `]` open expecting `[` close.
-    if (
-      (openTrigger === ']' || openTrigger === '\\rbrack') &&
-      (boundary[0] === '[' || boundary[0] === '\\lbrack')
-    )
-      return true;
-
     return false;
   }
 
@@ -2521,7 +2539,7 @@ export class _Parser implements Parser {
       let n: number;
       if (
         this._symCandidateIndex === this.index &&
-        this._symCandidateGen === this._symbolTableGen
+        this._symCandidateScope === this.scopeState
       ) {
         // Reuse the candidate speculatively parsed at this position by a
         // previous call (typically for another kind)
@@ -2533,7 +2551,7 @@ export class _Parser implements Parser {
         n = this.index - start;
         this.index = start;
         this._symCandidateIndex = start;
-        this._symCandidateGen = this._symbolTableGen;
+        this._symCandidateScope = this.scopeState;
         this._symCandidate = candidate;
         this._symCandidateCount = n;
       }
@@ -3605,13 +3623,12 @@ export class _Parser implements Parser {
         if (triedBuilds?.has(build)) continue;
         (triedBuilds ??= new Set()).add(build);
         declineKey = this.keywordCallKey(build, rhsUntil);
-        if (this.keywordResult(start, declineKey) === false) continue;
+        if (this.knownResult(start, declineKey) === false) continue;
       }
       this.index = start + n;
       const rhs = def.parse(this, rhsUntil);
       if (rhs !== null) return this._liftConnectiveOperands(rhs);
-      if (declineKey !== undefined)
-        this.recordKeywordResult(start, declineKey, false);
+      if (declineKey !== undefined) this.recordResult(start, declineKey, false);
     }
     this.index = start;
     return null;
@@ -3653,31 +3670,51 @@ export class _Parser implements Parser {
    * A key for a call of the keyword `build` at the index with the terminator
    * `until`. Whether the call declines depends on the tokens ahead and on the
    * parser state that the key holds: the terminator, the open boundaries and
-   * their barrier, the depth counters, the visual space stops, and the end of
-   * the last authored `Nothing`. It does not depend on the left operand: a
+   * the rest of `parseStateKey()`. It does not depend on the left operand: a
    * keyword handler that can decline (`for`, `where`) decides from its right
    * operand only.
    */
   private keywordCallKey(build: unknown, until: Readonly<Terminator>): string {
-    const boundaries = this._boundaries
-      .map((b) => `${b.index},${b.minIndex ?? ''},${b.tokens.join(' ')}`)
-      .join(';');
     return [
       this.objectId(build as object),
       until.minPrec,
       this.objectId(until.condition),
-      this._boundaryBarrier,
-      this._reversedIntervalDepth,
-      this._reversedIntervalBodyLevel,
-      this._quantifierScopeDepth,
-      this._authoredNothingEnd,
-      this.objectId(this._visualSpaceStops),
-      boundaries,
+      this.parseStateKey(),
     ].join('|');
   }
 
   /**
-   * The recorded result of a call with this key (`keywordCallKey()`) at the
+   * A key for the parser state, other than the index, that can change how the
+   * tokens ahead parse.
+   *
+   * The open boundaries are a set in this key: a boundary stops the parse of
+   * the tokens ahead in the same way at any depth, and however many times it
+   * is open. A boundary that `atBoundary` hides is left out, and so is a
+   * `minIndex` that the index has reached. So the number of keys at one index
+   * depends on the kinds of delimiters that are open, not on the nesting
+   * depth.
+   */
+  private parseStateKey(): string {
+    const boundaries = new Set<string>();
+    this._boundaries.forEach(({ tokens, minIndex }, i) => {
+      if (i < this._boundaryBarrier && isBarBoundary(tokens)) return;
+      const inertUntil =
+        minIndex !== undefined && minIndex > this.index ? minIndex : '';
+      boundaries.add(`${inertUntil},${tokens.join(' ')}`);
+    });
+    return [
+      this.scopeState,
+      this._quantifierScopeDepth,
+      this._authoredNothingEnd,
+      this.objectId(this._visualSpaceStops),
+      isFunctionArgumentStopSuspended(),
+      this.environmentName(),
+      ...[...boundaries].sort(),
+    ].join('|');
+  }
+
+  /**
+   * The recorded result of a call with this key (see `_knownResults`) at the
    * index `start`: true when it gave an expression, false when it declined,
    * undefined when it was not recorded.
    *
@@ -3688,33 +3725,24 @@ export class _Parser implements Parser {
    * \text{for} x_2 …`, each level repeated the work of the next one, in
    * exponential time.
    */
-  private keywordResult(start: number, key: string): boolean | undefined {
-    if (this._keywordResultsGen !== this._symbolTableGen) {
-      this._keywordResults.clear();
-      this._keywordResultCount = 0;
-      this._keywordResultsGen = this._symbolTableGen;
-    }
-    return this._keywordResults.get(start)?.get(key);
+  private knownResult(start: number, key: string): boolean | undefined {
+    return this._knownResults.get(start)?.get(key);
   }
 
   /** Record the result of a call with this key at the index `start`. A
    * handler that makes a new terminator at each call (the quantifiers) gives
    * keys that do not occur again, so the results are cleared when there are
    * too many of them, and the memory stays bounded. */
-  private recordKeywordResult(
-    start: number,
-    key: string,
-    applied: boolean
-  ): void {
-    if (this._keywordResultCount >= MAX_KEYWORD_RESULTS) {
-      this._keywordResults.clear();
-      this._keywordResultCount = 0;
+  private recordResult(start: number, key: string, applied: boolean): void {
+    if (this._knownResultCount >= MAX_KNOWN_RESULTS) {
+      this._knownResults.clear();
+      this._knownResultCount = 0;
     }
-    this._keywordResultCount += 1;
-    let results = this._keywordResults.get(start);
+    this._knownResultCount += 1;
+    let results = this._knownResults.get(start);
     if (results === undefined) {
       results = new Map();
-      this._keywordResults.set(start, results);
+      this._knownResults.set(start, results);
     }
     results.set(key, applied);
   }
@@ -3750,12 +3778,12 @@ export class _Parser implements Parser {
       // The terminator that `parsePrefixOperator()` gives the handler.
       const rhsUntil = { ...until, minPrec: def.precedence + 1 };
       const key = this.keywordCallKey(build, rhsUntil);
-      let result = this.keywordResult(start, key);
+      let result = this.knownResult(start, key);
       if (result === undefined) {
         this.index = start + n;
         result = def.parse(this, rhsUntil) !== null;
         this.index = start;
-        this.recordKeywordResult(start, key, result);
+        this.recordResult(start, key, result);
       }
       if (result) {
         applies = true;
@@ -3811,7 +3839,7 @@ export class _Parser implements Parser {
           // parses its right operand before it declines.
           if (KEYWORD_INFIX_PARSE_HANDLERS.get(def.parse)?.mayDecline) {
             declineKey = this.keywordCallKey(build, until);
-            if (this.keywordResult(start, declineKey) === false) continue;
+            if (this.knownResult(start, declineKey) === false) continue;
           }
         }
         this.index = start + n;
@@ -3835,7 +3863,7 @@ export class _Parser implements Parser {
           ];
         if (rhs !== null) return rhs;
         if (declineKey !== undefined)
-          this.recordKeywordResult(start, declineKey, false);
+          this.recordResult(start, declineKey, false);
       } else if (n > blockedLength) blockedLength = n;
     }
     this.index = start;
@@ -3970,7 +3998,7 @@ export class _Parser implements Parser {
    *
    * The left operand and the terminator are the same at each call, so the
    * result depends on the index, on the handler and on the parser state that
-   * `keywordCallKey()` holds: it is kept with `recordKeywordResult()`. A
+   * `keywordCallKey()` holds: it is kept with `recordResult()`. A
    * keyword entry is keyed by the `build` function of its keyword, which
    * `\text{for}` and `\operatorname{for}` share. The `for` handler parses the
    * rest of the input, which can hold more `for` clauses, so without the
@@ -3993,12 +4021,12 @@ export class _Parser implements Parser {
           KEYWORD_PARSE_HANDLERS.get(def.parse)?.build ?? def.parse,
           LOOK_AHEAD_TERMINATOR
         );
-      let matched = this.keywordResult(start, key);
+      let matched = this.knownResult(start, key);
       if (matched === undefined) {
         this.index = start + n;
         // Use a dummy lhs — we only care if the parse succeeds (matches keyword)
         matched = def.parse(this, 'Nothing', LOOK_AHEAD_TERMINATOR) !== null;
-        this.recordKeywordResult(start, key, matched);
+        this.recordResult(start, key, matched);
       }
       if (matched) {
         this.index = start;
@@ -4143,23 +4171,193 @@ export class _Parser implements Parser {
   }
 
   /**
-   * Parse the body of an enclosure. In the body of a reversed interval,
-   * record its depth and its level in `_boundaries`, which
-   * `_atInfixInReversedInterval()` reads.
+   * The token index where the closing delimiter of an interval with a reversed
+   * bracket (`[a, b[`, `]a, b]` or `]a, b[`) starts, `\right` included, or
+   * `-1` when the delimiter at token index `start` does not open one.
+   *
+   * The tokens decide, before the body is parsed: a `[` after a bound can also
+   * start an index or a list (`[a, b[1]]`), and a parse of the body would take
+   * it. The `[` closes the interval when no index can start after it (`[0,
+   * 1[\cup`), or when no `]` matches it (`[0, 1[`).
    */
-  private parseEnclosureBody(
-    isReversedInterval: boolean
-  ): MathJsonExpression | null {
-    if (!isReversedInterval) return this.parseExpression();
-    const savedLevel = this._reversedIntervalBodyLevel;
-    this._reversedIntervalDepth += 1;
-    this._reversedIntervalBodyLevel = this._boundaries.length;
-    try {
-      return this.parseExpression();
-    } finally {
-      this._reversedIntervalDepth -= 1;
-      this._reversedIntervalBodyLevel = savedLevel;
+  private reversedIntervalEnd(start: number): number {
+    let end = this._reversedIntervalEnds.get(start);
+    if (end === undefined) {
+      end = this.scanReversedInterval(start);
+      this._reversedIntervalEnds.set(start, end);
     }
+    return end;
+  }
+
+  private scanReversedInterval(start: number): number {
+    const tokens = this._tokens;
+    const opening = this.delimiterAt(start);
+    const opensReversed = isCloseBracket(opening);
+    if (!opensReversed && !isOpenBracket(opening)) return -1;
+
+    // A sized delimiter is paired by its prefix (`\left`, `\right`).
+    if (OPEN_DELIMITER_PREFIX[tokens[start]]) {
+      const end = this.pairedToken(start, OPEN_DELIMITER_PREFIX[tokens[start]]);
+      const closing = this.delimiterAt(end);
+      return isOpenBracket(closing) ||
+        (opensReversed && isCloseBracket(closing))
+        ? end
+        : -1;
+    }
+
+    const at = (k: number): string | undefined => tokens[k];
+    let separators = 0;
+    for (let i = start + 1; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token === ',' || token === ';') {
+        separators += 1;
+        if (separators > 1 || !this.endsOperand(i)) return -1;
+        continue;
+      }
+      const canClose = () => separators === 1 && this.endsOperand(i);
+      if (isCloseBracket(token)) return opensReversed && canClose() ? i : -1;
+      if (isOpenBracket(token)) {
+        const closeToken = token === '[' ? ']' : '\\rbrack';
+        // `[a, b[]]` is a list that ends with an empty one.
+        const isEmptyList = !opensReversed && tokens[i + 1] === closeToken;
+        if (canClose() && !isEmptyList && !this.canStartIndex(i + 1)) return i;
+        let close = this.endsOperand(i) ? -1 : this.reversedIntervalEnd(i);
+        if (close < 0) {
+          close = matchingBracket(at, i);
+          if (
+            tokens[close] !== closeToken ||
+            CLOSE_DELIMITER_PREFIX.has(tokens[close - 1])
+          )
+            return canClose() ? i : -1;
+        }
+        i = close;
+      } else if (OPEN_DELIMITER_PREFIX[token]) {
+        i = this.pairedToken(i, OPEN_DELIMITER_PREFIX[token]);
+        if (i < 0) return -1;
+        // Skip the delimiter after the prefix.
+        i += tokens[i + 1] === '<{>' ? 3 : 1;
+      } else if (token === '(' || token === '\\lparen' || token === '<{>') {
+        i = matchingBracket(at, i);
+        if (i < 0) return -1;
+      } else if (token === '\\{' || token === '\\lbrace') {
+        i = this.pairedToken(i, token === '\\{' ? '\\}' : '\\rbrace');
+        if (i < 0) return -1;
+      } else if (isClosingToken(token)) return -1;
+    }
+    return -1;
+  }
+
+  /** The delimiter at token index `i`, without its prefix: `(` for `(`,
+   * `\left(` and `\mathopen{(}`. */
+  private delimiterAt(i: number): LatexToken | undefined {
+    const token = this._tokens[i];
+    if (!OPEN_DELIMITER_PREFIX[token] && !CLOSE_DELIMITER_PREFIX.has(token))
+      return token;
+    const next = this._tokens[i + 1];
+    return next === '<{>' ? this._tokens[i + 2] : next;
+  }
+
+  /** The index of the token `close` that pairs with the token at index
+   * `start`, or `-1`. */
+  private pairedToken(start: number, close: LatexToken): number {
+    const open = this._tokens[start];
+    let level = 0;
+    for (let i = start + 1; i < this._tokens.length; i++) {
+      if (this._tokens[i] === close) {
+        if (level === 0) return i;
+        level -= 1;
+      } else if (this._tokens[i] === open) level += 1;
+    }
+    return -1;
+  }
+
+  /** Can an index (`v[1]`) start at token index `i`? Not with a separator
+   * or a closing delimiter, nor with an operator that is only an infix one
+   * (`\cup`). A token that can also start an expression (`\ldots`, a prefix `-`, an
+   * opening `|`) can start an index. */
+  private canStartIndex(i: number): boolean {
+    return this._readAt(i, () => {
+      this.skipVisualSpace();
+      if (this.peek === ',' || this.peek === ';') return false;
+      if (isClosingToken(this.peek)) return false;
+      return (
+        this.peekDefinitions('infix').length === 0 ||
+        this.peekDefinitions('prefix').length > 0 ||
+        this.peekDefinitions('expression').length > 0 ||
+        this.peekDefinitions('symbol').length > 0 ||
+        this.peekDefinitions('function').length > 0 ||
+        this._dictionary.matchfixByOpen.has(this.peek)
+      );
+    });
+  }
+
+  /** Does an operand end just before token index `i`? Not after a separator,
+   * an opening delimiter or an operator (`x\in[`). */
+  private endsOperand(i: number): boolean {
+    let k = i - 1;
+    while (
+      this._tokens[k] === '<space>' ||
+      VISUAL_SPACE_COMMANDS.has(this._tokens[k])
+    )
+      k -= 1;
+    const token = this._tokens[k];
+    if (token === undefined || token === ',' || token === ';') return false;
+    if (['(', '[', '{'].some((x) => DELIMITER_SHORTHAND[x].includes(token)))
+      return false;
+    if (token === '<{>') return false;
+    return this._readAt(
+      k,
+      () =>
+        (this.peekDefinitions('infix').length === 0 &&
+          this.peekDefinitions('prefix').length === 0) ||
+        this.peekDefinitions('expression').length > 0 ||
+        this.peekDefinitions('symbol').length > 0
+    );
+  }
+
+  /** Does the `]` at token index `i`, the current one, close a list or an
+   * index? In `v[1]x, y\in]0, 1]`, the first `]` does and the second one opens
+   * an interval. */
+  private closesBracket(i: number): boolean {
+    if (!this.endsOperand(i)) return false;
+    if (this.atBoundary) return true;
+    const open = matchingBracket((k) => this._tokens[k], i);
+    return (
+      isOpenBracket(this._tokens[open]) &&
+      !OPEN_DELIMITER_PREFIX[this._tokens[open - 1]]
+    );
+  }
+
+  /** Parse an interval with a reversed bracket, or return `null` with the
+   * parser at the same position. See `reversedIntervalEnd()`. */
+  private parseReversedInterval(
+    defs: readonly IndexedMatchfixEntry[]
+  ): MathJsonExpression | null {
+    const start = this.index;
+    const end = this.reversedIntervalEnd(start);
+    if (end < 0) return null;
+    if (isCloseBracket(this.peek) && this.closesBracket(start)) return null;
+    const closing = this.delimiterAt(end)!;
+    const def = defs.find(
+      (x) => isReversedIntervalEntry(x) && x.closeTokens.has(closing)
+    );
+    if (def === undefined) return null;
+
+    const length = (i: number) => {
+      if (this.delimiterAt(i) === this._tokens[i]) return 1;
+      return this._tokens[i + 1] === '<{>' ? 4 : 2;
+    };
+    this.index = start + length(start);
+    // The boundary is inert before `end`: a bracket in a bound is an index.
+    this.addBoundary(this._tokens.slice(end, end + length(end)), end);
+    const body = this.parseExpression();
+    this.skipVisualSpace();
+    if (this.index === end && this.matchBoundary()) {
+      const result = def.parse(this, body ?? 'Nothing');
+      if (result !== null) return result;
+    } else this.removeBoundary();
+    this.index = start;
+    return null;
   }
 
   /** Does the default dictionary give the meaning of `-`, of `,` and of the
@@ -4314,28 +4512,52 @@ export class _Parser implements Parser {
    * An enclosure is an opening matchfix operator, an optional expression,
    * optionally followed multiple times by a separator and another expression,
    * and finally a closing matching operator.
+   *
+   * An enclosure that does not close is read more than once: with and without
+   * its boundary, for each matchfix entry of the opening delimiter, and again
+   * by a caller that tries another reading (`parseArguments()`). A decline is
+   * kept, so that nested enclosures do not repeat the work of the inner ones,
+   * in exponential time.
    */
   parseEnclosure(): MathJsonExpression | null {
     const start = this.index;
-    const currentToken = this.peek;
+    const defs = this.enclosureDefinitions(this.delimiterAt(this.index));
+    if (defs.length === 0) return null;
+    const key = `enclosure|${this.parseStateKey()}`;
+    if (this.knownResult(start, key) === false) return null;
+    const scope = this.scopeState;
+    const result = this.parseEnclosureWith(defs);
+    // A declaration that the declined parse left in the table would be lost
+    // if the next parse were skipped.
+    if (result === null && scope === this.scopeState)
+      this.recordResult(start, key, false);
+    return result;
+  }
 
-    // Use the matchfix index for fast lookup of relevant definitions
-    // If there's a delimiter prefix like \left, \mathopen, peek ahead to get the actual delimiter
-    const hasPrefix = OPEN_DELIMITER_PREFIX[currentToken];
-    let lookupToken = hasPrefix ? this._tokens[this.index + 1] : currentToken;
-    // Handle braced form: \mathopen{(} - skip past the brace to get the actual delimiter
-    if (hasPrefix && lookupToken === '<{>')
-      lookupToken = this._tokens[this.index + 2];
-
+  /** The matchfix entries that the opening delimiter ahead can start. */
+  private enclosureDefinitions(
+    lookupToken: LatexToken | undefined
+  ): readonly IndexedMatchfixEntry[] {
     // Get only the matchfix defs that could match this opening token
     // Note: some tokens (like |) may match multiple defs (|| and |)
-    let defs = this._dictionary.matchfixByOpen.get(lookupToken) ?? [];
+    if (lookupToken)
+      return this._dictionary.matchfixByOpen.get(lookupToken) ?? [];
 
-    // If no defs found and lookupToken is undefined, fall back to all matchfix defs
+    // With no token to look up, fall back to all matchfix defs
     // (This handles edge cases with complex delimiters)
-    if (defs.length === 0 && !lookupToken) {
-      defs = [...this.getDefs('matchfix')] as IndexedMatchfixEntry[];
-    }
+    return [...this.getDefs('matchfix')] as IndexedMatchfixEntry[];
+  }
+
+  private parseEnclosureWith(
+    defs: readonly IndexedMatchfixEntry[]
+  ): MathJsonExpression | null {
+    const start = this.index;
+    const currentToken = this.peek;
+    const hasPrefix = OPEN_DELIMITER_PREFIX[currentToken];
+    const lookupToken = this.delimiterAt(this.index);
+
+    const interval = this.parseReversedInterval(defs);
+    if (interval !== null) return interval;
 
     const numbers = this.parseNumberList(defs);
     if (numbers !== null) return numbers;
@@ -4350,19 +4572,8 @@ export class _Parser implements Parser {
     for (const def of defs) {
       this.index = start;
 
-      // Reversed-bracket ISO interval (`]a, b[`): opens on `]`/`\rbrack`, closes
-      // on `[`/`\lbrack`. Its open token also closes ordinary index brackets, so
-      // forbid re-entry while already inside such a speculation (see
-      // `_reversedIntervalDepth`) — this caps nesting at depth 1 and prevents an
-      // exponential fan-out over the tail on input like `a[6]a[6]…`.
-      const isReversedInterval =
-        Array.isArray(def.openTrigger) &&
-        def.openTrigger.length === 1 &&
-        (def.openTrigger[0] === ']' || def.openTrigger[0] === '\\rbrack') &&
-        Array.isArray(def.closeTrigger) &&
-        def.closeTrigger.length === 1 &&
-        (def.closeTrigger[0] === '[' || def.closeTrigger[0] === '\\lbrack');
-      if (isReversedInterval && this._reversedIntervalDepth > 0) continue;
+      // Read by `parseReversedInterval()`.
+      if (isReversedIntervalEntry(def)) continue;
 
       // Pre-check: if no token that could begin a close-delimiter match
       // appears ahead, this def cannot match. Skip without parsing the
@@ -4423,7 +4634,7 @@ export class _Parser implements Parser {
       // body is what triggers the re-parse that reads the inner bars as a
       // nested absolute value.
       this.skipVisualSpace();
-      let body = this.parseEnclosureBody(isReversedInterval);
+      let body = this.parseExpression();
       // An authored `\mathrm{Nothing}` body is an operand, not an empty body,
       // although both are the symbol `Nothing`: `f(\mathrm{Nothing})` has one
       // argument, `f()` has none.
@@ -4465,7 +4676,7 @@ export class _Parser implements Parser {
         const savedBarrier = this._boundaryBarrier;
         this._boundaryBarrier = this._boundaries.length - 1;
         try {
-          body = this.parseEnclosureBody(isReversedInterval);
+          body = this.parseExpression();
         } finally {
           this._boundaryBarrier = savedBarrier;
         }
@@ -4496,7 +4707,7 @@ export class _Parser implements Parser {
           this.removeBoundary();
           this.index = bodyStart;
           this.skipSpace();
-          body = this.parseEnclosureBody(isReversedInterval);
+          body = this.parseExpression();
           authoredBody = this.isAuthoredNothing(body, bodyStart);
           this.skipSpace();
           if (!this.matchAll(boundary)) {
@@ -7586,6 +7797,15 @@ export class _Parser implements Parser {
         this.skipSpace();
         if (this._tokens[this.index] === '.') this.index = start;
       }
+    }
+    // The `[` that closes an interval (`[a, b[`) is not an index of its bound.
+    if (
+      this._boundaries.some(
+        (x) => x.minIndex === this.index && isIntervalBoundary(x)
+      )
+    ) {
+      this.index = start;
+      return null;
     }
     if (
       (this.index !== start || this._tokens[start - 1] === '<space>') &&

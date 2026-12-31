@@ -1,5 +1,5 @@
 {
-  "version": "0.238.0",
+  "version": "0.240.0",
   "scripts": {
     "agent:status": "node scripts/agent-status.mjs",
     "doctor": "node scripts/doctor.mjs",
@@ -53,7 +53,7 @@
   },
   "name": "@cortex-js/compute-engine",
   "description": "Symbolic computing and numeric evaluations for JavaScript and Node.js",
-  "homepage": "https://cortexjs.io/compute-engine/",
+  "homepage": "https://epsil.dev/compute-engine/",
   "repository": {
     "type": "git",
     "url": "https://github.com/cortex-js/compute-engine.git"
@@ -190,12 +190,12 @@
     "concat-md": "^0.5.1",
     "deepmerge": "file:vendor/deepmerge",
     "esbuild": "^0.28.2",
-    "glob": "14.0.7",
+    "glob": "15.0.20",
     "jest": "^30.5.2",
     "jest-silent-reporter": "^0.6.0",
     "madge": "^8.0.0",
     "mdast-util-from-markdown": "^2.1.0",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.31",
     "open": "^11.0.4",
     "oxlint": "^1.89.0",
     "playwright-core": "1.65.2",

@@ -99,7 +99,7 @@ An ordinary call may supply fewer arguments than a function declares: `f(1)` on 
 
 If the elements are pairs (or tuples) and the callback meant to take one apart, write the parameter as a tuple pattern: `Map(((p, q)) => p + q, pairs)` — the extra parentheses make it ONE parameter that is destructured, not two parameters.
 
-An expression in the place of a function is read as a function of the names written in it, whether or not they have a value: `map(k*x, xs)` has two names, `k` and `x`. Write the function, `map(x => k*x, xs)`, or, for an operator that takes one, name the variable: `integrate(k*x, (x, 0, 1))`.
+A callback must give a function. Write `map(x => k*x, xs)` or `map(k*_, xs)`. An operator that takes an explicit variable can also take a formula, as in `integrate(k*x, (x, 0, 1))`.
 
 A few operators read the callback's arity as a choice between two modes and accept either: `Sort` takes a unary sort key or a binary comparator, and `Iterate` takes `f(previous)` or `f(index, previous)`. Those report this error only when the callback matches neither.
 
@@ -302,7 +302,7 @@ A name after a pipe is a function when the program or the library defines it, an
 
 ## `pipe-into-variable`
 
-A pipe adds the piped value to a call only when a required argument is missing. The variable of `solve`, `D`, `factor`, `series` and the other operators on polynomials can be left out (`solve(x^2 == 4)` finds its unknown), so `solve(x)` is a complete call about the expression `x`, and the pipe does not add the value to it. As a result, `x^2 == 4 |> solve(x)` is a type error, `x^3 |> D(x)` stays unevaluated (`D(x)` is the derivative of a function named `x`), and `x^2-1 |> factor(x)` gives `(x^2 - 2) * x^2`.
+A pipe adds the piped value to a call only when a required argument is missing. The variable of `solve`, `D`, `factor`, `series` and the other operators on polynomials can be left out (`solve(x^2 == 4)` finds its unknown), so `solve(x)` is a complete call about the expression `x`, and the pipe does not add the value to it. As a result, `x^2 == 4 |> solve(x)` is a type error, `x^3 |> D(x)` stays unevaluated, and `x^2-1 |> factor(x)` gives `(x^2 - 2) * x^2`.
 
 Write `_` where the piped value goes: `x^2 == 4 |> solve(_, x)` gives `[2, -2]`, and `x^3 |> D(_, x)` gives `3x^2`. When the variable can be left out, name the function alone: `x^2 == 4 |> solve`. It is a warning: the program still runs.
 

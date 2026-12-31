@@ -16,6 +16,10 @@ D(x => x^3 + 2*x)(2)
 // ➔ 14
 ```
 
+When you name a variable and give a function, the engine calls the
+function at that variable. For example, `D(z => 5*z^2, t)` gives `10t`.
+For a named function `f`, `D(f, x)` means `D(f(x), x)`.
+
 For an antiderivative, give `integrate` the variable alone. For a definite
 integral, supply the variable and both bounds as a tuple. In the second
 example the answer is the change in the first result, `3^2 - 1^2`.
@@ -51,6 +55,10 @@ let a = 3
 The point a limit approaches, the center of a series and its order are
 values.
 
+Even a familiar constant can be the variable in a formula.
+`limit(i^2, i, 2)` gives 4. With a function, the point can be a constant.
+`limit(cos, pi, 1)` approaches π from above and gives −1.
+
 ```epsil
 let p = x^2
 let a = 3
@@ -59,14 +67,16 @@ let n = 2
 // ➔ (9, x^2)
 ```
 
-When you omit the variable, the expression is a function of the name written in
-it, and `D` gives a function. A stored formula is not a function: use
-`evaluate` to put it in the expression.
+When you omit the variable, pass a function. For a stored formula, name
+the variable even if the formula has only one unknown. To update an older
+call such as `D(x^2)`, use `D(x => x^2)` to get a function or `D(x^2, x)`
+to get a formula.
 
 ```epsil
 let p = x^2
-(D(x^2), D(evaluate(p)))
-// ➔ ((x) => 2x, (x) => 2x)
+let square = x => x^2
+(D(p, x), D(square)(3))
+// ➔ (2x, 6)
 ```
 
 The derivative and the antiderivative are formulas in `x`, so they have the

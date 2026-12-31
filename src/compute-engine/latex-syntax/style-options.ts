@@ -29,6 +29,7 @@ const STYLE_OPTIONS: Record<string, readonly string[]> = {
   absoluteValueStyle: ['left-right', 'lvert', 'bar'],
   differentialSpaceStyle: ['thin-space', 'none'],
   openIntervalStyle: ['parentheses', 'reversed-brackets'],
+  intervalSeparatorStyle: ['comma', 'semicolon'],
   inequalityStyle: ['le', 'leqslant'],
   emptySetStyle: ['emptyset', 'varnothing'],
   impliesStyle: ['implies', 'Rightarrow'],

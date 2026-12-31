@@ -5605,6 +5605,18 @@ function differentiateNode(
   // Quotient rule
   if (expr.operator === 'Divide') {
     const [numerator, denominator] = expr.ops;
+    // A denominator that does not depend on `v` is a constant factor:
+    // (u/c)' = u'/c. The quotient rule gives the same value, but squares `c`
+    // and multiplies it into each term of u'.
+    if (!dependsOnVariable(denominator, v)) {
+      recordD(trace, expr, v, 'derivative.constant-multiple', () =>
+        dPlaceholder(numerator, v).div(denominator)
+      );
+      const gPrime =
+        differentiate(numerator, v, depth + 1, trace) ??
+        ce._fn('D', [numerator, ce.symbol(v)]);
+      return simplifyDerivative(gPrime.div(denominator));
+    }
     recordD(trace, expr, v, 'derivative.quotient-rule', () =>
       libraryFunction(ce, 'Divide', [
         libraryFunction(ce, 'Add', [

@@ -8,7 +8,7 @@ describe('ND of a function given by its name', () => {
   test('a library function gives the value of the call form', () => {
     const ce = new ComputeEngine();
     const named = ce.box(['ND', 'Sin', 1]).N().re;
-    const call = ce.box(['ND', ['Sin', 'x'], 1]).N().re;
+    const call = ce.box(['ND', ['Sin', 'x'], 'x', 1]).N().re;
     expect(named).toBeCloseTo(Math.cos(1), 9);
     expect(named).toBe(call);
     expect(ce.box(['ND', 'Sin', 1]).evaluate().re).toBe(named);

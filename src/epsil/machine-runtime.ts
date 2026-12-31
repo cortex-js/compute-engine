@@ -2,7 +2,10 @@ import { MachineSymbolic } from './machine-symbolic.js';
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
 import { serializeSymbol } from '../compute-engine/boxed-expression/ascii-math.js';
-import { DISPLAY_MATERIALIZATION, PRINT_LIMIT } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
+import {
+  DISPLAY_MATERIALIZATION,
+  PRINT_LIMIT,
+} from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
 import { MAX_DISPLAYED_ARRAY_CELLS } from '../compute-engine/boxed-expression/object-walk.js';
 import { machineRendering } from './machine-rendering.js';
 import { machineColors, MachineColor, colorMatches } from './machine-colors.js';
@@ -518,7 +521,13 @@ function keyText(x: unknown): string {
   if (list(x) && ranges.has(x)) {
     const [head, tail] = DISPLAY_MATERIALIZATION;
     if (x.length > head + tail)
-      return '[' + x.slice(0, head).join(',') + ',...,' + x.slice(-tail).join(',') + ']';
+      return (
+        '[' +
+        x.slice(0, head).join(',') +
+        ',...,' +
+        x.slice(-tail).join(',') +
+        ']'
+      );
   }
   return text(x, false, true);
 }
@@ -1456,9 +1465,11 @@ export function machineRuntime(
     // Left association decides which axes contract and which factors
     // scale a temperature.
     Product: (xs: unknown[]) =>
-      xs.length === 0 ? 1 : xs.some(isQuantity)
-        ? xs.map(kelvin).reduce(multiply)
-        : xs.reduce((a, b) => math.Multiply(a, b)),
+      xs.length === 0
+        ? 1
+        : xs.some(isQuantity)
+          ? xs.map(kelvin).reduce(multiply)
+          : xs.reduce((a, b) => math.Multiply(a, b)),
     Max: (...xs: (number | number[])[]) => extremum(true, xs),
     Min: (...xs: (number | number[])[]) => extremum(false, xs),
   };

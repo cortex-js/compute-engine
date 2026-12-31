@@ -2,15 +2,30 @@
 title: Getting Started with Epsil
 sidebar_label: Getting Started
 slug: /epsil/getting-started/
-description: Install Epsil, try the interactive REPL, run a source file, and embed the language in JavaScript.
+description: Run Epsil in your browser, then try the command line, run a source file or embed Epsil in JavaScript.
 hide_title: true
 date: Last Modified
 ---
 # Getting Started
 
 <Intro>
-Install Epsil and run your first symbolic program in five minutes.
+Run your first Epsil program here in the browser. All you need to do
+is press **Run**.
 </Intro>
+
+```epsil-live
+square(x) = x^2
+1..5 |> square
+```
+
+The first line defines a function. The second pipes the range `1..5` into
+`square`. Here `|>` applies the function to each integer, giving
+`[1, 4, 9, 16, 25]`. Change `5` to `10` and run it again.
+What happens if you change the exponent to `3`?
+
+Choose **Open in playground** to keep experimenting with your version,
+or [take the tour](/epsil/tour/) for more examples. To run the same
+program on your computer, follow the steps below.
 
 :::warning[Experimental]
 Epsil is experimental. Its syntax and behavior may change between releases.
@@ -18,7 +33,8 @@ Epsil is experimental. Its syntax and behavior may change between releases.
 
 ## Install
 
-Epsil is included with the Compute Engine package:
+With Node.js and npm installed, open a terminal in your project folder
+and install the Compute Engine package. It includes Epsil.
 
 ```shell
 npm install @cortex-js/compute-engine
@@ -49,11 +65,11 @@ the available commands and `.exit` when you are done.
 
 ## Run a Source File
 
-Save this program as `squares.epsil`:
+Save the original program from the top of this page as `squares.epsil`.
 
 ```epsil
 square(x) = x^2
-map(square, 1..5)
+1..5 |> square
 ```
 
 Run it:

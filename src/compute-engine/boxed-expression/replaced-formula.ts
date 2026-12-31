@@ -236,6 +236,10 @@ function foldBranches(before: Expression, value: Expression): Expression {
     if (
       unchanged.has(branch) ||
       isFunction(branch, 'Block') ||
+      // Binding a read in a held operand does not select its branch.
+      (isFunction(branch) &&
+        branch.operatorDefinition?.lazy &&
+        branch.ops.some((op) => !op.isCanonical)) ||
       holdsFormulaOperator(branch) ||
       callsOrIterates(branch)
     )

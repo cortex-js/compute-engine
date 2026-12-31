@@ -44,7 +44,13 @@ export function listRecursionPlan(
   literal: Expression
 ): ListRecursionPlan | undefined {
   if (!isFunction(literal, 'Function') || literal.nops < 2) return undefined;
-  if (!literal.ops.slice(1).every((p) => isSymbol(p))) return undefined;
+  // A parameter is a name, with a type (`Typed`) or without one.
+  if (
+    !literal.ops
+      .slice(1)
+      .every((p) => isSymbol(isFunction(p, 'Typed') ? p.op1 : p))
+  )
+    return undefined;
   const block = literal.op1;
   if (!isFunction(block, 'Block') || block.nops !== 1) return undefined;
   let body = block.op1;

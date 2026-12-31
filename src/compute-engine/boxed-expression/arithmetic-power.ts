@@ -6,6 +6,7 @@ import { SMALL_INTEGER, machineNthRoot } from '../numerics/numeric.js';
 import {
   bigintMaximalPerfectPower,
   integerDigitCount,
+  MAX_EXPANDED_EXPONENT,
 } from '../numerics/bigint.js';
 import { inverse, reduceRationalRoot } from '../numerics/rationals.js';
 import type { Rational } from '../numerics/types.js';
@@ -1238,14 +1239,18 @@ function exactIntegerPow(x: Expression, e: number): Expression | undefined {
   if (baseDigits * Math.abs(e) > MAX_EXACT_POW_DIGITS) return undefined;
 
   // Pure integer or rational base: exact bigint power (`bigint ** bigint`
-  // carries the sign, e.g. (−2)^3 = −8; `ce.number` normalizes the rational).
+  // carries the sign, e.g. (−2)^3 = −8). The power of a fraction in lowest
+  // terms is in lowest terms, so the result is not reduced again.
   if (radical === 1) {
     const absE = BigInt(Math.abs(e));
     const numB = BigInt(num);
     const denB = BigInt(den);
-    const [rn, rd] =
+    let [rn, rd] =
       e >= 0 ? [numB ** absE, denB ** absE] : [denB ** absE, numB ** absE];
-    return rd === 1n ? ce.number(rn) : ce.number([rn, rd] as Rational);
+    if (rd < 0n) [rn, rd] = [-rn, -rd];
+    if (rd === 1n) return ce.number(rn);
+    if (rd === 0n) return ce.number([rn, rd]);
+    return ce.number(exact.clone({ rational: [rn, rd] }, true));
   }
 
   // Radical base: `ExactNumericValue.pow` is exact here, and the guard above
@@ -1783,6 +1788,26 @@ export function pow(
           return ce.number(
             ce._numericValue(exp.numericValue).exp(ce.precision)
           );
+      }
+
+      // An exponent too large to expand is a rounded float: its parity is not
+      // known, so neither is the sign of a power of a negative base, or the
+      // argument of a power of a complex one. The power stays symbolic, unless
+      // its value does not depend on them (`(-0.5)^n` is 0).
+      if (
+        (x.isComplex || x.isNegative) &&
+        typeof exp !== 'number' &&
+        isNumber(exp) &&
+        exp.isFinite &&
+        !exp.isComplex &&
+        (exp.bignumRe?.exponent ?? 0) > MAX_EXPANDED_EXPONENT
+      ) {
+        const value = x.isComplex
+          ? complexPowN(x, exp)
+          : pow(x.neg(), exp, { numericApproximation: true });
+        if (value?.is(0) || (x.isComplex && value?.isNaN === false))
+          return value;
+        return pow(x, exp, { numericApproximation: false });
       }
 
       // Negative real base with a non-integer real exponent. `Math.pow` (and

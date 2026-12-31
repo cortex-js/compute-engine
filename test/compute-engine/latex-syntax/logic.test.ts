@@ -610,21 +610,15 @@ describe('Logic', () => {
   });
 
   it('should parse NAND', () => {
-    expect(ce.parse('p \\uparrow q').json).toMatchInlineSnapshot(`
+    expect(ce.parse('p \\barwedge q').json).toMatchInlineSnapshot(`
       [
-        Tuple,
+        Nand,
         p,
-        [
-          Error,
-          'unexpected-command',
-          [
-            LatexString,
-            '\\uparrow',
-          ],
-        ],
         q,
       ]
     `);
+    // `\\uparrow` is Knuth's arrow, an operation on integers, not NAND.
+    expect(ce.parse('p \\uparrow q').operator).toBe('KnuthUpArrow');
   });
 
   it('should parse NOR', () => {

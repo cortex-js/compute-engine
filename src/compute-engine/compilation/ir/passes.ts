@@ -80,6 +80,7 @@ import {
   type Constant,
   type IRType,
   type Instr,
+  type Length,
   type Literal,
   type Program,
   type Region,
@@ -95,6 +96,8 @@ import {
 } from './operators.js';
 import { passChecksOn, SliceInternalError, verify } from './verify.js';
 import { shaderBounds } from './shader-bounds.js';
+import { listRecursion } from './list-recursion.js';
+import { fixedInstructions } from './sampled.js';
 
 export type PassOptions = {
   scalarize?: boolean;
@@ -127,6 +130,10 @@ export type PassOptions = {
   forward?: boolean;
   /** Forward only statically bounded lists before GLSL scalarization. */
   staticForward?: boolean;
+  /** Lower a function that builds a list one part at a time to a loop
+   *  (`list-recursion.ts`; JavaScript). It runs first: it reads the form
+   *  that the lowering gives. */
+  listRecursion?: boolean;
   /** Lower bounded self-recursion to a shader loop. */
   shaderRecurrences?: boolean;
   /** Keep GLSL arithmetic on native vectors during scalarization. */
@@ -210,6 +217,11 @@ export function runPasses(
       );
     return changed;
   };
+  if (options.listRecursion)
+    run('list recursion', (q, r) => ({
+      changed: listRecursion(q, effects(q, r)),
+      resolve: (v) => v,
+    }));
   const short = options.unrollBuilds ?? 0;
   const has = (test: (i: Instr) => boolean) =>
     p.functions.some((f) => f.body.body.some((i) => some(i, test)));
@@ -2492,6 +2504,66 @@ function siteIndex(p: Program) {
   return { uses, def, constants, readers, sites, only, between };
 }
 
+/** Whether the list that an instruction makes depends on no sampled input
+ *  (`Program.sampled`) and a loop that does depend on one reads all of it:
+ *  the list is made once for each set of values of the other inputs, so it
+ *  is not computed again in that loop. A list whose elements can fail
+ *  (`total`), or that is read at one index or by a loop that can stop, is
+ *  computed where it is read, since the other elements may not be needed. */
+function keptLists(
+  p: Program,
+  fx: ReturnType<typeof effects>,
+  { readers, constants, def }: ReturnType<typeof siteIndex>,
+  total: (x: Instr, list: Instr) => boolean
+): (i: Instr) => boolean {
+  if (p.sampled === undefined) return () => false;
+  const fixed = fixedInstructions(p, fx);
+  /** `x` is a loop over each index of a list of `n` elements. */
+  const whole = (x: Instr, n: Length): boolean => {
+    const is = (v: V, k: number) =>
+      typeof n === 'number'
+        ? constants.get(v) === n + k
+        : k === 0
+          ? v === n.v
+          : false;
+    if (x.k === 'region') return x.op === 'build' && is(x.args[0], 0);
+    if (x.k !== 'loop' || x.exit !== undefined || x.window !== undefined)
+      return false;
+    const hi = def.get(x.hi);
+    return (
+      constants.get(x.lo) === 0 &&
+      (is(x.hi, -1) ||
+        (hi?.k === 'op' &&
+          hi.op === 'sub.int' &&
+          is(hi.args[0], 0) &&
+          constants.get(hi.args[1]) === 1))
+    );
+  };
+  return (i) =>
+    fixed.has(i) &&
+    (i.k === 'region'
+      ? i.regions.every((r) => r.body.every((x) => total(x, i)))
+      : fx.speculatable(i)) &&
+    outsOf(i).some((v) => {
+      const n = p.types[v].shape[0];
+      return (
+        n !== undefined &&
+        readers.get(v)?.some(({ i: read, around }) => {
+          if (read.k !== 'op' || read.op !== 'elem' || read.args[0] !== v)
+            return false;
+          const loop = around.find(
+            (x) => regionsOf(x)[0]?.params[0] === read.args[1]
+          );
+          return (
+            loop !== undefined &&
+            whole(loop, n) &&
+            !around.some((x) => fixed.has(x))
+          );
+        })
+      );
+    });
+}
+
 /** Whether an instruction or any of its regions reads one of the values. */
 function readsValue(p: Program, i: Instr, reads: (v: V) => boolean): boolean {
   return some(i, (x) => motionInputs(p, x).some(reads));
@@ -2754,6 +2826,8 @@ const fuseLoops: Pass = (p, rows) => {
     i.outs.length > 0 &&
     i.outs.every((v) => p.types[v].shape.length === 0) &&
     i.body.body.every(pure);
+  // A loop that depends on no sampled input is not fused with one that does.
+  const fixed = p.sampled && fixedInstructions(p, (fx ??= effects(p, rows)));
   const replacements = new Map<Instr, Instr[]>();
   const indices = new Map<V, V>();
   const walk = (r: Region) => {
@@ -2769,6 +2843,7 @@ const fuseLoops: Pass = (p, rows) => {
           first.lo === i.lo &&
           first.hi === i.hi &&
           first.outs.length + i.outs.length <= 4 &&
+          fixed?.has(first) === fixed?.has(i) &&
           !readsValue(p, i, reads)
         ) {
           indices.set(i.body.params[0], first.body.params[0]);
@@ -2882,6 +2957,12 @@ const forward = (
   const index = siteIndex(p);
   const { constants, def, sites, only, between } = index;
   const total = totality(p, fx, bounded, def);
+  const kept = keptLists(
+    p,
+    fx,
+    index,
+    (x, i) => total(x) || (i.k === 'region' && inRange(x, i))
+  );
   /** The checks of two lengths that the value 0 `z` reads (`agree()` of
    *  `lower-lists.ts`): one, or a sum of them. */
   const checks = (z: V): (Instr & { k: 'op' })[] => {
@@ -3133,6 +3214,7 @@ const forward = (
   const plan = new Map<Instr, { source: Region; n: V }>();
   const scalar = new Map<Instr, Instr & { k: 'op' }>();
   for (const [i, site] of sites) {
+    if (kept(i)) continue;
     if (
       i.k === 'op' &&
       p.types[i.out].shape.length === 1 &&
@@ -3646,8 +3728,10 @@ const filters = (
 ): ReturnType<Pass> => {
   const fx = effects(p, rows);
   const bounded = boundedLengths(p);
-  const { uses, def, constants, readers, sites, only, between } = siteIndex(p);
+  const index = siteIndex(p);
+  const { uses, def, constants, readers, sites, only, between } = index;
   const total = totality(p, fx, bounded, def);
+  const kept = keptLists(p, fx, index, total);
   /** `x` or an instruction of its regions reads `v`, yields it, or has a
    *  value whose type names it as a length. */
   const mentions = (x: Instr, v: V): boolean =>
@@ -3793,7 +3877,8 @@ const filters = (
     if (
       x.k !== 'region' ||
       (x.op !== 'filter' && x.op !== 'filter.prefix') ||
-      x.outs.length !== 2
+      x.outs.length !== 2 ||
+      kept(x)
     )
       continue;
     // A filter that stops at the first element that it does not keep

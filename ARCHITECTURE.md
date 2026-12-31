@@ -7,9 +7,74 @@ mathematical expressions, published as
 
 It is the high-level map of the codebase, intended for contributors and
 maintainers. For the public API and usage guides, see [`README.md`](./README.md)
-and [cortexjs.io/compute-engine](https://cortexjs.io/compute-engine/). Internal
+and [epsil.dev/compute-engine](https://epsil.dev/compute-engine/). Internal
 architecture history is summarized in
 [`docs/STATUS_REPORT.md`](./docs/STATUS_REPORT.md).
+
+## Language rules
+
+Design for predictability first. A user should be able to put a calculation
+inside a larger one and explain any difference from the syntax. Give different
+intentions distinct spellings. Apply the same rule across operators and
+execution paths. Among designs that meet these goals, prefer the one with
+fewer distinctions, then measure performance. Compatibility informs the
+migration, without deciding the semantics.
+
+Start here to predict a program. Each link leads to the contract that
+settles the details. A documented implementation gap describes work to do.
+A plan or an old test records evidence and cannot override a contract.
+
+1. **Values.** [An early answer holds later](#an-early-answer-holds-later).
+   If the available information cannot settle a pure calculation, leave
+   it symbolic. An unknown input can still get a value. An absent result
+   says the calculation found none.
+2. **Names.** A declaration creates a binding. Assignment updates an
+   existing one. A function uses the bindings where it was written and
+   reads them when called. A computed value keeps what it already read.
+   [Names and calls](docs/SCOPING-MODEL.md#the-arguments-of-a-call)
+3. **Calls.** Evaluate ordinary arguments once in the caller. A held
+   argument keeps the caller's syntax and bindings. Each
+   [operand position](docs/OPERAND-EVALUATION-MODEL.md) says what it
+   receives and when it runs. An unchosen branch does no work.
+4. **Formulas.** An expression with unresolved names is a value. A
+   parameter or loop index introduces a fresh name. A calculation like
+   `D(e, x)` selects the name `x` in the formula, including formulas it
+   reads. If the operand gives a function, apply it to the named
+   variables once. For a function `f`, `D(f, x)` means `D(f(x), x)`.
+   A callback requires a function value with its own parameters.
+   A point or a pair of bounds supplies values. Neither supplies parameter
+   names. Write `evaluateAt(x => x^2, 3)` or name `x` on the evaluation bar.
+   [Function and formula forms](docs/SCOPING-MODEL.md#operators-that-expect-a-function)
+5. **Types.** A [declared type](docs/TYPE-SYSTEM.md#what-a-type-says)
+   constrains successful values. Inference describes what the engine
+   knows so far. Variables, parameters and clause selection check the
+   present parts of an argument. Check presence explicitly when a value is required.
+6. **Errors.** A container keeps the position of a failed part. Reading
+   another part can succeed. An operation that needs the failed part
+   reports the error. [Propagation and call boundaries](docs/ERROR-MODEL.md)
+7. **Collections.** A tuple is one item. An elementwise operation requires
+   matching list lengths. Explicit pairing stops at the shortest input.
+   Preserve matrix order whenever the operands can be matrices.
+   [Broadcasting and pairing](docs/BROADCAST-MODEL.md#the-rule)
+8. **Effects.** Each invocation computes its own result. Reusing it
+   never repeats its effects. Compute bounded effectful collections once
+   in order. Read streams on demand. [Collection evaluation](docs/COLLECTIONS-MODEL.md#evaluation-of-collection-values)
+   and [effects](docs/EFFECTS-MODEL.md)
+9. **Comparison.** Structural identity asks about the expression.
+   Mathematical equality asks about its value and can remain undecided.
+   [Equality in Epsil](docs/EPSIL-LANGUAGE-MODEL.md#equality-surfaces)
+10. **Arithmetic.** Canonical form standardizes representation.
+    Simplification preserves meaning under the stated assumptions.
+    Evaluate exactly before approximating when intermediate rounding
+    would matter. [Symbolic conventions](#generic-symbol-conventions-at-canonicalization)
+    and [numerical evaluation](#what-n-promises-user-decision-2026-12-27)
+11. **Limits.** A [resource limit](docs/TIMEOUT-MODEL.md) stops work.
+    It gives no mathematical answer. A symbolic calculation may decline
+    an expansion before reaching a limit.
+12. **Compilation.** For supported inputs, give the interpreter's answer
+    within the [target's guarantees](docs/COMPILATION-MODEL.md#caveats-of-compiled-code)
+    or decline. Establish shape statically or by a justified check on
+    the target. Never guess. [Shape checks](docs/COMPILATION-MODEL.md#shapes-are-settled-at-compile-time)
 
 ## What the Compute Engine does
 
@@ -299,11 +364,17 @@ the value first.
 - A search and an operator that removes duplicates follow the rule as a comparison
   does. While `c` has no value, `IndexOf([c, 7], 3)`, `Unique([c, 3])` and
   `Element(3, [c, 7])` stay unevaluated, and `IndexOf([3, c], 3)` is `1`. The shared
-  test is `mayBecomeSame()` (`collection-utils.ts`).
+  test is `mayBecomeSame()` (`collection-utils.ts`). The set operations and the size of a
+  set do the same: `Length({c, 3})`, `Intersection({c, 7}, {3})` and `Counts([c, 3])` stay
+  unevaluated. Two symbols with no value are not two different elements; to name elements,
+  use strings.
+- A `filter` or a comprehension stays unevaluated, also inside a list, while its
+  condition is not decided for an element. Its walk records the element that it missed
+  (`noteUndecidedElement()`, `incomplete-walks.ts`). With `isTrue(…)` around the
+  condition, the element is left out.
 
 | Program, evaluated before the name has a value | Today | By the rule | Issue |
 | --- | --- | --- | --- |
-| `[filter([1, 2, 3], x => x <= n), 1]` | `[[], 1]` for good | the filter stays, as it does outside a list | CE-5331 |
 | `Y / Y`, `0 / Y` and `simplify(Y - Y)`, with `Y: any` | `1`, `0`, `0` | unevaluated | CE-4707 |
 
 Stated on 2026-12-28. The last row changes `docs/SIMPLIFY.md`, "Undefined points and
@@ -566,8 +637,8 @@ evaluation, what matters is whether the operator **binds** a variable:
   name. The variable that `D`, `Integrate`, `Limit`, `Series` or `Solve` names is that
   name: with `G := x²`, `D(G, x)` is `2x`. The rule is in
   [Operators that expect a function](docs/SCOPING-MODEL.md#operators-that-expect-a-function),
-  with what the engine does not follow yet. An expression with no named variable is a
-  function: `D(x²)` is `x ↦ 2x`.
+  with what the engine does not follow yet. Without a named variable supply a function.
+  `D(x ↦ x²)` is `x ↦ 2x`.
 - **Non-binder operators** such as `Together`, `Expand`, `Factor` and
   `Simplify` introduce no bindings. Free names in operands they evaluate
   read their values. `Together(1/x + a/x²)` with those assignments is `8/25`.
@@ -683,12 +754,9 @@ the types of mathematical expressions. It models:
   declaration (`list`, `list<unknown>`, bare `tuple` or `record`) it asks the
   engine to refine from each assignment. Rules: `docs/TYPE-SYSTEM.md`, section
   "The subtype hierarchy and the role of `unknown`".
-- **Declared types and absence**: a declared type is a contract on every value
-  the symbol takes, so `s: string` refuses `Missing`, `real` refuses `NaN`, and
-  `string | missing` or `real | nan` admits them. A library parameter typed as
-  data refuses an absent argument. The postfix `x?!` (`AssertPresent`) asserts
-  presence at run time. Rules: `docs/TYPE-SYSTEM.md`, section "Declared types
-  and absence".
+- **Declared types and absence**: see [what a type says](docs/TYPE-SYSTEM.md#what-a-type-says)
+  for admission of values and [the error model](docs/ERROR-MODEL.md) for
+  propagation. The postfix `x?!` (`AssertPresent`) asserts presence at run time.
 
 Types are written as strings in a small grammar and parsed through
 `lexer.ts → parser.ts → type-builder.ts` into a `Type` AST; `subtype.ts` and
@@ -727,7 +795,7 @@ domain files (`definitions-arithmetic.ts`, `definitions-algebra.ts`,
 `symbol`, `function`, `infix`, `prefix`, `postfix`, `matchfix`, or `environment`
 entries with precedence. A **lenient** (non-strict) mode accepts ASCIIMath-style
 input such as bare `sin(x)` and `x^(2)`; see the public
-[LaTeX syntax guide](https://cortexjs.io/compute-engine/guides/latex-syntax/#other-parsing-options).
+[LaTeX syntax guide](https://epsil.dev/compute-engine/guides/latex-syntax/#other-parsing-options).
 
 `LatexSyntax` is an **injectable dependency** of `ComputeEngine`, not a static
 import. The full package entry wires it in via a factory so `ce.parse()` works

@@ -27,9 +27,18 @@ int_(0)^(1)(sin(x) dx)
 `;
 
 exports[`DEFINITE INTEGRAL Lower and upper bounds with no index 1`] = `
-\\operatorname{Integrate}(x\\mapsto\\sin(x), 0, 1)
-Integrate((x) => sin(x), 0, 1)
-["Integrate", ["Function", ["Sin", "x"], "x"], 0, 1]
+\\operatorname{Integrate}(\\mathtip{\\error{\\sin(x)}}{\\in \\text{number}\\notin \\text{function}}, 0, 1)
+Integrate(Error(ErrorCode("incompatible-type", "function", "number"), sin(x)), 0, 1)
+[
+  "Integrate",
+  [
+    "Error",
+    ["ErrorCode", "incompatible-type", "'function'", "'number'"],
+    ["Sin", "x"]
+  ],
+  0,
+  1
+]
 `;
 
 exports[`DEFINITE INTEGRAL Lower bound only (malformed) 1`] = `
@@ -370,11 +379,18 @@ int(sin(x) dx) + 1 == 2
 `;
 
 exports[`INDEFINITE INTEGRAL No index 1`] = `
-\\operatorname{Integrate}(x\\mapsto\\sin(x)+1)=2
-Integrate((x) => sin(x) + 1) == 2
+\\operatorname{Integrate}(\\mathtip{\\error{\\sin(x)+1}}{\\in \\text{number}\\notin \\text{function}})=2
+Integrate(Error(ErrorCode("incompatible-type", "function", "number"), sin(x) + 1)) == 2
 [
   "Equal",
-  ["Integrate", ["Function", ["Add", ["Sin", "x"], 1], "x"]],
+  [
+    "Integrate",
+    [
+      "Error",
+      ["ErrorCode", "incompatible-type", "'function'", "'number'"],
+      ["Add", ["Sin", "x"], 1]
+    ]
+  ],
   2
 ]
 `;

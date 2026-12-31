@@ -6,8 +6,9 @@ import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
 // CE-2064: the predicate of `filter`, `count` or `countIf` that is neither
 // true nor false for an element (`t => t != 0` for the element `y` with no
 // value) gives an `undecided-predicate` warning that names the element and
-// the test. The result does not change: a listed `filter` leaves the
-// element out, and a count stays unevaluated. `isTrue(p)` decides such a
+// the test. The `filter` and the count stay unevaluated, because a later
+// value can decide the test (`ARCHITECTURE.md`, "An early answer holds
+// later"). `isTrue(p)` decides such a
 // test: `True` when `p` is `True`, `False` otherwise.
 //
 
@@ -32,9 +33,9 @@ function summary(r: ReturnType<typeof executeEpsil>): Run {
 const PAIRS = '[(x^3, z^2 + y), (x, 0), (1, 2)]';
 
 describe('CE-2064: undecided predicate warning', () => {
-  test('filter: the element is not kept, and the warning names it', () => {
+  test('filter stays unevaluated, and the warning names the element', () => {
     const r = run(`filter(${PAIRS}, t => t[2] != 0)`);
-    expect(r.value).toBe('[(1, 2)]');
+    expect(r.value).toMatch(/^Filter/);
     expect(r.warnings).toEqual([
       [
         'undecided-predicate',
@@ -48,7 +49,7 @@ describe('CE-2064: undecided predicate warning', () => {
 
   test('filter with a negated equality', () => {
     const r = run(`filter(${PAIRS}, t => !(t[2] == 0))`);
-    expect(r.value).toBe('[(1, 2)]');
+    expect(r.value).toMatch(/^Filter/);
     expect(r.warnings).toEqual([
       [
         'undecided-predicate',
@@ -75,7 +76,7 @@ describe('CE-2064: undecided predicate warning', () => {
 
   test('one warning for each operator, with the number of other elements', () => {
     const r = run('filter([y, w, y, 0, 3], t => t > 0)');
-    expect(r.value).toBe('[3]');
+    expect(r.value).toBe('Filter([y,w,y,0,3], (t) => 0 < t)');
     expect(r.warnings).toEqual([
       ['undecided-predicate', 'filter', 'y', '0 < y', '1'],
     ]);
@@ -85,7 +86,9 @@ describe('CE-2064: undecided predicate warning', () => {
     const r = run(
       'let b = countIf([y, 0], t => t > 0)\nlet a = filter([y, 0, 3], t => t > 0)\n[a, b]'
     );
-    expect(r.value).toBe('[[3],CountIf([y,0], (t) => 0 < t)]');
+    expect(r.value).toBe(
+      '[Filter([y,0,3], (t) => 0 < t),CountIf([y,0], (t) => 0 < t)]'
+    );
     // The `countIf` at its `let` and again where `b` is read (it stays
     // unevaluated there too), the `filter` where it is listed.
     expect(r.warnings).toEqual([
@@ -113,13 +116,11 @@ describe('CE-2064: undecided predicate warning', () => {
   test('elements are told apart by their full value', () => {
     const long = 'a'.repeat(90);
     const r = run(`filter([${long} + y, ${long} + z, 3], t => t > 0)`);
-    expect(r.value).toBe('[3]');
     expect((r.warnings[0] as string[])[4]).toBe('1');
   });
 
-  // A listing leaves out the element that the test does not decide, also when
-  // the `filter` is not the whole value of the program.
-  test.each([
+  // Each program lists a `filter`, by itself or in another collection.
+  const LISTINGS: [source: string, withoutY: string][] = [
     ['[filter([y, 0, 3], t => t > 0)]', '[[3]]'],
     ['map(u => u + 1, filter([y, 0, 3], t => t > 0))', '[4]'],
     ['take(filter([y, 0, 3], t => t > 0), 1)', '[3]'],
@@ -142,8 +143,59 @@ describe('CE-2064: undecided predicate warning', () => {
     // evaluated once and its value is listed (CE-5029).
     ['take(2 * filter([y, 5, 3, 4], t => t > 0), 2)', '[10,6]'],
     ['map(u => u, take(filter([y, 5, 3, 4], t => t > 0) * 2, 2))', '[10,6]'],
-  ])('the element is not listed: %s', (source, expected) => {
-    expect(run(source).value).toBe(expected);
+  ];
+
+  // `isTrue` decides the test for `y`: the element is not kept.
+  test.each(LISTINGS)('isTrue leaves the element out: %s', (source, list) => {
+    const decided = source.replace(/=> (t > \w)/g, '=> isTrue($1)');
+    expect(run(decided)).toEqual({ value: list, warnings: [], ranges: [] });
+  });
+
+  // With the test as written, the value that the program gives before `y` and
+  // `q` have a value agrees with the one that it gives after.
+  const LATER: [source: string][] = [
+    ...LISTINGS.map(([source]): [string] => [source]),
+    ['(filter([1, 2, 3], t => t <= q), 1)'],
+    ['[filter([1, 2, 3], t => t <= q), [1, 2]] * [5, 6]'],
+    ['[take(filter([1, 2, 3], t => t <= q), 2)]'],
+    // No element: the walk is complete, and the list is empty.
+    ['[filter([1, 2, 3], t => t <= q - 9)]'],
+    ['[t for t in [y, 1] if t > 1]'],
+    ['[[t for t in [y, 1] if t > 1], 1]'],
+    ['sum([t for t in [y, 1] if t > 1])'],
+    ['length([t for t in [y, 1] if t > 1])'],
+    ['sort([t for t in [y, 9] if t > 1])'],
+    ['[t for t in [y, 5], z in [1, 9] if t > z]'],
+    ['dictionaryFrom([("a", k) for k in [2, y] if k > 0])'],
+    ['f(a) = sum([t for t in [a, 1] if t > 1])\nf(y)'],
+  ];
+  test.each(LATER)('an early answer holds later: %s', (source) => {
+    const early = new ComputeEngine();
+    const direct = new ComputeEngine();
+    for (const ce of [early, direct]) {
+      ce.declare('y', 'real');
+      ce.declare('q', 'real');
+    }
+    const value = executeEpsil(early, source).value;
+    for (const ce of [early, direct]) {
+      ce.assign('y', 7);
+      ce.assign('q', 2);
+    }
+    expect(value.evaluate().toString()).toBe(
+      executeEpsil(direct, source).value.toString()
+    );
+  });
+
+  test('a limit reads a comprehension with a condition on its variable', () => {
+    expect(run('limit(t => sum([x for x in [t, 1] if x > 1]), 5)').value).toBe(
+      '5'
+    );
+  });
+
+  // No later value can decide `2` or `0 < "a"`: the element is left out.
+  test('a guard that is not a condition leaves the element out', () => {
+    expect(run('[k for k in 1..3 if k + 1]').value).toBe('[]');
+    expect(run('[x for x in ["a", 1] if x > 0]').value).toBe('[1]');
   });
 
   // An eager operator over an undecided `filter` has no value, so a view over
@@ -172,25 +224,22 @@ describe('CE-2064: undecided predicate warning', () => {
   );
 
   test('a user function that hides an undecided filter is not listed', () => {
-    const r = run(
-      'f(a) = sort(filter([y, a, 3], t => t > 0))\ntake(f(5), 2)'
-    );
+    const r = run('f(a) = sort(filter([y, a, 3], t => t > 0))\ntake(f(5), 2)');
     expect(r.value).not.toBe('[]');
   });
 
   // The view that a function returns names the local variable `v`.
-  test.each([
-    ['sort(v)', '[]'],
-    ['v', '[5,3]'],
-  ])('a view that a function returns: take(%s, 2)', (source, list) => {
-    const r = run(
-      `function h(a) { let v = filter([y, 5, 3], t => t > 0); map(u => u, take(${source}, 2)) }\nh(1)`
-    );
-    if (list === '[]') expect(r.value).not.toBe(list);
-    else expect(r.value).toBe(list);
-  });
+  test.each([['sort(v)'], ['v']])(
+    'a view that a function returns is not listed: take(%s, 2)',
+    (source) => {
+      const r = run(
+        `function h(a) { let v = filter([y, 5, 3], t => t > 0); map(u => u, take(${source}, 2)) }\nh(1)`
+      );
+      expect(r.value).toMatch(/^Map/);
+    }
+  );
 
-  test('the listing does not apply the test again', () => {
+  test('the listing does not apply a test with an effect again', () => {
     // `n` counts the calls of the test that the listing makes.
     const calls = (element: string) => {
       const ce = new ComputeEngine();
@@ -214,7 +263,7 @@ describe('CE-2064: undecided predicate warning', () => {
   ])('a filter over a nested view: %s%s', (prelude, source) => {
     expect(run(`${prelude}filter(${source}, t => t > 0)`).value).toBe('[1,2]');
     const undecided = run(`${prelude}filter(${source}, t => t > y)`);
-    expect(undecided.value).toBe('[]');
+    expect(undecided.value).toMatch(/^Filter/);
     expect(undecided.warnings).toEqual(
       run('filter([1, 2], t => t > y)').warnings
     );
@@ -242,7 +291,7 @@ describe('CE-2064: undecided predicate warning', () => {
     const r = summary(
       await executeEpsilAsync(new ComputeEngine(), 'filter([y, 3], t => t > 0)')
     );
-    expect(r.value).toBe('[3]');
+    expect(r.value).toBe('Filter([y,3], (t) => 0 < t)');
     expect(r.warnings).toEqual([
       ['undecided-predicate', 'filter', 'y', '0 < y', '0'],
     ]);
@@ -267,7 +316,7 @@ describe('CE-2064: undecided predicate warning', () => {
       'filter([y, w, 3], t => t > 0)'
     );
     expect(epsilDiagnosticMessage(r.diagnostics[0])).toBe(
-      'The test of `filter` is neither true nor false for the element `y` (and for 1 other element): it gives `0 < y`, so the element is not kept (or the result stays unevaluated). Write `isTrue(…)` around the test to decide it: `isTrue(p)` is `false` when `p` is not `true`'
+      'The test of `filter` is neither true nor false for the element `y` (and for 1 other element): it gives `0 < y`, so the element is not selected and the result stays unevaluated (or the element is not kept). Write `isTrue(…)` around the test to decide it: `isTrue(p)` is `false` when `p` is not `true`'
     );
   });
 });

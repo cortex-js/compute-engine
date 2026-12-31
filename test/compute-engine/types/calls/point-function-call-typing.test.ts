@@ -597,9 +597,13 @@ describe('CE-1156: a NaN point is accepted at a union parameter with a point arm
     expect(call.evaluate().toString()).toBe('(NaN, NaN)');
   });
 
-  test('a NaN point of another arity, the scalar NaN and Missing are refused', () => {
+  test('a union parameter binds Missing', () => {
+    expect(engineF().box(['F', 'Missing']).evaluate().json).toBe('Missing');
+  });
+
+  test('a NaN point of another arity and the scalar NaN are refused', () => {
     const ce = engineF();
-    for (const arg of [['Tuple', 'NaN', 'NaN', 'NaN'], 'NaN', 'Missing']) {
+    for (const arg of [['Tuple', 'NaN', 'NaN', 'NaN'], 'NaN']) {
       const call = ce.box(['F', arg]);
       expect(call.isValid).toBe(false);
       expect(errorCode(call.evaluate() as any)).toBe('incompatible-type');

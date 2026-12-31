@@ -2434,14 +2434,14 @@ describe('hold: a caller local in a nested held call', () => {
     expect(
       value('hold id(e) = e; function f(x) { id(id(Integrate(x, x))) }; f(5)')
     ).toEqual(['Rational', 25, 2]);
-    // Without a written variable, the names of the formula are parameters.
+    // A function literal introduces its own parameter.
     expect(
-      value('hold id(e) = e; function f(x) { id(id(D(x^3))) }; f(5)')
+      value('hold id(e) = e; function f(x) { id(id(D(x => x^3))) }; f(5)')
     ).toEqual(['Function', ['Block', ['Multiply', 3, ['Power', 'x', 2]]], 'x']);
     expect(
-      value('hold id(e) = e; function f(x) { id(id(Integrate(x^2))) }; f(5)')
+      value('hold id(e) = e; function f(x) { id(id(Integrate(x => x^2))) }; f(5)')
     ).toEqual(
-      value('hold id(e) = e; function f(x) { id(Integrate(x^2)) }; f(5)')
+      value('hold id(e) = e; function f(x) { id(Integrate(x => x^2)) }; f(5)')
     );
   });
 
@@ -2693,7 +2693,7 @@ describe('hold: a caller local in a nested held call', () => {
     ['Integrate(x => p * 3, 0, 2)', '12'],
     ['Integrate(Integrate(p * x * y, x), y)', '1/2 * x^2 * y^2'],
     ['Sum(D(p * k * x^2, x), k, 1, 2)', '12x'],
-    ['do { let q = p; D(evaluate(q) * x^3) }', '(x) => 6x^2'],
+    ['do { let q = p; D(x => evaluate(q) * x^3) }', '(x) => 6x^2'],
     ['do { let x = 3; 1 + D(p * x^2, x) }', '13'],
     ['do { let x = 3; Integrate(x => evaluate(p) * x) }', '(x) => x^2'],
     ['do { let g = (x) => D(p * x^2, x); g(3) }', '12'],
@@ -2706,20 +2706,6 @@ describe('hold: a caller local in a nested held call', () => {
         )
       ).toBe(expected);
   });
-
-  // Known limitation: the value of a local in a request is not put in a held operator
-  // that names no variable. `D(evaluate(p) * y^2, y)` names it.
-  test.each(['D(evaluate(p) * y^2)', 'Integrate(evaluate(p) * x^2)'])(
-    'a request in a held operator with no variable: %s',
-    (body) => {
-      expect(
-        fresh().value(`hold id(e) = e; function f(p) { id(${body}) }; f(2)`)
-      ).toEqual([
-        'Error',
-        ['ErrorCode', "'held-argument-reads-caller-local'", "'p'"],
-      ]);
-    }
-  );
 
   test('a caller local that is a function, in a held calculus operator', () => {
     for (const body of [
@@ -3160,9 +3146,9 @@ let r = w()\na = 5\n[r, w()]`);
     ).toBe('[24k * x,60k * x]');
     const list = (def: string) =>
       text(`let a = 2\n${def}\nlet L = map(y => t(y, 1), 1..3)
-let r = L[2]\na = 5\n[r, L[2]]`);
-    expect(list('function t(e, hold f) { a*e*f }')).toBe('[4,10]');
-    expect(list('t(1, f) = 0\nt(e, f) = a*e*f')).toBe('[4,10]');
+let r = L[2]\na = 5\n[r, L[2], t(2, 1)]`);
+    expect(list('function t(e, hold f) { a*e*f }')).toBe('[4,4,10]');
+    expect(list('t(1, f) = 0\nt(e, f) = a*e*f')).toBe('[4,4,10]');
   });
 
   test('a body that reads a variable that holds a random call', () => {

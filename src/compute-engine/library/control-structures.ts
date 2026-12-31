@@ -48,6 +48,7 @@ import {
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   applicable,
+  bindDeferredReads,
   capturedActivationOf,
   evaluateStatements,
   evaluateStatementsAsync,
@@ -227,6 +228,8 @@ import {
   failedWalkErrorSince,
   incompleteWalkCount,
   missedElementsSince,
+  noteUndecidedElement,
+  takeBackIncompleteWalks,
   noteFailedWalk,
   noteIncompleteWalk,
   withUndecidedElements,
@@ -507,9 +510,7 @@ export const BLOCK_DEFINITION: OperatorDefinition = {
     'IMPORTANT — consumers translating *simultaneous* action tuples (e.g. ' +
     'Desmos `(a → 1, b → a + 1)` where `b` reads the *pre-action* `a`) must ' +
     'rewrite to a snapshot-then-commit Block: bind each RHS to a fresh temp ' +
-    'first, then assign the temps to the LHS symbols. See ' +
-    'https://cortexjs.io/compute-engine/reference/control-structures/ for the ' +
-    'canonical recipe.',
+    'first, then assign the temps to the LHS symbols.',
   lazy: true,
   // Every operand is a statement: an assignment there is valid. The
   // statements are canonicalized by `canonicalBlock()`, where a first
@@ -4014,26 +4015,25 @@ function evaluateIf(
     if (evaluatedArms.length > 0)
       return engine._fn('If', [
         evaluated,
-        ...ops.slice(1).map((x, k) => evaluatedArms[k] ?? x),
+        ...ops.slice(1).map((x, k) => evaluatedArms[k] ?? bindDeferredReads(x)),
       ]);
   }
-  // Keep the arms of an undecided If unevaluated. Rebuild only when the
-  // condition changed so a loop index retains the value read during this
-  // iteration. With a scalar guard and two equal-length list arms, each
-  // position can hold its own conditional.
+  // Bind the arms before distribution. Each cell can leave this scope
+  // in its own conditional while it waits for the guard.
+  const arms = ops.slice(1).map(bindDeferredReads);
   if (
     ifTrue !== undefined &&
     ifFalse !== undefined &&
     isScalarGuard(evaluated)
   ) {
-    const list = distributeOverListArms(engine, [ifTrue, ifFalse], (arms) =>
-      engine._fn('If', [evaluated, ...arms])
+    const list = distributeOverListArms(engine, arms, (cells) =>
+      engine._fn('If', [evaluated, ...cells])
     );
     if (list !== undefined) return list;
   }
-  return evaluated.isSame(cond)
+  return evaluated.isSame(cond) && arms.every((arm, i) => arm === ops[i + 1])
     ? undefined
-    : engine._fn('If', [evaluated, ...ops.slice(1)]);
+    : engine._fn('If', [evaluated, ...arms]);
 }
 
 /**
@@ -4113,7 +4113,8 @@ function evaluateRestriction(
   deferArm?: (hold: HoldArm) => void
 ): Expression {
   if (isBroadcastableCollection(c)) c = listedRereadOperand(c, false);
-  const held = (value: Expression) => ce._fn('If', [c, value]);
+  const held = (value: Expression) =>
+    ce._fn('If', [c, bindDeferredReads(value)]);
   if (c.isCollection && isWalkableFiniteCollection(c)) {
     const conds = Array.from(c.each()) as Expression[];
     // A cell is a boolean condition when it types `boolean`, or
@@ -4398,7 +4399,11 @@ function evaluateWhich(
             evaluated,
             ...args
               .slice(i + 1)
-              .map((x, k) => (k % 2 === 0 ? (evaluatedArms[k / 2] ?? x) : x)),
+              .map(
+                (x, k) =>
+                  (k % 2 === 0 ? evaluatedArms[k / 2] : undefined) ??
+                  bindDeferredReads(x)
+              ),
           ]);
       }
       // Later guards are deferred too. A literal default ends the search.
@@ -4414,9 +4419,10 @@ function evaluateWhich(
         }
         if (sym(args[k]) === 'True') break;
       }
-      // Keep the evaluated guard and leave the arms untouched. A later
-      // clause cannot win until this guard is known to be false.
-      //
+      // Each cell of a distributed Which needs the bindings of both
+      // its arms and the guards that have yet to run.
+      const rest = args.slice(i + 1).map(bindDeferredReads);
+
       // With scalar guards, equal-length list arms and a default, each
       // position can hold its own Which. Without a default, no match gives
       // one Missing for the entire expression. Distributing would instead
@@ -4441,7 +4447,7 @@ function evaluateWhich(
           const clauses = [
             ...args.slice(0, i),
             evaluated,
-            ...args.slice(i + 1, dflt + 2),
+            ...rest.slice(0, dflt + 1 - i),
           ];
           const armAt = clauses.filter((_, k) => k % 2 === 1);
           const list = distributeOverListArms(options.engine, armAt, (arms) =>
@@ -4453,12 +4459,13 @@ function evaluateWhich(
           if (list !== undefined) return list;
         }
       }
-      return evaluated.isSame(args[i])
+      return evaluated.isSame(args[i]) &&
+        rest.every((x, k) => x === args[i + 1 + k])
         ? undefined
         : options.engine._fn('Which', [
             ...args.slice(0, i),
             evaluated,
-            ...args.slice(i + 1),
+            ...rest,
           ]);
     }
     // `False` — or `Missing`, treated as not-True — falls
@@ -8996,6 +9003,23 @@ function comprehensionIsDependent(clauses: ReadonlyArray<Expression>): boolean {
 }
 
 /**
+ * The answer `read()` of a facet (a count, an emptiness) of a comprehension, or
+ * `undefined` when its walk missed elements: a guard is not decided for one, so
+ * the facet is not known. That answer says so by itself, and the record of
+ * the incomplete walk is taken back: a reader of the facet can still read the
+ * elements before that one (`take([m for m in 1..9 if m < 4 || m > x], 2)`). A
+ * failed walk keeps its record, because its error is the value of the collection.
+ */
+function unlessElementsMissed<T>(read: () => T | undefined): T | undefined {
+  const walks = incompleteWalkCount();
+  const value = read();
+  if (incompleteWalkCount() === walks) return value;
+  if (failedWalkErrorSince(walks) !== undefined) return value;
+  takeBackIncompleteWalks(walks);
+  return undefined;
+}
+
+/**
  * Count the elements of a dependent comprehension by traversing its iterator
  * DOMAINS only — the nested iteration is driven with a trivial (`Nothing`) body,
  * so this count never evaluates (or re-runs the side effects of) the real
@@ -9021,7 +9045,9 @@ function comprehensionEnumeratedCount(
     countsEmpty: true,
     domainWalk: 'count',
   };
-  const n = walkComprehensionDomains(expr, state, unguarded);
+  const n = unlessElementsMissed(() =>
+    walkComprehensionDomains(expr, state, unguarded)
+  );
   if (n === undefined || state.infiniteDomain === undefined) return n;
   return state.infiniteDomain === 'last' ? Infinity : undefined;
 }
@@ -9041,9 +9067,12 @@ function dependentComprehensionIsEmpty(expr: Expression): boolean | undefined {
     countsEmpty: true,
     domainWalk: 'first',
   };
-  const n = walkComprehensionDomains(expr, state);
+  let cells: number | undefined;
+  const n = unlessElementsMissed(
+    () => (cells = walkComprehensionDomains(expr, state))
+  );
+  if (cells !== undefined && cells > 0) return false;
   if (n === undefined) return undefined;
-  if (n > 0) return false;
   return state.unresolvedDomain === true ? undefined : true;
 }
 
@@ -9811,8 +9840,10 @@ function comprehensionCollectionHandlers(): CollectionHandlers {
       if (!comprehensionHasGuard(clauses)) return undefined;
       if (comprehensionIsEnumerable(expr) !== true) return undefined;
       try {
-        for (const _ of expr.each()) return false;
-        return true;
+        return unlessElementsMissed(() => {
+          for (const _ of expr.each()) return false;
+          return true;
+        });
       } catch (e) {
         if (
           e instanceof CancellationError &&
@@ -10322,13 +10353,14 @@ function* runNested(
     // A guarded clause, `Element(x, xs, cond)`: the element is visited only
     // when the guard evaluates to `True` with the index bound to it. A
     // `False` guard skips the element; so does one that stays undecided (a
-    // symbolic comparison) or is not a boolean at all — a comprehension is a
-    // value, and an element it cannot decide to keep is not in it. Such a
+    // symbolic comparison) or is not a boolean at all. When a later value can
+    // decide it, the walk records that it missed the element, so a pure
+    // comprehension stays unevaluated, as a `Filter` does. Such a
     // verdict (`q(1) != 5` with `q` that has no definition, `0 < y` with `y`
     // that has no value, `2` for the guard `k + 1`) is reported to the run
     // of an Epsil program (`_epsilUndecidedPredicateHook`), as the
-    // undecided predicate of a `Filter` is, because the list that leaves
-    // the element out does not say why. The value does not change.
+    // undecided predicate of a `Filter` is, because the result does not say
+    // why.
     const guard = elem.ops[2];
     if (guard !== undefined && sym(guard) !== 'Nothing') {
       const verdict = ce._withoutWalkBound(() => guard.evaluate());
@@ -10355,6 +10387,13 @@ function* runNested(
         if (sym(verdict) !== 'False') {
           ce._epsilUndecidedPredicateHook?.('Comprehension', value, verdict);
           countUndecided(ce, state, index);
+          // A later value can decide it: the walk missed the element. A
+          // `Loop` is a statement, and has run its body for the others.
+          if (
+            state.loop !== true &&
+            (verdict.unknowns.length > 0 || hasAsyncOnlyApplication(verdict))
+          )
+            noteUndecidedElement();
         }
         continue;
       }

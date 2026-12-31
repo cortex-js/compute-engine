@@ -73,6 +73,28 @@ What happens to a file when the work ends:
   reason. New evidence on a closed item is a new issue with `needs-review` and
   `source-ref: reopens CE-<n>`.
 
+## One issue per defect
+
+Start from the [language rule](../ARCHITECTURE.md#language-rules) and a
+control that distinguishes it from a competing interpretation. Search open
+and closed records for that rule and the cause before allocating an ID.
+
+- If one repair and one verification cover several programs, keep the
+  shortest distinguishing example in the existing issue. Add a witness
+  only when it demonstrates a new boundary, a stronger impact or a flaw in
+  the proposed repair. Repeated examples add no work.
+- When causes or verification differ, keep separate issues and link them
+  under `## Related`. Keep host requests and their instruments intact.
+- A crafted input can disprove a design. It does not by itself justify
+  another handler or a question for the user. Apply the witness policy below.
+- Ask once per rule, with the capability a simpler rule would lose and
+  a recommendation. When the rule answers the example, proceed without a vote.
+
+After a rule change, replay the witnesses and their controls. Distinguish
+verified fixes, expectations superseded by the new contract and defects that
+remain. Use the normal fixed and closed procedures below. An obsolete
+expectation alone is insufficient evidence of a fix.
+
 ## The issue file
 
 One file per issue, `issues/CE-<n>.md`. `node scripts/issues.mjs new` creates
@@ -305,11 +327,11 @@ issue number in `source-ref`.
    fix as the defect being fixed, or when the fix takes less effort than the
    file (`AGENTS.md`, "Working rules", defines both cases). The steps below are
    for every other issue.
-1. Searches `issues/` and `issues/CLOSED.md` for the same program or cause. A
+1. Applies [one issue per defect](#one-issue-per-defect). Searches `issues/` and `issues/CLOSED.md` for the same program or cause. A
    match in `CLOSED.md` is a decided item: the agent files a new issue with
    `needs-review` and `source-ref: reopens CE-<n>` only when it has new
    evidence of a higher impact or probability.
-2. Writes the file with impact, probability and witness, and the priority the
+2. For a distinct defect, writes the file with impact, probability and witness, and the priority the
    table gives. It sets `needs-review` for a proposed P0, for a priority that
    differs from the table, or when it cannot choose between two impacts.
 3. Fixes a defect in the same change when the change introduces it or when it
