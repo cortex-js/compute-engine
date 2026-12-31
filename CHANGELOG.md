@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.240.0 _2026-12-30_
+
 ### New Features
 
 - **`Ackermann(m, n)`** computes the two-argument Ackermann–Péter function on
