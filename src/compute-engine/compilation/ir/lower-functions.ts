@@ -3870,6 +3870,17 @@ export function functionLowering(
           fn.recursive.length === 0 &&
           !fn.guess &&
           !fn.assumed;
+        // A point uses one representation for all coordinates. If a
+        // coordinate is complex, the real coordinates use that representation
+        // too. Keep the inferred dimensions and use the body's representation
+        // when no recursive call has already assumed one.
+        const complexBody =
+          cx.can.fullRuntime &&
+          cx.can.complex &&
+          sig.inferredResult &&
+          tuple !== undefined &&
+          t.lane === 'complex' &&
+          !fn.assumed;
         // The shape of the body, past a run-time length.
         const fixed = list?.shape[0] === 'run-time' ? 1 : 0;
         if (
@@ -3878,6 +3889,7 @@ export function functionLowering(
             t.shape.length !== list.shape.length ||
             !(
               isSubLane(t.lane, list.lane) ||
+              (complexBody && isSubLane(list.lane, 'real')) ||
               (realBody && list.lane === 'integer')
             ) ||
             !sameShape(

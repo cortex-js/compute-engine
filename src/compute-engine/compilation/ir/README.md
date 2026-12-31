@@ -5483,8 +5483,11 @@ tuple body for a list result or the reverse, and complex elements
 elements are declared `number` (`list<number>`, `list<tuple<number, number>>`)
 is first taken as a list of reals. When that lowering declines, `define()`
 throws `SettleResult` and the program is lowered again with the elements on the
-complex lane, against which the body is checked (CE-5504). A run-time length of
-the result is a value of the body: the call has two results, the length and then
+complex lane, against which the body is checked (CE-5504). An inferred point
+or list of points can take the complex lane of its body in this mode. The
+inferred dimensions still apply, and no recursive call can have assumed a
+different lane (CE-5540). A run-time length of the result is a value of the
+body: the call has two results, the length and then
 the list, and the JavaScript code reads the length of the returned array
 (`.length`); the function returns one value, as any other. The verifier checks
 that the type of the list result names the length result of the same call.

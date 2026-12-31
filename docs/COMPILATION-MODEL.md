@@ -4635,6 +4635,14 @@ interpreter computes it. An argument on the complex lane at a parameter
 declared `real` declines with `lane-mismatch`: with `p` declared
 `(real) -> real`, `p(√y)` declines in the `complex` mode.
 
+In JavaScript's `complex` mode, an inferred numeric point or list of points
+keeps its tuple dimensions and uses the numeric representation of the
+compiled body when the result is settled before callers use it. For example,
+`A(p) = (1, arccos(p.z))` with `p: broadcastable<tuple<number, number, number>>`
+returns a point with inferred type `tuple<integer, number>`. At `p.z = 3`,
+`PointX(A(p))` gives `1` and `PointY(A(p))` gives `arccos(3)` as a complex
+number. The same rule applies when `A` broadcasts over a list of points.
+
 A function whose result jumps at a point (`Floor`, `Ceil`, `Round`,
 `Sign`, a comparison) of an exact rational constant that no double holds
 takes the jump of the nearest double: `Floor(n + (25! − 1)/24!)` at `n = 1`

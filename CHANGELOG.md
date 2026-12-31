@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- JavaScript `complex` mode compiles inferred point results such as
+  `A(p) = (1, arccos(p.z))`, including calls that broadcast over a list of
+  points (CE-5540).
+
 ## 0.240.0 _2026-12-30_
 
 ### New Features

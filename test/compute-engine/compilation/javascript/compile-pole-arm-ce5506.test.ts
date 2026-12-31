@@ -68,3 +68,82 @@ describe('a point with a complex coordinate', () => {
     ).toBe(1);
   });
 });
+
+describe('an inferred point result in complex mode (CE-5540)', () => {
+  const ce = new ComputeEngine();
+  const point = 'tuple<real, real, real>';
+  ce.declare('q', point);
+  ce.declare('qs', `list<${point}>`);
+  ce.assign(
+    'A',
+    ce.expr([
+      'Function',
+      ['Tuple', 1, ['Arccos', ['PointZ', 'p']]],
+      ['Typed', 'p', "'broadcastable<tuple<number, number, number>>'"],
+    ])
+  );
+
+  test('keeps the real and complex coordinates of a single point', () => {
+    const q = [0, 0, 3];
+    expect(compiled(ce, ['PointX', ['A', 'q']], 'complex').run({ q })).toBe(1);
+    const { re, im } = compiled(ce, ['PointY', ['A', 'q']], 'complex').run({ q });
+    expect(re).toBeCloseTo(0, 12);
+    expect(im).toBeCloseTo(Math.acosh(3), 12);
+  });
+
+  test('keeps the same coordinates when the call broadcasts over points', () => {
+    const qs = [
+      [0, 0, 0],
+      [0, 0, 3],
+    ];
+    expect(compiled(ce, ['PointX', ['A', 'qs']], 'complex').run({ qs })).toEqual([
+      1, 1,
+    ]);
+    const [real, complex] = compiled(ce, ['PointY', ['A', 'qs']], 'complex').run({
+      qs,
+    });
+    expect(real).toBeCloseTo(Math.PI / 2, 12);
+    expect(complex.re).toBeCloseTo(0, 12);
+    expect(complex.im).toBeCloseTo(Math.acosh(3), 12);
+  });
+
+  test('keeps the coordinates of a list returned by the body', () => {
+    ce.assign(
+      'points',
+      ce.expr([
+        'Function',
+        [
+          'List',
+          ['Tuple', 1, ['Arccos', ['PointZ', 'p']]],
+          ['Tuple', 1, ['Arccos', ['PointZ', 'p']]],
+        ],
+        ['Typed', 'p', "'tuple<number, number, number>'"],
+      ])
+    );
+    const result = compiled(ce, ['PointY', ['points', 'q']], 'complex');
+    const coordinates = result.run({ q: [0, 0, 3] });
+    expect(coordinates).toHaveLength(2);
+    for (const { re, im } of coordinates) {
+      expect(re).toBeCloseTo(0, 12);
+      expect(im).toBeCloseTo(Math.acosh(3), 12);
+    }
+  });
+
+  test('strict mode still returns NaN for the out-of-domain coordinate', () => {
+    const q = [0, 0, 3];
+    expect(compiled(ce, ['PointX', ['A', 'q']], 'strict').run({ q })).toBe(1);
+    expect(compiled(ce, ['PointY', ['A', 'q']], 'strict').run({ q })).toBeNaN();
+  });
+
+  test('a declared real coordinate still rejects a complex body', () => {
+    ce.declare('realPoint', { signature: '(real) -> tuple<integer, real>' });
+    ce.assign(
+      'realPoint',
+      ce.expr(['Function', ['Tuple', 1, ['Arccos', 't']], 't'])
+    );
+    ce.declare('u', 'real');
+    expect(() => compiled(ce, ['realPoint', 'u'], 'complex')).toThrow(
+      'a body of `realPoint` that is not `tuple<integer, real>`'
+    );
+  });
+});
