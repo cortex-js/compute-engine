@@ -101,7 +101,11 @@ import {
   walksAsynchronously,
 } from './async-only-descendants.js';
 import { callbackSlots } from './callback-slots.js';
-import { equivalentChains, isClosedSymbol, scopeActivation } from './ambient-chain.js';
+import {
+  equivalentChains,
+  isClosedSymbol,
+  scopeActivation,
+} from './ambient-chain.js';
 import {
   callResultType,
   openArgumentCallType,
@@ -10996,7 +11000,8 @@ export class BoxedFunction
         if (i !== undefined) {
           const ops = [...this.ops];
           for (let j = 0; j <= i; j++) {
-            ops[j] = takeEagerSourceValue(this, ops[j]) ??
+            ops[j] =
+              takeEagerSourceValue(this, ops[j]) ??
               ops[j].evaluate(operandOptions(options));
             if (isFunction(ops[j], 'Error')) return ops[j];
           }
@@ -12811,7 +12816,10 @@ export class BoxedFunction
     // `afterLift` is true when step 1c already ran for this call and
     // changed nothing: the steps start again, without step 1c, with the
     // context stack of this evaluation in place (see step 1c).
-    const compute = async (afterLift: boolean, callbackRead = false): Promise<Expression> => {
+    const compute = async (
+      afterLift: boolean,
+      callbackRead = false
+    ): Promise<Expression> => {
       // Cooperative deadline checkpoint — see `_computeValue`.
       checkDeadlineEvery(this.engine._deadlineFrame, 0x3ff);
 
@@ -12856,15 +12864,17 @@ export class BoxedFunction
       if (def.lazy === true && this._localScope === undefined) {
         const heldError = heldErrorCallback(this, def);
         if (heldError !== undefined) return heldError;
-        const i = callbackRead || afterLift ? undefined : callbackExpression(this, def);
+        const i =
+          callbackRead || afterLift ? undefined : callbackExpression(this, def);
         if (i !== undefined) {
           const ops = [...this.ops];
           for (let j = 0; j <= i; j++) {
             const x = ops[j];
-            const saved = sourceValues?.has(x) && !hasAsyncOnlyApplication(x, true)
-              ? takeDetachedEagerSourceValue(sourceValues, x)
-              : undefined;
-            ops[j] = saved ?? await x.evaluateAsync(operandOptions(options));
+            const saved =
+              sourceValues?.has(x) && !hasAsyncOnlyApplication(x, true)
+                ? takeDetachedEagerSourceValue(sourceValues, x)
+                : undefined;
+            ops[j] = saved ?? (await x.evaluateAsync(operandOptions(options)));
             if (isFunction(ops[j], 'Error')) return ops[j];
           }
           return this.engine.withEvaluationContext(options, () => {
@@ -16993,14 +17003,20 @@ function callbackExpression(
     const op = expr.ops[i];
     if (isSymbol(op) && !isWildcard(op) && !isClosedSymbol(op)) {
       const def = expr.engine.lookupDefinition(op.symbol);
-      const binding = op.valueDefinition ?? (isValueDef(def) ? def.value : undefined);
+      const binding =
+        op.valueDefinition ?? (isValueDef(def) ? def.value : undefined);
       if (
-        binding?._programVariable && !binding.isConstant &&
+        binding?._programVariable &&
+        !binding.isConstant &&
         isFunction(binding.storedValue, 'Function')
       )
         return i;
     }
-    if (isFunction(op) && op.operator !== 'Function' && op.operator !== 'BuiltinFunction')
+    if (
+      isFunction(op) &&
+      op.operator !== 'Function' &&
+      op.operator !== 'BuiltinFunction'
+    )
       return i;
   }
   return undefined;
@@ -21459,7 +21475,11 @@ function declaredArgumentUndecidedAt(
   op: Expression,
   i: number
 ): boolean {
-  if (!op.isValid || isAbsentScalarSymbol(op) || concreteValueOf(op) !== undefined)
+  if (
+    !op.isValid ||
+    isAbsentScalarSymbol(op) ||
+    concreteValueOf(op) !== undefined
+  )
     return false;
   if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
   const p = signatureParamAt(declared, i);

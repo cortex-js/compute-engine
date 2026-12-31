@@ -107,9 +107,7 @@ import {
   tuplePatternPlaces,
   typedStatement,
 } from './tuple-pattern.js';
-import {
-  isLibraryDefinition,
-} from './implicit-variable-rule.js';
+import { isLibraryDefinition } from './implicit-variable-rule.js';
 import { isComparableKindValue, kindEqual, kindIs } from './kind-compare.js';
 
 // Lazy reference to break circular dependency:

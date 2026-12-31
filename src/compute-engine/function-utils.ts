@@ -231,9 +231,7 @@ import {
 } from './boxed-expression/ambient-chain.js';
 import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
 import { assignedNamesOf } from './boxed-expression/type-test-narrowing.js';
-import {
-  acceptsAbsentOrNaNValueAt,
-} from './collection-utils.js';
+import { acceptsAbsentOrNaNValueAt } from './collection-utils.js';
 import {
   GENERIC_DEFAULT_MESSAGE,
   NESTED_DEFAULT_MESSAGE,
@@ -6160,18 +6158,18 @@ export function snapshotRunVariables(
           )
         : callable && 'operator' in callable && !isLibraryOperator(e)
           ? ce._fn(e.operator, next)
-        : next.every((op, i) => op === ops[i])
-          ? e
-          : // Where a variable was the domain of an `Element` clause, its
-            // value is read by its elements, not as a written range
-            // (`substituteElement()`).
-            (readDomainsByElements(e, next, isSubstitutedPairList) ??
-            // The rebuilt application keeps the callable its head was bound
-            // to: rebuilt in the current scope, `h(b)` would resolve `h` to a
-            // different, inner `h` (`withCallableBinding`).
-            withCallableBinding(e, () =>
-              ce.function(e.operator, next, { form, scope: e.localScope })
-            )));
+          : next.every((op, i) => op === ops[i])
+            ? e
+            : // Where a variable was the domain of an `Element` clause, its
+              // value is read by its elements, not as a written range
+              // (`substituteElement()`).
+              (readDomainsByElements(e, next, isSubstitutedPairList) ??
+              // The rebuilt application keeps the callable its head was bound
+              // to: rebuilt in the current scope, `h(b)` would resolve `h` to a
+              // different, inner `h` (`withCallableBinding`).
+              withCallableBinding(e, () =>
+                ce.function(e.operator, next, { form, scope: e.localScope })
+              )));
     // The point where a derivative or antiderivative is read belongs
     // to the rule creator too. A wildcard supplies its point at the match.
     if (isRule && isCalculus && !e.isCanonical) {
@@ -9029,9 +9027,13 @@ export function operatorReadsVariable(
   visited?: Set<Expression>
 ): boolean {
   // multi-clause.ts imports this module, so read its marker as in appliesLiteral.
-  const clauses = (operator as {
-    _multiClauseFunction?: { clauses: ReadonlyArray<{ literal: Expression }> };
-  })._multiClauseFunction?.clauses;
+  const clauses = (
+    operator as {
+      _multiClauseFunction?: {
+        clauses: ReadonlyArray<{ literal: Expression }>;
+      };
+    }
+  )._multiClauseFunction?.clauses;
   if (clauses) {
     const seen = visited ?? new Set<Expression>();
     return clauses.some(({ literal }) =>
@@ -9040,7 +9042,8 @@ export function operatorReadsVariable(
   }
   const literal = operator._lambdaLiteral;
   return (
-    literal !== undefined && readsVariableValue(ce, literal, assignedOnly, visited)
+    literal !== undefined &&
+    readsVariableValue(ce, literal, assignedOnly, visited)
   );
 }
 

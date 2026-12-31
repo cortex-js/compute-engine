@@ -108,8 +108,8 @@ export function isFunctionForm(
       ops.length <= 3 &&
       (isFunction(ops[0], 'Function')
         ? ops[0].nops >= 2
-        : ((ops.length === 2 && !isFunction(ops[1], 'To')) ||
-            (!isVariableName(ops[1]) && denotesFunction(ops[0].engine, ops[0]))))
+        : (ops.length === 2 && !isFunction(ops[1], 'To')) ||
+          (!isVariableName(ops[1]) && denotesFunction(ops[0].engine, ops[0])))
     );
   return head === 'Integrate' && isFunctionWithBounds(ops);
 }
@@ -569,7 +569,9 @@ export function withFunctionForms<T extends Evaluation>(
         const error = context(() => checked(ops[0], f));
         if (error) return error;
         if (head === 'JacobianMatrix')
-          return (await evaluateAsync(values, options)) ?? onValues(ops, values);
+          return (
+            (await evaluateAsync(values, options)) ?? onValues(ops, values)
+          );
         const spellings: string[] = [];
         try {
           const p = context(() =>

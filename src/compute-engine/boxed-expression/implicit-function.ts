@@ -25,7 +25,10 @@ export function callbackOperand(
     isFunction(operand, 'BuiltinFunction') ||
     freeAnonymousSlots(operand).size > 0
   )
-    return canonicalFunctionLiteral(operand, { liftedBody: numeric }) ?? operand.canonical;
+    return (
+      canonicalFunctionLiteral(operand, { liftedBody: numeric }) ??
+      operand.canonical
+    );
 
   const value = operand.canonical;
   if (!value.isValid || denotesFunction(operand.engine, value)) return value;

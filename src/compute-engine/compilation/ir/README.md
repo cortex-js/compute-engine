@@ -1818,8 +1818,8 @@ declines.
 The exact functions of integers are the functions of
 `numerics/integer-functions.ts`, which the interpreter calls too: `IntegerSqrt`,
 `Totient`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Sigma0`, `Sigma1`,
-`NextPrime`, `Ackermann`, `LucasL`, `CatalanNumber`, `Subfactorial`, `BellNumber`,
-`NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`, `PowerMod`,
+`NextPrime`, `Ackermann`, `LucasL`, `CatalanNumber`, `Subfactorial`,
+`BellNumber`, `NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`, `PowerMod`,
 `ModularInverse` and `DigitSum` (`INTEGER_FUNCTIONS`, `_SYS.bint`), and the
 lists `FactorInteger`, `PrimeFactors`, `Divisors` and `IntegerDigits`
 (`INTEGER_LISTS`, `_SYS.blist`). Where the interpreter leaves the call
@@ -4513,18 +4513,19 @@ under a flag that the maker declares:
 ```
 
 Nothing moves out of an arm or a loop. Code that counts `Loop` passes keeps
-nothing (`iterationBudget`), since a kept part would not count its passes again. The user functions are printed inside the maker, because they can hold
-groups. In the `bigint` mode the first failure decides the value, so no fixed
+nothing (`iterationBudget`), since a kept part would not count its passes again.
+The user functions are printed inside the maker, because they can hold groups.
+In the `bigint` mode the first failure decides the value, so no fixed
 instruction goes before another one that can fail. A list of a group is not
 updated in place by a later loop, which would change it for the next call.
 
 Three passes read `fixedInstructions()` when the program has sampled inputs:
 `fuseLoops` does not fuse a fixed loop with one that is not, and `forward` and
 `filters` do not move a fixed list into a loop that is not fixed and that reads
-all of it (`keptLists()`). They move any other one as they do without the option:
-a list read at one index, or by a loop that can stop, and one whose elements can
-fail, so `prepare()` builds no element that can fail and that `run()` does not
-read. Without the option, no pass and no text changes.
+all of it (`keptLists()`). They move any other one as they do without the
+option: a list read at one index, or by a loop that can stop, and one whose
+elements can fail, so `prepare()` builds no element that can fail and that
+`run()` does not read. Without the option, no pass and no text changes.
 
 `sampled-calls.ts` has the calls: the inputs of `prepare()` are checked and
 converted once, and the sampled ones at each call. A batch takes a new function
@@ -5002,22 +5003,22 @@ stays on the real lane, as it does in place, so `(F(t), t)` is a point on GLSL
 `f(u)` with `f(t: real) = sqrt(1 + t)` compiles on `interval-js`, which has no
 complex lane (CE-3760). A result declared `complex` is a complex. The result is
 a scalar, or a point (a tuple of real or integer numbers, or of complex numbers
-when it has no stated type,
-`Function(Block(PointList(x, y)), x, y)`), and the result of a call is then a
-tuple; a result that is a tuple of such elements or of real or integer scalars
-(`tuple<unknown, unknown>`, `tuple<number, unknown>`, `tuple<any, any>`) takes a
-point body of that length. With an unconstrained result (no result declaration,
-`any`, `unknown` or `value`), the lowered body can also settle a list under the
-same conditions as `list<unknown>` below. So can a union of shapes whose list
-arm admits the list (`list<list<any> | number | tuple> | number | tuple`, the
-result of a function of a point or a list of points, at a call that binds a list
-of points; CE-3032), and a `broadcastable<T>` where a list of `T` or `T` itself
-admits it (CE-3414): a flat list of numbers or booleans, or a list of points. A
-result declared `number` still excludes a list. A result declared `tensor` has
-no stated rank. A flat numeric list in the lowered body settles the rank and the
-lane, as in `G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The
-declaration alone does not settle a recursive call or an input. A result that is
-a list of elements of no stated type (`list<unknown>`, `list<unknown^3>`,
+when it has no stated type, `Function(Block(PointList(x, y)), x, y)`), and the
+result of a call is then a tuple; a result that is a tuple of such elements or
+of real or integer scalars (`tuple<unknown, unknown>`, `tuple<number, unknown>`,
+`tuple<any, any>`) takes a point body of that length. With an unconstrained
+result (no result declaration, `any`, `unknown` or `value`), the lowered body
+can also settle a list under the same conditions as `list<unknown>` below. So
+can a union of shapes whose list arm admits the list
+(`list<list<any> | number | tuple> | number | tuple`, the result of a function
+of a point or a list of points, at a call that binds a list of points; CE-3032),
+and a `broadcastable<T>` where a list of `T` or `T` itself admits it (CE-3414):
+a flat list of numbers or booleans, or a list of points. A result declared
+`number` still excludes a list. A result declared `tensor` has no stated rank. A
+flat numeric list in the lowered body settles the rank and the lane, as in
+`G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The declaration alone does
+not settle a recursive call or an input. A result that is a list of elements of
+no stated type (`list<unknown>`, `list<unknown^3>`,
 `list<tuple<unknown, unknown>^9>`, as the engine infers it for parameters of no
 stated type: `v(a, b) := [a, b]`) is the shape of the body, lowered with the
 parameter types of the first call: a flat list of numbers or booleans, or a list

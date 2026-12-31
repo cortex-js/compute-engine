@@ -9,9 +9,7 @@ import type {
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 import { hasWrittenLimitVariable } from './named-variable.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
-import {
-  isImplicitVariableCandidate,
-} from './implicit-variable-rule.js';
+import { isImplicitVariableCandidate } from './implicit-variable-rule.js';
 import {
   functionLiteralParameterName,
   functionLiteralParameterNames,
@@ -1340,9 +1338,7 @@ function parametersNoLimitNames(
  * `implicitFormulaVariables()` reads them, or `undefined` when there is
  * none.
  */
-function implicitIntegralNames(
-  expr: Expression
-):
+function implicitIntegralNames(expr: Expression):
   | {
       names: string[];
       limits: (

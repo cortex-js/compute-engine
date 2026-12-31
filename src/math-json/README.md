@@ -7,7 +7,8 @@
 | `e^{\imaginaryI \pi }+1=0` | `["Eq", ["Power", "E", ["Add", ["Multiply", "Pi", "ImaginaryI"], 1]], 0]` |
 | `\sin^{-1}\prime(x)`       | `[["Derivative", ["InverseFunction", "Sin"]], "x"]`                       |
 
-Reference documentation and guides at [epsil.dev/math-json](https://epsil.dev/math-json/).
+Reference documentation and guides at
+[epsil.dev/math-json](https://epsil.dev/math-json/).
 
 ## Using the LaTeX Parser/Serializer
 

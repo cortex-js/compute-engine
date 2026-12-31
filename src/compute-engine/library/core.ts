@@ -89,9 +89,7 @@ import {
   expectsCharacterNotString,
   inferNumericArgs,
 } from '../boxed-expression/validate.js';
-import {
-  isLibraryDefinition,
-} from '../boxed-expression/implicit-variable-rule.js';
+import { isLibraryDefinition } from '../boxed-expression/implicit-variable-rule.js';
 import {
   collectTuplePattern,
   tuplePatternCellRoots,
@@ -1447,8 +1445,12 @@ function pipeStageWithImplicitTopic(
       : undefined;
   const arms = member?.signatures ?? signatureArms(opDef?.signature.type);
   if (arms === undefined) return undefined;
-  const bounds = (name === 'Table' || name === 'Integrate') &&
-    holdsOnlyBounds(name, written.map((x) => describe(x)));
+  const bounds =
+    (name === 'Table' || name === 'Integrate') &&
+    holdsOnlyBounds(
+      name,
+      written.map((x) => describe(x))
+    );
   if (!bounds && !implicitTopicArityFits(arms, written.length))
     return undefined;
   const at =
@@ -1559,15 +1561,18 @@ function holdsOnlyBounds(
   args: ReadonlyArray<OperandDescriptor>
 ): boolean {
   if (head === 'Table')
-    return args.length > 0 && args.every((arg) => {
-      const spec = arg.structureOf?.();
-      return (
-        spec?.kind === 'tuple' &&
-        spec.arity >= 2 &&
-        spec.arity <= 4 &&
-        spec.elements[0].structureOf?.()?.kind === 'symbol'
-      );
-    });
+    return (
+      args.length > 0 &&
+      args.every((arg) => {
+        const spec = arg.structureOf?.();
+        return (
+          spec?.kind === 'tuple' &&
+          spec.arity >= 2 &&
+          spec.arity <= 4 &&
+          spec.elements[0].structureOf?.()?.kind === 'symbol'
+        );
+      })
+    );
   if (head !== 'Integrate') return false;
   const st = args[0]?.structureOf?.();
   if (st?.kind === 'number') return true;
@@ -6612,8 +6617,8 @@ function readsVariable(
     if (isValueDef(def))
       return !def.value.isConstant || uninitialized.has(def.value);
     return (
-      (def as { _declaredByStatement?: boolean })._declaredByStatement === true ||
-      operatorReadsVariable(ce, def.operator, true)
+      (def as { _declaredByStatement?: boolean })._declaredByStatement ===
+        true || operatorReadsVariable(ce, def.operator, true)
     );
   };
   if (isSymbol(expr)) return isVariable(expr.symbol);
@@ -13341,8 +13346,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // a call with one argument is not valid (`arity.min > 1`): otherwise
         // the tuple is one argument, as for `Apply` (a callee declared
         // `(tuple<real, real>, real?) -> real` receives the point `(1, 2)`).
-        const point =
-          upper === undefined ? valueOf(lower) : undefined;
+        const point = upper === undefined ? valueOf(lower) : undefined;
         if (
           point !== undefined &&
           arity !== undefined &&

@@ -4399,9 +4399,10 @@ function evaluateWhich(
             evaluated,
             ...args
               .slice(i + 1)
-              .map((x, k) =>
-                (k % 2 === 0 ? evaluatedArms[k / 2] : undefined) ??
-                bindDeferredReads(x)
+              .map(
+                (x, k) =>
+                  (k % 2 === 0 ? evaluatedArms[k / 2] : undefined) ??
+                  bindDeferredReads(x)
               ),
           ]);
       }

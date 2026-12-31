@@ -333,7 +333,6 @@ export class EngineBoxingState<Scope extends object> {
     if (!this._rootActive || !this._isPersistentScope) return undefined;
     return this._isPersistentScope(scope);
   }
-
 }
 
 /** Undo all the writes of the root construction in each journaled

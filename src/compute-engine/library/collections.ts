@@ -18241,7 +18241,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // `list<unknown>`. Before, the declared result of the callback typed
       // the cells (`list<number>`, `list<value>`). (CE-452)
       const resultType =
-        mappingLiteralElementTypeD(ops[0], ops.slice(1), engine, derive, true) ??
+        mappingLiteralElementTypeD(
+          ops[0],
+          ops.slice(1),
+          engine,
+          derive,
+          true
+        ) ??
         bareOperatorElementTypeD(ops[0], ops.slice(1), engine, derive, true) ??
         broadcastingCallbackElementTypeD(
           ops[0],

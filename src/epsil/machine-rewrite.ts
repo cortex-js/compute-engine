@@ -439,7 +439,11 @@ export function rewriteEmitter(
     if (h === 'NIntegrate' && args.length === 2 && op(b) === 'Tuple') {
       const [variable, ...bounds] = operands(b);
       if (bounds.length !== 2) return fail(b);
-      return run(h, read(a), raw('Tuple', [data(variable), ...bounds.map(read)]));
+      return run(
+        h,
+        read(a),
+        raw('Tuple', [data(variable), ...bounds.map(read)])
+      );
     }
     if (h === 'Evaluate') return read(a);
     if (h === 'MatchesType' && op(b) === 'TypeFrom')

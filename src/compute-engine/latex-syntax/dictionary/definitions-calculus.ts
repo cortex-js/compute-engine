@@ -1819,7 +1819,8 @@ function isIntegralOfFunction(expr: MathJsonExpression): boolean {
   if (operator(expr) !== 'Integrate') return false;
   const [f, ...bounds] = operands(expr);
   // An invalid callback keeps its bounds and diagnostic in the call.
-  if (bounds.length === 0) return operator(f) === 'Function' || operator(f) === 'Error';
+  if (bounds.length === 0)
+    return operator(f) === 'Function' || operator(f) === 'Error';
   // `Integrate(z, x, y)` with three names is the double integral of `z`.
   if (operator(f) !== 'Function' && bounds.every((x) => symbol(x) !== null))
     return false;

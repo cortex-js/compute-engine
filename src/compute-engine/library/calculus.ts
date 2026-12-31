@@ -80,9 +80,7 @@ import {
   isFreeName,
   resolvedValueDefinition,
 } from '../boxed-expression/type-guards.js';
-import {
-  functionLiteralParameterName,
-} from '../boxed-expression/function-literal.js';
+import { functionLiteralParameterName } from '../boxed-expression/function-literal.js';
 import { errorValueWhere } from '../boxed-expression/error-value.js';
 import { isPureComputedEffects } from '../../common/type/effects.js';
 import {
@@ -4232,10 +4230,7 @@ volumes
           const f = callbackOperand(ops[0], true);
           if (isFunction(f, 'Function'))
             recordScalarBinderParameters(f, ops[0]);
-          return ce._fn('Integrate', [
-            f,
-            ...bounds.map((x) => x.canonical),
-          ]);
+          return ce._fn('Integrate', [f, ...bounds.map((x) => x.canonical)]);
         };
         if (ops.length === 1 || isFunctionForm('Integrate', ops))
           return ofFunction(ops.slice(1));
@@ -4367,8 +4362,7 @@ volumes
       examples: ['NIntegrate(x => Exp(-x^2), 0, 1)'],
       parameters: [
         {
-          description:
-            'The integrand, given as a function value.',
+          description: 'The integrand, given as a function value.',
           sample: 'x => x^2',
         },
         {
@@ -4840,8 +4834,7 @@ volumes
       // variable and the slot `direction` the point.
       parameters: [
         {
-          description:
-            'A function, or a formula with an explicit variable.',
+          description: 'A function, or a formula with an explicit variable.',
           sample: 'x => sin(x) / x',
         },
         {
@@ -5070,7 +5063,10 @@ volumes
         'NLimit(f, a) is the limit of a function at a, as in NLimit(x => x^2, 3).',
         'NLimit(e, x, a) names the variable of the expression e.',
       ],
-      examples: ['NLimit(x => (1 + 1/x)^x, Infinity)', 'NLimit(x => Abs(x)/x, 0, -1)'],
+      examples: [
+        'NLimit(x => (1 + 1/x)^x, Infinity)',
+        'NLimit(x => Abs(x)/x, 0, -1)',
+      ],
       complexity: 5000,
 
       lazy: true,
