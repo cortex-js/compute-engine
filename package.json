@@ -53,7 +53,7 @@
   },
   "name": "@cortex-js/compute-engine",
   "description": "Symbolic computing and numeric evaluations for JavaScript and Node.js",
-  "homepage": "https://cortexjs.io/compute-engine/",
+  "homepage": "https://epsil.dev/compute-engine/",
   "repository": {
     "type": "git",
     "url": "https://github.com/cortex-js/compute-engine.git"

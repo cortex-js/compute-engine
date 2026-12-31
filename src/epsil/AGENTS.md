@@ -7,7 +7,7 @@ Pointers only. The rules are in the root `AGENTS.md`.
   `docs/EFFECTS-MODEL.md`.
 - Open Epsil work: `docs/epsil/ROADMAP.md`; the maintainer index is
   `docs/epsil/README.md`.
-- `src/epsil/docs/` is the public language documentation. The cortexjs.io site
+- `src/epsil/docs/` is the public language documentation. The Epsil site
   copies it, so edit a page here, never in `~/dev/cortexjs.io/docs/epsil/`. Run
   each example a page shows against the current source before you write its
   result.

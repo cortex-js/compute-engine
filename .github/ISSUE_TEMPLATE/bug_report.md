@@ -17,7 +17,7 @@ assignees: ''
 
 >  Do not include screenshots of code, error messages or LaTeX.
 
->  If the issue is related to the documentation on cortexjs.io or the behavior of cortexjs.io, please report it here: https://github.com/cortex-js/cortexjs.io/issues
+>  Report issues with the [Epsil documentation site](https://epsil.dev/) in the [website issue tracker](https://github.com/cortex-js/cortexjs.io/issues).
 
 ## Description
 
@@ -42,8 +42,8 @@ assignees: ''
 
 > Is this a regression: did it use to work in a previous version?
 
-**Compute Engine version**  _If using the cortexjs.io site, the version is displayed
-at the bottom of the page. If using the library, the version is available as 
-`window[Symbol.for('io.cortexjs.compute-engine')].version` in the browser or by importing 
+**Compute Engine version**  _If using the [online demo](https://epsil.dev/compute-engine/demo/),
+include the version if shown. If using the library, the version is available as
+`window[Symbol.for('io.cortexjs.compute-engine')].version` in the browser or by importing
 `version` from the library._
 

@@ -473,16 +473,12 @@ production build.
 
 ### Names that published versions point to
 
-Every published version of `@cortex-js/compute-engine` contains these URLs in
-its `package.json`, and a published version cannot be changed:
-
-- `homepage`: `https://cortexjs.io/compute-engine/`
+- `homepage`: `https://epsil.dev/compute-engine/`
 - `repository`: `https://github.com/cortex-js/compute-engine.git`
 - `bugs`: `https://github.com/cortex-js/compute-engine/issues/`
 
-Keep the GitHub organization `cortex-js` and the domain `cortexjs.io` registered
-permanently, also after a rename or a move of the project. GitHub redirects a
-moved repository only while its old name is not taken. If the organization is
-released, anyone can register it and receive the repository URL of every
-published version. If the domain moves, keep its redirect path-preserving
-(`cortexjs.io/compute-engine/` must reach the documentation).
+Published versions retain the URLs they shipped with. Keep the GitHub
+organization `cortex-js` and the current and former documentation domains
+registered permanently. GitHub redirects a moved repository only while its old
+name is available. Keep redirect paths for former documentation domains so
+links from published versions still reach the corresponding pages.

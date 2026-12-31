@@ -42,8 +42,9 @@ See [CODING-STYLEGUIDE.md](CODING-STYLEGUIDE.md) for formatting, TypeScript,
 module boundaries, tests, and comments. It is the shared reference for
 contributors and coding agents.
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the codebase and language models.
+
 ## Building and validation
 
-See [BUILD.md](BUILD.md) for setup, staged Prettier formatting, command
-responsibilities, validation frequency, and npm release preparation. It is the
-single command reference for contributors and agents.
+See [BUILD.md](BUILD.md) for setup, formatting, validation, and npm releases.
+The [test layout](test/compute-engine/README.md) shows where to add tests.

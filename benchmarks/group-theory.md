@@ -3,7 +3,7 @@
 This record connects the native group kernels, their resource bounds, and the
 workloads used to measure them. It is a developer capability ledger, not a claim
 of complete GAP compatibility. The
-[operator reference](https://cortexjs.io/compute-engine/reference/group-theory/)
+[operator reference](https://epsil.dev/compute-engine/reference/group-theory/)
 documents the public interface.
 
 ## Integration and representation contracts

@@ -7,7 +7,7 @@ mathematical expressions, published as
 
 It is the high-level map of the codebase, intended for contributors and
 maintainers. For the public API and usage guides, see [`README.md`](./README.md)
-and [cortexjs.io/compute-engine](https://cortexjs.io/compute-engine/). Internal
+and [epsil.dev/compute-engine](https://epsil.dev/compute-engine/). Internal
 architecture history is summarized in
 [`docs/STATUS_REPORT.md`](./docs/STATUS_REPORT.md).
 
@@ -795,7 +795,7 @@ domain files (`definitions-arithmetic.ts`, `definitions-algebra.ts`,
 `symbol`, `function`, `infix`, `prefix`, `postfix`, `matchfix`, or `environment`
 entries with precedence. A **lenient** (non-strict) mode accepts ASCIIMath-style
 input such as bare `sin(x)` and `x^(2)`; see the public
-[LaTeX syntax guide](https://cortexjs.io/compute-engine/guides/latex-syntax/#other-parsing-options).
+[LaTeX syntax guide](https://epsil.dev/compute-engine/guides/latex-syntax/#other-parsing-options).
 
 `LatexSyntax` is an **injectable dependency** of `ComputeEngine`, not a static
 import. The full package entry wires it in via a factory so `ce.parse()` works

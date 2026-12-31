@@ -12,7 +12,7 @@
     "cas",
     "compute engine"
   ],
-  "homepage": "https://cortexjs.io/epsil/",
+  "homepage": "https://epsil.dev/",
   "repository": {
     "type": "git",
     "url": "https://github.com/cortex-js/compute-engine.git",

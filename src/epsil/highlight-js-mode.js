@@ -2,7 +2,7 @@
 Language: Epsil
 Description: The Epsil language is a technical computing programming language
 Authors: Arno Gourdol <arno@arno.org>
-Website: https://www.cortexjs.io
+Website: https://epsil.dev/
 Category: scientific
 
 Grammar validation

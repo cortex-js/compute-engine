@@ -2,123 +2,64 @@
     <img alt="Compute Engine. A calculation on graph paper expands 3(x + 2) + 2x to 3x + 6 + 2x and simplifies it to 5x + 6." src="assets/compute-engine.jpg?raw=true"/>
 </div>
 
-<h3><strong>Compute Engine</strong></h3>
-<h1>Symbolic manipulation and numeric evaluation of MathJSON expressions</h1>
+# Compute Engine
 
-[MathJSON](https://epsil.dev/math-json/) is a lightweight mathematical
-notation interchange format based on JSON.
+The Compute Engine is a JavaScript and TypeScript library for symbolic math and
+numeric evaluation. It parses LaTeX into [MathJSON](https://epsil.dev/math-json/),
+a JSON format for mathematical notation, and serializes expressions to LaTeX or
+MathASCII.
 
-The Compute Engine can parse LaTeX to MathJSON, serialize MathJSON to
-LaTeX or MathASCII, format, simplify and evaluate MathJSON expressions.
+The engine also runs [Epsil](#epsil-language-and-tools), an experimental language
+for scientific computing. Use Epsil from JavaScript, the command line, or an AI
+assistant connected through MCP.
 
-Reference documentation and guides at
-[cortexjs.io/compute-engine](https://cortexjs.io/compute-engine/).
+[Graph Paper](https://graph-paper.io/) uses the Compute Engine to evaluate
+notebook calculations and compile expressions for interactive plots.
 
-[![](https://dcbadge.vercel.app/api/server/yhmvVeJ4Hd)](https://discord.gg/yhmvVeJ4Hd)
+[Compute Engine documentation](https://epsil.dev/compute-engine/) ·
+[Epsil language guide](https://epsil.dev/)
 
 ## Installation
 
 ```bash
-$ npm install --save @cortex-js/compute-engine
+npm install @cortex-js/compute-engine
 ```
 
 ## Quick Start
 
-### Basic Parsing and Evaluation
-
-No setup required:
-
 ```js
-import { simplify, evaluate, N, assign } from "@cortex-js/compute-engine";
+import { parse, simplify, evaluate, N } from "@cortex-js/compute-engine";
+
+console.log(JSON.stringify(parse("x + 1").json));
+// ["Add","x",1]
 
 simplify("x + x + 1").print();
-// ➔ 2x + 1
+// 2x + 1
 
-evaluate("2^{11} - 1").print();
-// ➔ 2047
+evaluate("\\frac{1}{3} + \\frac{1}{6}").print();
+// 1/2
 
 N("\\sqrt{2}").print();
-// ➔ 1.414213562...
-
-assign("x", 3);
-evaluate("x + 2").print();
-// ➔ 5
+// 1.4142135623730950488
 ```
 
 These functions use a shared `ComputeEngine` instance created on first use. Use
 `getDefaultEngine()` to configure it, or create your own instance for isolated
 configurations.
 
-### Working with Numbers (Type-Safe)
+## More JavaScript Examples
 
-Use type guards to safely access specialized properties:
-
-```js
-import { evaluate, isNumber } from "@cortex-js/compute-engine";
-
-const expr = evaluate("\\frac{5}{2}");
-
-if (isNumber(expr)) {
-  console.log(expr.numericValue);  // 2.5 (type-safe access)
-  console.log(expr.isInteger);     // false
-}
-```
-
-### Working with Symbols
+### Expanding and Substituting
 
 ```js
-import { parse, isSymbol, sym } from "@cortex-js/compute-engine";
+import { parse, expand } from "@cortex-js/compute-engine";
 
-const expr = parse("x + 1");
-
-// Check if expression is a specific symbol
-if (sym(expr) === "x") {
-  console.log("This is the variable x");
-}
-
-// Or use full type guard for more access
-const variable = parse("y");
-if (isSymbol(variable)) {
-  console.log(variable.symbol);  // "y"
-}
-```
-
-### Working with Functions
-
-```js
-import { parse, isFunction } from "@cortex-js/compute-engine";
-
-const expr = parse("2x + 3y");
-
-// Access function structure safely
-if (isFunction(expr)) {
-  console.log(expr.operator);    // "Add"
-  console.log(expr.ops.length);  // 2
-
-  // Iterate over operands
-  for (const op of expr.ops) {
-    console.log(op.toString());
-  }
-}
-```
-
-### Simplification and Manipulation
-
-```js
-import { parse, simplify, expand } from "@cortex-js/compute-engine";
-
-// Simplify expressions
-simplify("x + x").print();
-// ➔ 2x
-
-// Expand from LaTeX or Expression
 expand("(x + 1)^2").print();
-// ➔ x^2 + 2x + 1
+// x^2 + 2x + 1
 
-// Substitute values
 const expr = parse("x^2 + 2x + 1");
 expr.subs({ x: 3 }).evaluate().print();
-// ➔ 16
+// 16
 ```
 
 ### Solving Equations
@@ -126,24 +67,44 @@ expr.subs({ x: 3 }).evaluate().print();
 ```js
 import { solve, parse } from "@cortex-js/compute-engine";
 
-// Solve from LaTeX
-solve("x^2 - 5x + 6 = 0", "x");
-// ➔ [2, 3]
+const roots = solve("x^2 - 5x + 6 = 0", "x");
+console.log(roots?.map((root) => root.re).sort((a, b) => a - b));
+// [ 2, 3 ]
 
-// Solve a linear system
 const system = parse("\\begin{cases}x+y=5\\\\x-y=1\\end{cases}");
 const solution = system.solve(["x", "y"]);
-
-console.log(solution.x.json);  // 3
-console.log(solution.y.json);  // 2
+console.log(solution.x.json, solution.y.json);
+// 3 2
 ```
 
-### Epsil Language (Experimental)
+### Inspecting Expressions
 
-Epsil is a text-syntax programming language for scientific computing whose
-intermediate representation is MathJSON, evaluated by the Compute Engine. It
-ships as a separate, **experimental** entry point (syntax and semantics may
-change between releases):
+Use type guards such as `isNumber()`, `isSymbol()`, and `isFunction()` before
+accessing specialized properties. Use `sym()` to check a symbol’s name directly.
+
+```js
+import { parse, isNumber, isFunction, sym } from "@cortex-js/compute-engine";
+
+const fraction = parse("\\frac{5}{2}");
+if (isNumber(fraction)) {
+  console.log(fraction.toString(), fraction.isInteger);
+  // 5/2 false
+}
+
+console.log(sym(parse("x")) === "x");
+// true
+
+const sum = parse("2x + 3y");
+if (isFunction(sum)) {
+  console.log(sum.operator, sum.ops.map((term) => term.toString()));
+  // Add [ '2x', '3y' ]
+}
+```
+
+## Epsil Language and Tools
+
+Epsil translates programs into MathJSON for the Compute Engine to evaluate. From
+JavaScript, import `executeEpsil()` from `@cortex-js/compute-engine/epsil`.
 
 ```js
 import { ComputeEngine, executeEpsil } from "@cortex-js/compute-engine/epsil";
@@ -153,12 +114,11 @@ const { value } = executeEpsil(ce, `
   let x = 1/2
   if (x < 1) { x + 1 } else { 0 }
 `);
-// value.toString() ➔ "3/2"
+console.log(value.toString());
+// 3/2
 ```
 
-See the [Epsil language documentation](https://cortexjs.io/epsil/).
-
-#### Epsil CLI and REPL
+### CLI and REPL
 
 The package also installs an `epsil` command:
 
@@ -178,56 +138,38 @@ The interactive session preserves declarations between inputs and supports
 persistent history, multiline input, `.load`, `.clear`, `.ast`, and `.time`. Run
 `epsil --help` for output formats and execution-limit options.
 
-#### MCP Server for AI Assistants
+### MCP Server for AI Assistants
 
 The `epsil` command includes a
-[Model Context Protocol](https://modelcontextprotocol.io) server, so an AI
-assistant can evaluate Epsil programs — exact arithmetic and symbolic
-computation as a tool call. For example, with Claude Code:
+[Model Context Protocol](https://modelcontextprotocol.io) server. It gives AI
+assistants tools to evaluate, check, parse, and serialize math expressions, along
+with library documentation and tested examples. Use the `claude` CLI to add it
+to Claude Code.
 
 ```sh
 claude mcp add epsil -- npx -y @cortex-js/compute-engine mcp
 ```
 
-The server exposes `evaluate`, `check`, `doc`, `parse`, and `serialize` tools,
-and serves machine-verified cards so the assistant can learn Epsil, and the
-Compute Engine JavaScript API, on its own. It also has a native Streamable HTTP transport for ChatGPT and other
-URL-based clients:
+For URL-based clients, start the server with Streamable HTTP.
 
 ```sh
 npx -y @cortex-js/compute-engine mcp --transport streamable-http
 ```
 
-See the [MCP server guide](https://cortexjs.io/epsil/mcp/) for ChatGPT setup
-and HTTPS deployment options.
+See the [MCP server guide](https://epsil.dev/mcp/) for ChatGPT setup and
+HTTPS deployment options.
 
-**💡 Best Practices:**
+## Contributing
 
-- Always use type guards (`isNumber`, `isSymbol`, `isFunction`) before accessing
-  specialized properties
-- Use the `sym()` helper for quick symbol name checks
-
-**📚 Learn More:**
-[Full documentation and guides](https://cortexjs.io/compute-engine/)
-
-## FAQ
-
-**Q** How do I build the project?
-
-[Build](BUILD.md) instructions
-
-See the [test layout](test/compute-engine/README.md) for where to add a test.
-
-**Q** How is the project structured?
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for an overview of the codebase.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for reporting issues, building and testing,
+and submitting changes.
 
 ## Related Projects
 
 <dl>
   <dt><a href="https://epsil.dev/math-json/">MathJSON</a></dt>
   <dd>A lightweight mathematical notation interchange format</dd>  
-  <dt><a href="https://cortexjs.io/mathlive">MathLive</a> (on <a href="https://github.com/arnog/mathlive">GitHub</a>)</dt>
+  <dt><a href="https://mathlive.io/mathfield/">MathLive</a> (on <a href="https://github.com/arnog/mathlive">GitHub</a>)</dt>
   <dd>A Web Component for math input.</dd>  
 </dl>
 
@@ -235,7 +177,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for an overview of the codebase.
 
 - <span style='font-size:1.5em'>🌟</span> Star the GitHub repo (it really helps)
 - <span style='font-size:1.5em'>💬</span> Ask questions and give feedback on our
-  [Discussion Forum](https://cortexjs.io/forum/)
+  [Discord server](https://discord.gg/yhmvVeJ4Hd)
 - <span style='font-size:1.5em'>📨</span> Drop a line to arno@arno.org
 
 ## License

@@ -510,9 +510,7 @@ export const BLOCK_DEFINITION: OperatorDefinition = {
     'IMPORTANT — consumers translating *simultaneous* action tuples (e.g. ' +
     'Desmos `(a → 1, b → a + 1)` where `b` reads the *pre-action* `a`) must ' +
     'rewrite to a snapshot-then-commit Block: bind each RHS to a fresh temp ' +
-    'first, then assign the temps to the LHS symbols. See ' +
-    'https://cortexjs.io/compute-engine/reference/control-structures/ for the ' +
-    'canonical recipe.',
+    'first, then assign the temps to the LHS symbols.',
   lazy: true,
   // Every operand is a statement: an assignment there is valid. The
   // statements are canonicalized by `canonicalBlock()`, where a first
