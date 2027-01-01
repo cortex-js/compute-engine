@@ -660,13 +660,8 @@ checkNear(
 // ---------------------------------------------------------------------------
 
 /// `n` exponential draws of the library generator, in order.
-// workaround: a loop, not the comprehension `[… for k in 1..n]`, which is
-// lazy and would draw after the seed frame of `withRandomSeed` has ended
-// (reference/core.md, withRandomSeed).
-function exponentialDraws(rate: real, n: integer) random state -> list<real> {
-  let xs = arrayFrom(repeat(0, n), "real")
-  for k in 1..n { xs[k] = -ln(1 - random()) / rate }
-  listFrom(xs)
+function exponentialDraws(rate: real, n: integer) random -> list<real> {
+  [-ln(1 - random()) / rate for k in 1..n]
 }
 
 /// A queue with exponential interarrival and service times: the

@@ -185,29 +185,27 @@ function splineMoments(xs: list, ys: list, bc: boundary) -> list {
 /// intervals extend outward).
 intervalOf(xs: list, t) = max(1, min(length(xs) - 1, count(xs, v => v <= t)))
 
-/// The spline and its derivative, as two closures over the moments.
-// workaround (CE-3148): a function literal cannot have a default value (`derivative = 0`)
+/// The spline, or its first derivative with `derivative = 1`, as a closure over
+/// the moments (the argument `nu` of scipy's CubicSpline).
 function cubicSpline(xs: list, ys: list, bc: boundary) {
   let M = splineMoments(xs, ys, bc)
-  let value = t => {
+  (t, derivative = 0) => {
     let k = intervalOf(xs, t)
     let h = xs[k + 1] - xs[k]
     let a = xs[k + 1] - t
     let b = t - xs[k]
-    M[k] * a^3 / (6 * h)
-      + M[k + 1] * b^3 / (6 * h)
-      + (ys[k] - M[k] * h^2 / 6) * a / h
-      + (ys[k + 1] - M[k + 1] * h^2 / 6) * b / h
+    if derivative == 0 {
+      M[k] * a^3 / (6 * h)
+        + M[k + 1] * b^3 / (6 * h)
+        + (ys[k] - M[k] * h^2 / 6) * a / h
+        + (ys[k + 1] - M[k + 1] * h^2 / 6) * b / h
+    } else {
+      -M[k] * a^2 / (2 * h)
+        + M[k + 1] * b^2 / (2 * h)
+        + (ys[k + 1] - ys[k]) / h
+        - (M[k + 1] - M[k]) * h / 6
+    }
   }
-  let slope = t => {
-    let k = intervalOf(xs, t)
-    let h = xs[k + 1] - xs[k]
-    -M[k] * (xs[k + 1] - t)^2 / (2 * h)
-      + M[k + 1] * (t - xs[k])^2 / (2 * h)
-      + (ys[k + 1] - ys[k]) / h
-      - (M[k + 1] - M[k]) * h / 6
-  }
-  {value, slope}
 }
 
 let sx = [0, 1, 2, 3, 4]
@@ -222,23 +220,19 @@ checkApprox("natural spline moments", splineMoments(sx, sy, natural()), [
   -30 / 7,
   0,
 ])
-checkApprox("natural s(3/2)", nat.value(3 / 2), 25 / 56)
-checkApprox("natural s(2.7)", nat.value(27 / 10), 721 / 1000)
-checkApprox("natural s'(1/2)", nat.slope(1 / 2), 33 / 28)
-check("natural interpolates", map(nat.value, sx), sy)
+checkApprox("natural s(3/2)", nat(3 / 2), 25 / 56)
+checkApprox("natural s(2.7)", nat(27 / 10), 721 / 1000)
+checkApprox("natural s'(1/2)", nat(1 / 2, 1), 33 / 28)
+check("natural interpolates", map(nat, sx), sy)
 // scipy CubicSpline(bc_type=((1, 1.0), (1, -1.0))): 0.46875, 0.96
 let cl = cubicSpline(sx, sy, clamped(1, -1))
-checkApprox("clamped s(3/2)", cl.value(3 / 2), 15 / 32)
-checkApprox("clamped s(3.2)", cl.value(16 / 5), 24 / 25)
-checkApprox("clamped end slopes", (cl.slope(0), cl.slope(4)), (1, -1))
+checkApprox("clamped s(3/2)", cl(3 / 2), 15 / 32)
+checkApprox("clamped s(3.2)", cl(16 / 5), 24 / 25)
+checkApprox("clamped end slopes", (cl(0, 1), cl(4, 1)), (1, -1))
 // A cubic spline reproduces a cubic when clamped with its true slopes.
 let cube = t => t^3 - 2t
 let clCube = cubicSpline(sx, cube(sx), clamped(-2, 46))
-checkApprox(
-  "clamped spline reproduces a cubic",
-  clCube.value(5 / 2),
-  cube(5 / 2),
-)
+checkApprox("clamped spline reproduces a cubic", clCube(5 / 2), cube(5 / 2))
 
 // ---------------------------------------------------------------------------
 // 3. PCHIP: monotone piecewise cubic Hermite (Fritsch–Carlson)

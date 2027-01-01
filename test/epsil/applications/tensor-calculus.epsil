@@ -67,8 +67,7 @@ function checkVanishes(
   samples: list,
   tol = 1e-12,
 ) any {
-  let worst =
-    max([abs(N(replaceAll(evaluate(difference), rules))) for rules in samples])
+  let worst = max([abs(N(replaceAll(difference, rules))) for rules in samples])
   if isTrue(worst <= tol) {
     passed = passed + 1
   } else {
@@ -417,8 +416,8 @@ function riemann(G: list, xs: list<symbol>) -> list {
       [
         [
           simplify(
-            D(evaluate(G[i][j][l]), evaluate(xs[k]))
-              - D(evaluate(G[i][j][k]), evaluate(xs[l]))
+            D(G[i][j][l], evaluate(xs[k]))
+              - D(G[i][j][k], evaluate(xs[l]))
               + sum(
                 G[i][k][h] * G[h][j][l] - G[i][l][h] * G[h][j][k],
                 (h, 1, n),
@@ -446,8 +445,7 @@ function ricciComponent(G: list, xs: list<symbol>, j: integer, l: integer) {
   let n = length(xs)
   simplify(
     sum(
-      D(evaluate(G[i][j][l]), evaluate(xs[i]))
-        - D(evaluate(G[i][j][i]), evaluate(xs[l])),
+      D(G[i][j][l], evaluate(xs[i])) - D(G[i][j][i], evaluate(xs[l])),
       (i, 1, n),
     )
       + sum(
@@ -630,10 +628,9 @@ areaElement(g: matrix) = simplify(sqrt(determinant(g)))
 /// K = -(d_u(G_u / w) + d_v(E_v / w)) / (2w), with w = sqrt(EG).
 function orthogonalCurvature(g: matrix, xs: list<symbol>, w) {
   let (p, q) = (xs[1], xs[2])
-  let Gu = D(evaluate(g[2][2]), evaluate(p))
-  let Ev = D(evaluate(g[1][1]), evaluate(q))
-  let K = -(D(evaluate(Gu / w), evaluate(p)) + D(evaluate(Ev / w), evaluate(q)))
-    / (2w)
+  let Gu = D(g[2][2], evaluate(p))
+  let Ev = D(g[1][1], evaluate(q))
+  let K = -(D(Gu / w, evaluate(p)) + D(Ev / w, evaluate(q))) / (2w)
   simplify(K)
 }
 
@@ -676,10 +673,8 @@ check(
 let curvatureDensity = simplify(torusK * torusArea)
 let gaussBonnetTorus = integrate(curvatureDensity, (u, -pi, pi), (v, 0, 2pi))
 check("Gauss-Bonnet for the torus", gaussBonnetTorus, 0)
-// `evaluate`: in the integrand of `integrate`, the names of stored values
-// stay symbols.
 let gaussBonnetSphere =
-  integrate(evaluate(R^-2 * areaElement(sphere)), (theta, 0, pi), (phi, 0, 2pi))
+  integrate(R^-2 * areaElement(sphere), (theta, 0, pi), (phi, 0, 2pi))
 check("Gauss-Bonnet for the sphere", gaussBonnetSphere, 4pi)
 
 // ---------------------------------------------------------------------------
@@ -721,7 +716,7 @@ check(
   [],
 )
 // Far from the mass the connection vanishes: the spacetime is flat there.
-let radialPull = evaluate(schwarzschildGamma[2][1][1])
+let radialPull = schwarzschildGamma[2][1][1]
 check("Gamma^r_tt far away", limit(radialPull, r, oo), 0)
 // r^2 Gamma^r_tt tends to m: the Newtonian acceleration m / r^2.
 let newtonian = together(r^2 * radialPull)
@@ -734,14 +729,6 @@ check("Newtonian limit", limit(newtonian, r, oo), m)
 // the diagonal is computed, to keep the run short.
 let adot = D(a(t), t)
 let addot = D(a(t), t, t)
-// workaround (CE-3944): with the undeclared function a(t), `simplify` does
-// not cancel `adot * a(t)^(-1) - adot / a(t)`. The checks of this part put
-// symbols in place of a(t) and its derivatives before `simplify`.
-let scaleSymbols =
-  [Rule(evaluate(addot), aDDot), Rule(evaluate(adot), aDot), Rule(a(t), aa)]
-function checkFlrw(name: string, difference) any {
-  checkZero(name, replaceAll(evaluate(difference), scaleSymbols))
-}
 /// An expression of a(t) for a given scale factor s(t).
 function withScaleFactor(e, s) any {
   let rules = [
@@ -749,11 +736,11 @@ function withScaleFactor(e, s) any {
     Rule(evaluate(adot), D(s, t)),
     Rule(a(t), s),
   ]
-  simplify(replaceAll(evaluate(e), rules))
+  simplify(replaceAll(e, rules))
 }
 let flrwGamma = christoffel2(flrw, comovingCoords)
-checkFlrw("FLRW Gamma^t_xx", flrwGamma[1][2][2] - a(t) * adot)
-checkFlrw("FLRW Gamma^x_tx = adot/a", flrwGamma[2][1][2] - adot / a(t))
+checkZero("FLRW Gamma^t_xx", flrwGamma[1][2][2] - a(t) * adot)
+checkZero("FLRW Gamma^x_tx = adot/a", flrwGamma[2][1][2] - adot / a(t))
 let flrwRicci = [
   [
     ricciComponent(flrwGamma, comovingCoords, i, i) if i == j else 0
@@ -761,23 +748,23 @@ let flrwRicci = [
   ]
   for i in 1..4
 ]
-checkFlrw("FLRW R_tt", flrwRicci[1][1] + 3addot / a(t))
-checkFlrw("FLRW R_xx", flrwRicci[2][2] - (a(t) * addot + 2adot^2))
+checkZero("FLRW R_tt", flrwRicci[1][1] + 3addot / a(t))
+checkZero("FLRW R_xx", flrwRicci[2][2] - (a(t) * addot + 2adot^2))
 let flrwScalar = scalarCurvature(flrw, flrwRicci)
-checkFlrw(
+checkZero(
   "FLRW scalar curvature",
   flrwScalar - 6(a(t) * addot + adot^2) / a(t)^2,
 )
 let flrwEinstein = einstein(flrw, flrwRicci)
 // G_tt = 8 pi rho: the first Friedmann equation, (adot/a)^2 = 8 pi rho / 3.
-checkFlrw("Friedmann equation G_tt", flrwEinstein[1][1] - 3adot^2 / a(t)^2)
+checkZero("Friedmann equation G_tt", flrwEinstein[1][1] - 3adot^2 / a(t)^2)
 // G^x_x = 8 pi p: the second, 2 addot/a + (adot/a)^2 = -8 pi p.
 let mixedEinstein = inverseMetric(flrw) * flrwEinstein
-checkFlrw(
+checkZero(
   "Friedmann equation G^x_x",
   mixedEinstein[2][2] + (2a(t) * addot + adot^2) / a(t)^2,
 )
-checkFlrw("isotropy, G^x_x = G^z_z", mixedEinstein[2][2] - mixedEinstein[4][4])
+checkZero("isotropy, G^x_x = G^z_z", mixedEinstein[2][2] - mixedEinstein[4][4])
 // The de Sitter universe a = e^(Ht) has G_tt = 3H^2: a cosmological
 // constant 3H^2.
 checkZero(
@@ -811,8 +798,7 @@ gradient(f, xs: list<symbol>, h: list) =
 function divergence(F: list, xs: list<symbol>, h: list) {
   let J = product(h)
   simplify(
-    sum([D(evaluate(J * F[i] / h[i]), evaluate(xs[i])) for i in 1..length(xs)])
-      / J
+    sum([D(J * F[i] / h[i], evaluate(xs[i])) for i in 1..length(xs)]) / J
   )
 }
 
@@ -824,7 +810,7 @@ function curl(F: list, xs: list<symbol>, h: list) {
       h[i]
         / J
         * sum(
-          eps3[i][j][k] * D(evaluate(h[k] * F[k]), evaluate(xs[j])),
+          eps3[i][j][k] * D(h[k] * F[k], evaluate(xs[j])),
           (j, 1, 3),
           (k, 1, 3),
         )
@@ -840,7 +826,7 @@ function laplacian(f, g: matrix, xs: list<symbol>, volume) {
   let gInv = inverseMetric(g)
   let flux =
     [sum(volume * gInv[i][j] * D(f, evaluate(xs[j])), (j, 1, n)) for i in 1..n]
-  simplify(sum([D(evaluate(flux[i]), evaluate(xs[i])) for i in 1..n]) / volume)
+  simplify(sum([D(flux[i], evaluate(xs[i])) for i in 1..n]) / volume)
 }
 
 let hCyl = scaleFactors(cylindrical)
@@ -881,7 +867,7 @@ check(
 let cylindricalDivergence = Hold(D(r * Fr, r) / r + D(Fphi, phi) / r + D(Fz, z))
 function textbookDivergence(F: list) {
   let rules = [Rule(Fr, F[1]), Rule(Fphi, F[2]), Rule(Fz, F[3])]
-  simplify(ReleaseHold(replaceAll(evaluate(cylindricalDivergence), rules)))
+  simplify(ReleaseHold(replaceAll(cylindricalDivergence, rules)))
 }
 let swirl = [r * z, r^2 * sin(phi), z^2 * cos(phi)]
 checkZero(
@@ -982,9 +968,7 @@ function covariantVector(G: list, xs: list<symbol>, V: list) -> list {
   let n = length(xs)
   [
     [
-      simplify(
-        D(evaluate(V[i]), evaluate(xs[j])) + sum(G[i][j][k] * V[k], (k, 1, n))
-      )
+      simplify(D(V[i], evaluate(xs[j])) + sum(G[i][j][k] * V[k], (k, 1, n)))
       for j in 1..n
     ]
     for i in 1..n
@@ -997,9 +981,7 @@ function covariantCovector(G: list, xs: list<symbol>, w: list) -> list {
   let n = length(xs)
   [
     [
-      simplify(
-        D(evaluate(w[i]), evaluate(xs[j])) - sum(G[k][j][i] * w[k], (k, 1, n))
-      )
+      simplify(D(w[i], evaluate(xs[j])) - sum(G[k][j][i] * w[k], (k, 1, n)))
       for j in 1..n
     ]
     for i in 1..n
@@ -1023,11 +1005,7 @@ check(
   ),
   [],
 )
-check(
-  "the components of e_x are not constant",
-  D(evaluate(ex[1]), theta),
-  -sin(theta),
-)
+check("the components of e_x are not constant", D(ex[1], theta), -sin(theta))
 // The divergence is the trace of the covariant derivative: r r^ = (r, 0, 0)
 // in spherical coordinates has divergence 3, as in section 5.
 check(
@@ -1041,7 +1019,7 @@ check(
 // The metric is covariantly constant: nabla_k g_ij = 0, 27 components.
 let metricGradient = [
   simplify(
-    D(evaluate(spherical[i][j]), evaluate(sphericalCoords[k]))
+    D(spherical[i][j], evaluate(sphericalCoords[k]))
       - sum(
         sphericalGamma[l][k][i] * spherical[l][j]
           + sphericalGamma[l][k][j] * spherical[i][l],
@@ -1113,7 +1091,7 @@ check(
   ),
   [],
 )
-checkFlrw(
+checkZero(
   "d/dt is not a Killing vector of FLRW",
   killingResidual(flrw, flrwGamma, comovingCoords, [1, 0, 0, 0])[2][2]
     - 2a(t) * adot,
@@ -1134,11 +1112,11 @@ function geodesicAcceleration(G: list, vs: list) -> list {
 function geodesicResidual(G: list, xs: list<symbol>, curve: list, s) -> list {
   let n = length(xs)
   let onCurve = [Rule(evaluate(xs[i]), curve[i]) for i in 1..n]
-  let velocity = [D(evaluate(curve[i]), evaluate(s)) for i in 1..n]
+  let velocity = [D(curve[i], evaluate(s)) for i in 1..n]
   let acceleration = geodesicAcceleration(G, velocity)
   [
     simplify(
-      D(evaluate(curve[i]), evaluate(s), evaluate(s))
+      D(curve[i], evaluate(s), evaluate(s))
         - replaceAll(evaluate(acceleration[i]), onCurve)
     )
     for i in 1..n
@@ -1248,7 +1226,7 @@ let gammaFromMap = [
         sum(
           polarInverseJacobian[i][l]
             * D(
-              evaluate(polarMap[l]),
+              polarMap[l],
               evaluate(polarCoords[j]),
               evaluate(polarCoords[k]),
             ),
@@ -1342,7 +1320,7 @@ for e in [
 ] {
   check("LaTeX round trip of {Latex(e)}", parse(LatexString(Latex(e))), e)
 }
-checkFlrw(
+checkZero(
   "LaTeX round trip of the FLRW scalar curvature",
   parse(LatexString(Latex(flrwScalar))) - flrwScalar,
 )

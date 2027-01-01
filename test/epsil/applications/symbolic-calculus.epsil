@@ -48,16 +48,17 @@ function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
 // Keep the rules visible here so the effect checker can inspect their bodies.
 function at(expr) {
   N(
-    replaceAll(evaluate(expr), [
-      Rule(x, 0.37),
-      Rule(y, 0.61),
-      Rule(z, 1.13),
-      Rule(t, 0.83),
-      Rule(r, 1.7),
-      Rule(p, 0.29),
-      Rule(C1, 0.53),
-      Rule(C2, -1.21),
-    ])
+    expr
+      |> [
+        x -> 0.37,
+        y -> 0.61,
+        z -> 1.13,
+        t -> 0.83,
+        r -> 1.7,
+        p -> 0.29,
+        C1 -> 0.53,
+        C2 -> -1.21,
+      ]
   )
 }
 
@@ -135,7 +136,7 @@ checkSym("jacobian spherical", simplify(determinant(spherical)), r^2 * sin(t))
 
 // An antiderivative is checked by differentiating it back.
 function checkAntiderivative(name: string, integrand) scope console {
-  let primitive = integrate(evaluate(integrand), x)
+  let primitive = integrate(integrand, x)
   checkSym(name, D(primitive, x), integrand)
 }
 checkAntiderivative("antiderivative x e^x", x * exp(x))
@@ -220,10 +221,10 @@ check(
 
 const xyz = [x, y, z]
 
-divergence(F) = trace(jacobianMatrix(evaluate(F), evaluate(xyz)))
+divergence(F) = trace(jacobianMatrix(F, evaluate(xyz)))
 
 function curl(F) {
-  let J = jacobianMatrix(evaluate(F), evaluate(xyz)) // J[i, j] = dF_i/dx_j
+  let J = jacobianMatrix(F, evaluate(xyz)) // J[i, j] = dF_i/dx_j
   [J[3, 2] - J[2, 3], J[1, 3] - J[3, 1], J[2, 1] - J[1, 2]]
 }
 
@@ -293,7 +294,7 @@ let oscillator = eulerLagrange(mass * v^2 / 2 - spring * q^2 / 2, oneD)
 checkSym("EL oscillator", oscillator[1], mass * acc + spring * q)
 check(
   "EL oscillator solved",
-  solve(evaluate(oscillator[1]) == 0, acc)[1],
+  solve(oscillator[1] == 0, acc)[1],
   -spring * q / mass,
 )
 
@@ -330,8 +331,8 @@ type fourierTerm = record{a: number, b: number}
 
 function fourierCoefficients(f, n: integer) {
   {
-    a: integrate(evaluate(f) * cos(evaluate(n) * x), (x, -pi, pi)) / pi,
-    b: integrate(evaluate(f) * sin(evaluate(n) * x), (x, -pi, pi)) / pi,
+    a: integrate(f * cos(n * x), (x, -pi, pi)) / pi,
+    b: integrate(f * sin(n * x), (x, -pi, pi)) / pi,
   }
 }
 
@@ -357,12 +358,9 @@ check("parseval basel", sum(1 / n^2, (n, 1, Infinity)), pi^2 / 6)
 // L{f}(s) = integral from 0 to oo of f(t) e^(-s t) dt. With a symbolic s the
 // transform of a polynomial is a value under the condition 0 < s; it is
 // compared with the table at numeric values of s.
-laplace(f) = integrate(evaluate(f) * exp(-s * t), (t, 0, Infinity))
-laplaceAt(f, sv) =
-  integrate(evaluate(f) * exp(-evaluate(sv) * t), (t, 0, Infinity))
-function atS(F, svals) {
-  map(sv => replaceAll(evaluate(F), Rule(s, sv)), svals)
-}
+laplace(f) = integrate(f * exp(-s * t), (t, 0, Infinity))
+laplaceAt(f, sv) = integrate(f * exp(-sv * t), (t, 0, Infinity))
+function atS(F, svals) { map(sv => F |> s -> sv, svals) }
 
 let svals = [2, 3, 5]
 check("laplace 1", atS(laplace(1), svals), 1 / svals)
@@ -425,8 +423,8 @@ check("laplace ode residual", simplify(D(ysol, t, t) + 3D(ysol, t) + 2ysol), 0)
 
 // First order, y' + p(t) y = g(t): integrating factor mu = exp(integral p).
 function firstOrderLinear(p, g) {
-  let mu = exp(integrate(evaluate(p), t))
-  (integrate(evaluate(mu * g), t) + C1) / mu
+  let mu = exp(integrate(p, t))
+  (integrate(mu * g, t) + C1) / mu
 }
 let y1 = firstOrderLinear(2, t)
 checkSym("first order residual", D(y1, t) + 2 * y1 - t, 0)
@@ -491,7 +489,7 @@ let slopeAtZero = evaluate(D(yg, t)) |> t -> 0
 let conditions = [atZero == 1, slopeAtZero == 1]
 let consts = solve(conditions, [C1, C2])
 let (k1, k2) = consts[1]
-let yivp = replaceAll(evaluate(yg), Rule(C1, k1), Rule(C2, k2))
+let yivp = yg |> [C1 -> k1, C2 -> k2]
 checkSym("ivp", yivp, exp(-t) * (cos(2t) + sin(2t)))
 
 // The library solver gives the same family: substitute both into the ODE.
@@ -543,9 +541,7 @@ function toTree(expr) -> ex {
     cos(u) => fn("cos", toTree(u))
     ln(u) => fn("ln", toTree(u))
     = e => fn("exp", lit(1))
-    // workaround: `head(x) == "Symbol"` is false and `s: symbol` does not
-    // match `x`; `about` names the kind.
-    s if about(s).kind == "symbol" => sym(String(s))
+    s if head(s) == Symbol => sym(String(s))
     _ => RuntimeError("unknown-form")
   }
 }

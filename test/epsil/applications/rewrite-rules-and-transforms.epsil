@@ -47,7 +47,7 @@ function checkSame(name: string, actual, expected) scope console {
 }
 
 // The value of an expression of `v` at the point `p`.
-function at(e, v, p) { N(replaceAll(evaluate(e), Rule(evaluate(v), p))) }
+function at(e, v, p) { N(replaceAll(e, Rule(evaluate(v), p))) }
 
 // Two expressions of `v` agree at every point of `points`.
 function agreeAt(e1, e2, v, points) -> boolean {
@@ -56,7 +56,7 @@ function agreeAt(e1, e2, v, points) -> boolean {
 
 // `u` does not depend on `v`: replacing `v` with a new name leaves it as it is.
 function freeOf(u, v) -> boolean {
-  replaceAll(evaluate(u), Rule(evaluate(v), freshSymbol)) === u
+  replaceAll(u, Rule(evaluate(v), freshSymbol)) === u
 }
 
 // ---------------------------------------------------------------------------
@@ -346,7 +346,7 @@ function rewrite(e, rules) {
   let steps = 0
   let changed = true
   while changed {
-    let next = expand(replaceAll(evaluate(current), rules))
+    let next = expand(replaceAll(current, rules))
     changed = not (next === current)
     if changed {
       steps = steps + 1
@@ -398,7 +398,7 @@ check("fixed point steps", pythSteps, 1)
 check(
   "library fixedPoint",
   fixedPoint(
-    e => expand(replaceAll(evaluate(e), Rule(cos(_u)^4, (1 - sin(_u)^2)^2))),
+    e => expand(replaceAll(e, Rule(cos(_u)^4, (1 - sin(_u)^2)^2))),
     cos(x)^4,
   ),
   1 - 2 * sin(x)^2 + sin(x)^4,
@@ -433,7 +433,7 @@ function lookup(g) {
   // before the match ("up to the next quotation", evaluation.md), so the
   // quotation is built first.
   let held = Hold(LT(evaluate(g)))
-  let r = replaceAll(evaluate(held), laplaceTable)
+  let r = replaceAll(held, laplaceTable)
   match r {
     Hold(LT(_)) => missing
     _ => ReleaseHold(r)
@@ -447,9 +447,8 @@ function timesT(g) {
     F
   } else {
     match g {
-      (= t) * h => -D(evaluate(lookup(h)), s)
-      (= t)^n * h if n is integer =>
-        (-1)^n * D(evaluate(lookup(h)), [s, evaluate(n)])
+      (= t) * h => -D(lookup(h), s)
+      (= t)^n * h if n is integer => (-1)^n * D(lookup(h), [s, n])
       _ => missing
     }
   }
@@ -459,7 +458,7 @@ function timesT(g) {
 function shifted(g) {
   match g {
     (= exponentialE)^w * h if freeOf(w / t, t) =>
-      replaceAll(evaluate(timesT(h)), Rule(s, s - evaluate(w / t)))
+      replaceAll(evaluate(timesT(h)), Rule(s, s - w / t))
     _ => timesT(g)
   }
 }
@@ -652,11 +651,7 @@ function numericallyZero(d) -> boolean {
   let pts =
     withRandomSeed(7, map(_ => (random() * 3 - 1.5, random() * 3 - 1.5), 1..5))
   all(
-    map(
-      p =>
-        abs(N(replaceAll(evaluate(d), [Rule(x, p[1]), Rule(y, p[2])]))) < 1e-9,
-      pts,
-    )
+    map(p => abs(N(replaceAll(d, [Rule(x, p[1]), Rule(y, p[2])]))) < 1e-9, pts)
   )
 }
 
@@ -734,7 +729,7 @@ const coefficientMod2 =
 function reduceCoefficient(term) {
   match term {
     k: integer => k % 2
-    _ => replaceAll(evaluate(term), coefficientMod2)
+    _ => replaceAll(term, coefficientMod2)
   }
 }
 function charTwo(e) {
@@ -747,7 +742,7 @@ function booleanNormal(e) {
   let steps = 0
   let changed = true
   while changed {
-    let next = charTwo(expand(replaceAll(evaluate(current), idempotent)))
+    let next = charTwo(expand(replaceAll(current, idempotent)))
     changed = not (next === current)
     if changed {
       steps = steps + 1
@@ -807,7 +802,7 @@ for p in [false, true] {
   for q in [false, true] {
     for r in [false, true] {
       let bit = v => 1 if v else 0
-      let ring = replaceAll(evaluate(majority), [
+      let ring = replaceAll(majority, [
         Rule(a, bit(p)),
         Rule(b, bit(q)),
         Rule(c, bit(r)),

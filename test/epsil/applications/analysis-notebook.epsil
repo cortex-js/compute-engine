@@ -41,9 +41,7 @@ function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
 }
 
 // A sample point for symbolic identities, away from every pole used below.
-function at(expr) {
-  N(replaceAll(evaluate(expr), [Rule(x, 0.37), Rule(n, 7.3), Rule(r, 0.61)]))
-}
+function at(expr) { N(expr |> [x -> 0.37, n -> 7.3, r -> 0.61]) }
 
 // A symbolic identity: the difference simplifies to 0, or it vanishes at the
 // sample point.
@@ -65,21 +63,18 @@ function checkSym(name: string, actual, expected) scope console {
 // A formula in the bound `n`, written as a sum or a product, is tabulated at
 // the given bounds. `hold` gives the function the formula as written, so it
 // can see that it is a `Sum` or a `Product` before any value is computed;
-// `evaluate(formula)` then reads the formula and the rule puts each bound in.
+// the rule stage then reads the formula and the rule puts each bound in.
 function tabulate(hold formula, bounds: list) {
   let kind = head(formula)
   if kind == Sum or kind == Product {
-    map(b => replaceAll(evaluate(formula), Rule(n, b)), bounds)
+    map(b => formula |> n -> b, bounds)
   } else {
     []
   }
 }
 
-// The values of a closed form at the same bounds. `replaceAll` matches a bare
-// parameter as a name; `evaluate` gives it the formula that the parameter holds.
-function closedAt(closed, bounds: list) {
-  map(b => replaceAll(evaluate(closed), Rule(n, b)), bounds)
-}
+// The values of a closed form at the same bounds.
+function closedAt(closed, bounds: list) { map(b => closed |> n -> b, bounds) }
 
 // A line of the notebook: the formula as written, and its value.
 hold function entry(formula) { "{Latex(formula)} = {formula}" }
@@ -181,11 +176,7 @@ check(
   tabulate($\prod_{k=1}^{n} \frac{4k^2}{4k^2-1}$, small),
   closedAt(wallisClosed, small),
 )
-check(
-  "wallis at 10",
-  replaceAll(evaluate(wallisClosed), Rule(n, 10)),
-  68719476736 / 44801898141,
-)
+check("wallis at 10", wallisClosed |> n -> 10, 68719476736 / 44801898141)
 // The notebook line of a product: the formula as written, and its value.
 let productEntry = entry($\prod_{k=1}^{3} \frac{4k^2}{4k^2-1}$)
 check(
@@ -347,16 +338,8 @@ check("H_10", harmonicNumber(10), 7381 / 2520)
 assume(p > 1)
 let pIntegral = $\int_1^{\infty} x^{-p}\,dx$
 check("p-series integral", pIntegral, 1 / (p - 1))
-check(
-  "p-series integral at p = 3",
-  replaceAll(evaluate(pIntegral), Rule(p, 3)),
-  1 / 2,
-)
-check(
-  "p-series integral at p = 5/2",
-  replaceAll(evaluate(pIntegral), Rule(p, 5 / 2)),
-  2 / 3,
-)
+check("p-series integral at p = 3", pIntegral |> p -> 3, 1 / 2)
+check("p-series integral at p = 5/2", pIntegral |> p -> 5 / 2, 2 / 3)
 
 // ---------------------------------------------------------------------------
 // 4. Limits and asymptotics
@@ -506,7 +489,7 @@ checkSym(
 function invertSine(order: integer) {
   let g = x
   for step in 1..3 {
-    g = normal(series(evaluate(g - (sin(g) - x) / cos(g)), x, 0, order))
+    g = normal(series(g - (sin(g) - x) / cos(g), x, 0, order))
   }
   g
 }
@@ -600,8 +583,7 @@ check(
 // generating function. sympy: catalan(0..11)
 let roots = solve(c == 1 + x * c^2, c)
 check("two roots", length(roots), 2)
-let catalanGF =
-  first(filter(roots, root => isTrue(limit(evaluate(root), x, 0) == 1)))
+let catalanGF = first(filter(roots, root => isTrue(limit(root, x, 0) == 1)))
 checkSym("the regular root", catalanGF, $\frac{1-\sqrt{1-4x}}{2x}$)
 let catalanCoeffs = coefficients(catalanGF, 12)
 function catalanByRecurrence(count: integer) -> list<integer> {

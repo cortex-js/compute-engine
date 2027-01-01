@@ -2221,7 +2221,7 @@ Counters are per-frame, so a nested frame does not perturb its parent's subseque
 
 Outside any frame, draws are live (non-deterministic).
 
-A lazy collection (a comprehension, a `map`) draws when it is read, which can be after the frame has ended: read it inside the frame to replay it, `withRandomSeed(42, listFrom([random(1..6) for k in 1..5]))`.
+A finite collection (a comprehension, a `map`) draws inside the frame, so it replays. An endless one draws when it is read, which can be after the frame has ended: take its elements inside the frame, `withRandomSeed(42, take(map(k => random(1..6), 1..oo), 5))`.
 
 ```epsil
 withRandomSeed(42, [random(1..6), random(1..6), random(1..6)])

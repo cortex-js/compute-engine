@@ -67,11 +67,9 @@ export function jacobian2RAt(
   a: real,
   b: real,
 ) -> matrix<real^(2x2)> {
-  // workaround: `replaceAll` matches its target as written, so the call is
+  // workaround: a rule stage matches its input as written, so the call is
   // evaluated first.
-  N(
-    replaceAll(evaluate(jacobian2RSymbolic(l1, l2)), [Rule(q1, a), Rule(q2, b)])
-  )
+  N(evaluate(jacobian2RSymbolic(l1, l2)) |> [q1 -> a, q2 -> b])
 }
 
 /// The joint angles that reach (x, y): two solutions inside the workspace

@@ -858,12 +858,12 @@ let binetEq = binet[1]
 let binetRhs = [tail(binetEq)][2]
 check(
   "Binet at n = 0..15",
-  [simplify(replaceAll(evaluate(binetRhs), Rule(n, k))) for k in 0..15],
+  [simplify(replaceAll(binetRhs, Rule(n, k))) for k in 0..15],
   [fibonacci(k) for k in 0..15],
 )
 check(
   "Binet at n = 50, numerically",
-  round(N(replaceAll(evaluate(binetRhs), Rule(n, 50)))),
+  round(N(replaceAll(binetRhs, Rule(n, 50)))),
   fibonacci(50),
 )
 
@@ -880,12 +880,12 @@ check("Jacobsthal clauses", map(jacobsthal, 0..10), [
 ])
 check(
   "Jacobsthal rSolve",
-  [replaceAll(evaluate(jac), Rule(n, k)) for k in 0..20],
+  [replaceAll(jac, Rule(n, k)) for k in 0..20],
   [(2^k - (-1)^k) / 3 for k in 0..20],
 )
 check(
   "rSolve vs iteration",
-  [replaceAll(evaluate(jac), Rule(n, k)) for k in 0..10],
+  [replaceAll(jac, Rule(n, k)) for k in 0..10],
   map(jacobsthal, 0..10),
 )
 
@@ -897,7 +897,7 @@ let mersenneEq = mersenne[1]
 let mersenneRhs = [tail(mersenneEq)][2]
 check(
   "Mersenne recurrence",
-  [replaceAll(evaluate(mersenneRhs), Rule(n, k)) for k in 0..12],
+  [replaceAll(mersenneRhs, Rule(n, k)) for k in 0..12],
   [2^k - 1 for k in 0..12],
 )
 // First order: a(n+1) = 2 a(n) with a(0) = 3.

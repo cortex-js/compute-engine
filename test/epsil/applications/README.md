@@ -16,15 +16,22 @@ results of the first run are in
   `incompatible-type` error, which ends the call of the check.
 - For numerical results where the engine's absolute tolerance fits the scale,
   use `isTrue(actual ≈ expected)` in a separate `checkApprox` helper. Use a
-  stated absolute or relative bound for other scales. Keep exact comparisons
-  for identities that demonstrate exact arithmetic, counts and discrete
-  answers. See the [numerical comparison examples](../../../docs/epsil/machine-numerical-portability-2026-12-23.md).
+  stated absolute or relative bound for other scales. Keep exact comparisons for
+  identities that demonstrate exact arithmetic, counts and discrete answers. See
+  the
+  [numerical comparison examples](../../../docs/epsil/machine-numerical-portability-2026-12-23.md).
 - A list of failures uses `if not isTrue(a == b)` for the same reason.
 - An expected value comes from another source: numpy, scipy, sympy, a published
   table or an exact identity. A comment names the source.
 - A comment `workaround (CE-<n>): …` marks code that an open issue makes
   necessary. Write the natural code when the issue is closed. A `workaround`
   comment with no number marks a rule of the language.
+- The interpreter reads the formula in a variable or a parameter without
+  `evaluate`: `replaceAll(e, Rule(x, 3))`, `D(g[i], x)`. The standalone compiler
+  (`compileEpsil`) accepts some of these calls only with `evaluate(e)`. Before
+  you remove an `evaluate`, check that the program still compiles there
+  (`test/epsil/machine-*.test.ts`). A variable operand that is not itself the
+  name, as in `D(f, evaluate(xs[i]))`, needs `evaluate` in both.
 - Call a library function by its own name. Do not define a function that only
   renames one (`xor(a, b) = bitXor(a, b)`): it hides the library from the
   reader, and an untyped one can stop the compilation of its callers. A helper

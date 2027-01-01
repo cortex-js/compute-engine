@@ -170,14 +170,10 @@ check(
 
 // The library generator: reproducible inside `withRandomSeed`, and only
 // checks that hold for every sample are made on it.
-// workaround: `[random(1..6) for k in 1..n]` is a lazy list, which draws
-// when it is read: after the seed frame of `withRandomSeed` has ended, so two
-// runs with the same seed give two different lists. A loop that appends
-// draws inside the frame, and so does `listFrom` of the comprehension.
+// The draws happen inside the seed frame of `withRandomSeed`, so two runs with
+// the same seed give the same list.
 function dice(n: integer) random -> list<integer> {
-  let out = []
-  for k in 1..n { out = [...out, random(1..6)] }
-  out
+  [random(1..6) for k in 1..n]
 }
 let rolls = withRandomSeed(42, dice(600))
 check("library dice replay", withRandomSeed(42, dice(600)), rolls)
