@@ -4661,6 +4661,12 @@ compiled body when the result is settled before callers use it. For example,
 returns a point with inferred type `tuple<integer, number>`. At `p.z = 3`,
 `PointX(A(p))` gives `1` and `PointY(A(p))` gives `arccos(3)` as a complex
 number. The same rule applies when `A` broadcasts over a list of points.
+A numeric point stores its coordinates in a common numeric lane. For a
+declared result such as `tuple<integer, number>`, the first coordinate must
+be provably integral. A tuple literal with an integer coordinate supplies
+that proof. Compilation declines when the body only promises a real number
+in that position.
+
 A single point with a declared numeric tuple result can also contain a
 complex coordinate. With `-> tuple<integer, number>`, the compiled body
 must prove the first coordinate is an integer, and the second coordinate can

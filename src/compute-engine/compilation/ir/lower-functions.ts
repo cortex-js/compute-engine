@@ -3556,6 +3556,47 @@ export function functionLowering(
             : isFunction(x, 'Typed')
               ? unascribed(x.ops[0])
               : x;
+        // A numeric point has one lane for all its coordinates. That lane
+        // proves a number result, but a narrower coordinate (for example,
+        // the integer in a pair of an integer and a real) needs its own
+        // proof. A result ascription is the promise being checked.
+        if (
+          !sig.inferredResult &&
+          t.shape.length === 1 &&
+          typeof r === 'object' &&
+          r.kind === 'tuple' &&
+          (t.lane === 'real' || t.lane === 'integer')
+        ) {
+          const lane = t.lane;
+          const fields = r.elements;
+          const proof = cx.tupleProofs.get(body);
+          const laneAt = (i: number) =>
+            (proof === 'record' ? undefined : proof?.[i]) ?? lane;
+          const narrower = fields.some(
+            ({ type }, i) => !isSubtype(laneAt(i), type)
+          );
+          const value = literal.ops[0];
+          // An early return can bypass the final tuple of a Block.
+          if (
+            narrower &&
+            (value.has('Return') ||
+              !resultsOf(value).every(
+                (arm) =>
+                  isFunction(arm, 'Tuple') &&
+                  fields.every(
+                    ({ type: field }, i) =>
+                      isSubtype(laneAt(i), field) ||
+                      (arm.ops[i] !== undefined &&
+                        !isFunction(arm.ops[i], 'Typed') &&
+                        isSubtype(arm.ops[i].type.type, field))
+                  )
+              ))
+          )
+            decline(
+              literal,
+              `the coordinates of \`${e.operator}\` do not prove its declared result \`${engineTypeToString(r)}\``
+            );
+        }
         // A value of a nominal type, at any depth of the body, is not a
         // value of a structural type that does not admit every value: the
         // interpreter gives an `incompatible-type` error for `XS(t, "a")`

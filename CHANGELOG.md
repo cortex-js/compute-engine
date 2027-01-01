@@ -19,6 +19,10 @@
   parameter as it does in a direct call, including through `Reverse` and
   `Sort` (CE-5473).
 
+- Compilation checks the declared type of each coordinate in a numeric tuple
+  result. A function promising an integer coordinate declines when its body
+  can return an exact non-integer there (CE-5550).
+
 - **A function can read the successful parts of a tuple with a failed
   coordinate.** `(t => t[1])((2, numberFrom("bad")))` gives `2`. Adding the
   tuple to `(1, 1)` gives the coordinate's error. Parameter types still check
