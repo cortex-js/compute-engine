@@ -105,7 +105,10 @@ export function symbolicProvider(
     const token = new MachineSymbolic(
       bound,
       (other) => values.owns(other) && value.isSame(values.unwrap(other)),
-      (type) => storeAdmission(ce, value, ce.type(type), false) !== 'refuse',
+      (type) => {
+        const ce = value.engine;
+        return storeAdmission(ce, value, ce.type(type), false) !== 'refuse';
+      },
       () =>
         textualForm(value, {
           symbols,
