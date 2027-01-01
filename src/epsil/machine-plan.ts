@@ -672,14 +672,48 @@ export function verifyMachinePlan(
   let parallel: Node | undefined;
   let seeded = false;
   let hasSolver = false;
-  let ruleStages: Set<Expression['sourceOffsets']> | undefined;
+  function findRuleStages() {
+    const stages = new Set<Expression['sourceOffsets']>();
+    const seen = new Set<Expression>();
+    function visit(node: Expression, scope: Expression['localScope']) {
+      if ((!isDictionary(node) && !isFunction(node)) || seen.has(node)) return;
+      seen.add(node);
+      const inner = node.localScope ?? scope;
+      if (isDictionary(node)) {
+        for (const value of node.values) visit(value, inner);
+      } else {
+        if (node.operator === 'ReplaceAll') stages.add(node.sourceOffsets);
+        // Simplify holds its formula. Ask Core how the pipe in that
+        // position lowers, without evaluating the formula or its rules.
+        if (
+          node.isCanonical &&
+          node.operator === 'Simplify' &&
+          isLibraryOperator(node) &&
+          isFunction(node.op1, 'Pipe')
+        ) {
+          program.engine._inScope(inner, () => {
+            let pipe = node.op1;
+            while (
+              isFunction(pipe, 'Pipe') &&
+              isFunction(pipe.canonical, 'ReplaceAll')
+            ) {
+              stages.add(pipe.sourceOffsets);
+              pipe = pipe.op1;
+            }
+          });
+        }
+        for (const child of node.ops) visit(child, inner);
+      }
+    }
+    visit(program, undefined);
+    return stages;
+  }
+  let ruleStages: ReturnType<typeof findRuleStages> | undefined;
   // Core already selected the rule stages, including named rules. Keep
   // the original operands and their bindings on the private machine tree.
   function lowerRuleStage(n: Node) {
     if (typeof n !== 'object' || !('fn' in n) || !n.sourceOffsets) return;
-    ruleStages ??= new Set(
-      program.getSubexpressions('ReplaceAll').map((x) => x.sourceOffsets)
-    );
+    ruleStages ??= findRuleStages();
     if (!ruleStages.has(n.sourceOffsets)) return;
     const [target, stage] = operands(n);
     // A preceding pipe supplies its result. A name and a compound

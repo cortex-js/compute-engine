@@ -61,6 +61,9 @@ test.each([
 
 test.each([
   ['let w=x^2+1\nw |> x -> 3', 10],
+  ['let w=x^2+1\nsimplify(w |> x -> 3)', 10],
+  ['let w=x^2+1\nlet r=Rule(x,3)\nsimplify(w |> r)', 10],
+  ['let w=x^2+1\nsimplify(w |> x -> y |> y -> 3)', 10],
   ['let w=x^2+1\nlet r=Rule(x,3)\nw |> r', 10],
   ['let w=x^2+y\nw |> [x -> 3, y -> 2]', 11],
   ['let x=5\nx |> x -> 3', 5],

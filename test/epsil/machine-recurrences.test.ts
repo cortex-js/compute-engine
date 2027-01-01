@@ -19,6 +19,9 @@ const jac = declarations('jacEq', 'jac');
 const mersenne = declarations('mersenne', 'mersenneRhs');
 
 test.each([
+  [binet, '[simplify(binetRhs |> n -> k) for k in 0..15]', 1, 1, 15],
+  [jac, '[jac |> n -> k for k in 0..20]', 1, 2, 20],
+  [mersenne, '[mersenneRhs |> n -> k for k in 0..12]', 3, -2, 12],
   [binet, '[simplify(replaceAll(evaluate(binetRhs), Rule(n, k))) for k in 0..15]', 1, 1, 15],
   [jac, '[replaceAll(evaluate(jac), Rule(n, k)) for k in 0..20]', 1, 2, 20],
   [jac, '[replaceAll(jac, Rule(n, k)) for k in 0..20]', 1, 2, 20],
