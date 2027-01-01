@@ -31,6 +31,10 @@ export function simpleInitializer(n: Node) {
   return initializer(n);
 }
 
+// The target and right sides retain their evaluation order. An empty
+// order denotes an indexed rule list with a separate order per caller.
+export type Point = { args: Node[]; order: number[] };
+
 export type KernelShape = 'real' | 'list' | 'collection';
 export type KernelFacts = ReturnType<typeof kernelFacts>;
 
@@ -48,6 +52,16 @@ export function kernelFacts(
   const id = (n: Node) => facts.references.get(n) ?? -1;
   const op = (n: Node) => key(n, operator(n));
   const immutable = (n: Node) => bindings[id(n)]?.mutable === false;
+
+  // Inspect an explicit value only at an operand that accepts it.
+  function explicit(n: Node) {
+    if (op(n) === 'Evaluate' && facts.library(n) && operands(n).length === 1)
+      return operands(n)[0];
+  }
+
+  function equationSides(n: Node) {
+    return op(n) === 'Equal' ? operands(n) : [n, 0];
+  }
 
   // Storage is guaranteed by the input/parameter contract. Inferred
   // declaration shapes only license the symbolic rules that checked them.
@@ -279,6 +293,8 @@ export function kernelFacts(
     op,
     key,
     immutable,
+    explicit,
+    equationSides,
     scalarInput,
     parameterSources,
     checked,

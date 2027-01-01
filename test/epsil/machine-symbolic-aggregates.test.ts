@@ -50,6 +50,11 @@ test.each([
   ['let p=exp(x)-exp(x)+x\nsolve(evaluate(p)==1,x)', [1]],
   ['let p=exp(x)\nsolve(evaluate(p)==0,x)', []],
   ['let q=x+1\nsolve(evaluate(q)==0,x)', [-1]],
+  ['let q=x+1\nsolve(q==0,x)', [-1]],
+  ['let q=x+1\nsolve(q,x)', [-1]],
+  ['let q=x+1\nsolve(evaluate(q),x)', [-1]],
+  ['let q=[x-2,x+1]\nsolve(q[1]==0,x)', [2]],
+  ['let p=polynomial([1,2],x)\nlet q=polynomial([2,3],y)\nlet ps=[p,q]\nps[1]=q\nreplaceAll(evaluate(ps),Rule(x,1),Rule(y,2))', [7,7]],
   ['let q=linearSolve([[1,i],[0,1]],[1,1])\nim(q[1])', -1],
   ['let p=polynomial([1,1],x)\nim(replaceAll(evaluate(p),Rule(x,2*i)))', 2],
   [

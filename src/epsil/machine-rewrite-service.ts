@@ -19,7 +19,7 @@ import type { MachineSymbolic } from './machine-symbolic.js';
 // Core calls share one store with the bounded numerical operations.
 // Return exact non-integers through that store until a numerical exit.
 export function expressionService(
-  ce: ComputeEngine,
+  engine: () => ComputeEngine,
   input: (x: unknown) => Expression,
   handle: (v: Expression) => MachineSymbolic,
   replacement: (v: Expression) => MachineSymbolic
@@ -38,6 +38,7 @@ export function expressionService(
     return wrap(v);
   }
   function run(h: string, ...args: unknown[]) {
+    const ce = engine();
     const xs = args.map(input);
     // The argument is already a value. Re-evaluating a clause set
     // would repeat the type and effect checks of every connective.
@@ -55,6 +56,7 @@ export function expressionService(
     return out(v, h === 'ReplaceAll' ? replacement : handle);
   }
   function scope<T>(f: () => T) {
+    const ce = engine();
     ce.pushScope();
     try {
       return f();
@@ -78,6 +80,7 @@ export function expressionService(
       const keys = target.symbols.filter((k) => Object.hasOwn(env, k));
       if (!keys.length) return run(h, x, ...args);
       return scope(() => {
+        const ce = engine();
         for (const k of keys) {
           const value = env[k]();
           if (typeof value !== 'function') {
@@ -90,12 +93,12 @@ export function expressionService(
     },
     canonical: (x: unknown) => handle(input(x).canonical),
     raw: (h: string, ...xs: unknown[]) =>
-      handle(ce.function(h, xs.map(input), { form: 'raw' })),
+      handle(engine().function(h, xs.map(input), { form: 'raw' })),
     compare: (h: string, x: unknown, y: unknown) =>
       h === 'Same'
         ? input(x).canonical.isSame(input(y).canonical)
         : (input(x).isEqual(input(y)) ??
-          handle(ce.function('Equal', [input(x), input(y)]))),
+          handle(engine().function('Equal', [input(x), input(y)]))),
     type: (x: unknown, t: string) => input(x).type.matches(t),
   };
 }

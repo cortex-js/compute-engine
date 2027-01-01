@@ -73,3 +73,10 @@ test.each([
     'declined'
   );
 });
+
+test('a proven identity never generates a callable derivative', () => {
+  const unit = compileEpsil('D(x^3,x)==3x^2',{structured:true});
+  if (unit.kind !== 'compiled') throw Error(unit.message);
+  expect(unit.program.link().run()).toBe(true);
+  expect(unit.program.code).not.toContain('epsilCoordinate');
+});

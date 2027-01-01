@@ -46,11 +46,19 @@ export function symbolicProvider(
   services: ReadonlyMap<string, SymbolicService> = new Map(),
   syntax = false
 ) {
-  const ce = new ComputeEngine({ precision: 'machine' });
-  ce.jit = 'off';
+  // A quotation can stay unread for the entire run. Keep the result
+  // boundary in force even then, but start Core only on first use.
+  let instance: ComputeEngine | undefined;
+  function engine() {
+    if (!instance) {
+      instance = new ComputeEngine({ precision: 'machine' });
+      instance.jit = 'off';
+    }
+    return instance;
+  }
   // The runtime engine can be linked after the library tables changed.
   for (const [head, mode] of services) {
-    const binding = ce.lookupDefinition(head);
+    const binding = engine().lookupDefinition(head);
     const definition = binding && 'operator' in binding && binding.operator;
     if (!definition || symbolicService(definition) !== mode)
       throw new TypeError('Missing symbolic service ' + head);
@@ -73,10 +81,11 @@ export function symbolicProvider(
     }
     used.add(name);
     names.set(id, name);
-    variables[id] = handle(ce.symbol(name), 1);
+    variables[id] = handle(engine().symbol(name), 1);
   }
 
   function box(x: unknown): Expression {
+    const ce = engine();
     x = plain(x);
     if (x === undefined) return ce.Missing;
     if (x === null) return ce.Nothing;
@@ -154,6 +163,7 @@ export function symbolicProvider(
     if (numeric && (!mode || mode === 'linear') && !formal(a) && !formal(b)) {
       return b === undefined ? numeric(a) : numeric(a, b);
     }
+    const ce = engine();
     // Core sees the whole list for library services and reductions.
     // Ordinary broadcast operations keep native arithmetic on native lanes.
     let bound = boundOf(a);
@@ -302,13 +312,13 @@ export function symbolicProvider(
     return visit(x);
   }
   const expressions = expressionService(
-    ce,
+    engine,
     box,
     (v) => handle(v, 1),
     (v) => handle(v, bounded(totalDegree(v)))
   );
   function name(k: string) {
-    return handle(ce.symbol(k), 0);
+    return handle(engine().symbol(k), 0);
   }
   function inspect(v: Expression, x: unknown, held = false) {
     return syntax || !coordinates.size
@@ -321,7 +331,7 @@ export function symbolicProvider(
   }
   function match(x: unknown, p: unknown) {
     const pattern = Array.isArray(p)
-      ? ce.box(p as [string, ...string[]], { form: 'raw' })
+      ? engine().box(p as [string, ...string[]], { form: 'raw' })
       : box(p);
     const captures = box(x).match(pattern);
     return captures
@@ -354,7 +364,7 @@ export function symbolicProvider(
         0
       )
     );
-    return result(ce.function(fn.symbol, args.map(box)), bound);
+    return result(engine().function(fn.symbol, args.map(box)), bound);
   }
 
   function native(x: unknown) {
@@ -362,6 +372,7 @@ export function symbolicProvider(
     return number(box(x).simplify());
   }
   function solve(input: unknown, variable: number, rhs: number) {
+    const ce = engine();
     const eq = ce.function('Equal', [box(input), box(rhs)]);
     const roots = ce
       .function('Solve', [eq, box(variables[variable])])
@@ -373,6 +384,7 @@ export function symbolicProvider(
 
   return {
     ...expressions,
+    constant: (x: Expression['json']) => expressions.out(engine().box(x)),
     exit,
     variables,
     solve,

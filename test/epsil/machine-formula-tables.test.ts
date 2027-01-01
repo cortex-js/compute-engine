@@ -22,6 +22,13 @@ area`,
       expected: 9,
     },
     {
+      // Both cubes exceed the safe integer range. Their difference is exact.
+      source: `let p = 3*x^2
+let area = integrate(evaluate(p), (x,1000001,1000000))
+area`,
+      expected: -3000003000001,
+    },
+    {
       source: `let shape = [1-x,x]
 let slopes = [D(evaluate(s),x) for s in shape]
 let mat = [[integrate(evaluate(slopes[r]*slopes[c]),(x,0,1)) for c in 1..2] for r in 1..2]
@@ -72,6 +79,9 @@ print(mat)`,
 let area = integrate(evaluate(p), (x,0,print(1)))
 area`,
     `let p = x^32
+let area = integrate(evaluate(p), (x,0,1))
+area`,
+    `let p = sin(x)
 let area = integrate(evaluate(p), (x,0,1))
 area`,
     `let p = [x^2]
