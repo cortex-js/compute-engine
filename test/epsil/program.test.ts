@@ -113,22 +113,29 @@ describe('Program uses one sequence on every execution route', () => {
     expect(ce.box(['Divide', 'c', 'c']).json).toBe(1);
   });
 
-  test('fixed contracts preserve the last valid value when a later store fails', () => {
+  test.each([
+    ['sync', executeEpsil],
+    ['async', executeEpsilAsync],
+  ] as const)('%s loop stores a failed sum and preserves successful list positions', async (_, run) => {
     const prefix = 'function g(x){1/x}; let xs=[1,g("a"),3]; ';
-    const list = executeEpsil(
+    const list = await run(
       new ComputeEngine(),
       prefix + 'let ys=[]; for x in xs {ys=[...ys,x+1]}; ys'
     );
     expect(list.value.toString()).toBe(
       '[2,Error(ErrorCode("incompatible-type", "number", "string"), "a"),4]'
     );
-    const total = executeEpsil(
+    const total = await run(
       new ComputeEngine(),
       prefix + 'let t=0; for x in xs {t=t+x}; t'
     );
-    expect(total.value.json).toBe(1);
-    // The refused value is the error of the failed cell, so the second
-    // diagnostic is that of `t+x` with no assignment: it depends on `xs`.
+    expect(total.value.operator).toBe('Error');
+    expect(total.value.json).toEqual(
+      expect.arrayContaining([
+        ['ErrorCode', "'incompatible-type'", "'number'", "'string'"],
+      ])
+    );
+    // The failed sum is stored. Reading the total propagates the original error.
     expect(total.diagnostics.map((d) => d.message)).toEqual([
       [
         'runtime-error',

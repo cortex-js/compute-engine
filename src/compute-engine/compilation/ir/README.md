@@ -553,12 +553,13 @@ block then writes, and every pattern in the interval mode. On GLSL a point is a
 `vecN`, so the declaration of a point compiles.
 
 JavaScript records these facts by value in `cx.tupleProofs`. A record gets the
-marker `record` only from a tuple. A numeric point keeps a bit for each integer
-component before widening. Destructuring recovers a proved component with
-`tuple.int`, an identity operation. Dynamic indexing still reads the common
-lane. A completed nonrecursive helper can forward either proof from its result.
-A conditional record result keeps the tuple marker when both arms have it. A
-control flow join drops the individual integer proofs.
+marker `record` only from a tuple. A numeric point records the original lane
+of each coordinate widened to real or complex. Destructuring and constant
+indexing recover that lane with `cre` for a real coordinate stored as complex
+and `tuple.int` for a proved integer. A completed nonrecursive helper forwards
+these proofs from its result. A conditional record result keeps the tuple
+marker when both arms have it. A control flow join drops the coordinate
+proofs, and dynamic indexing reads the common lane.
 
 `lower-objects.ts` gives a local JavaScript object its own scalar lane. Its
 layout includes the scoped type key and the fields proved at the constructor.
@@ -3221,15 +3222,19 @@ discard either coordinate when its body does not read `_`. Other dependent
 sources decline. A rectangular product could visit indices outside the range or
 skip elements of a longer row.
 
-On JavaScript, `prefixSum()` of `lower-lists.ts` turns a build of consecutive
-scalar sums into an `iterate` (CE-2926). In
+On JavaScript, `prefix-sums.ts` turns a build of consecutive scalar
+sums into an `iterate`. In
 `Comprehension(Sum(t(p), Limits(p, 1, k)), Element(k, Range(1, n)))`, the term
 must read no `k`, including in a nested loop or a conditional. For `k > 1` the
 loop starts at `k` with the previous sum, so the terms are still added in order.
 Each row starts at `k = 1` with zero. If the range descends, the remaining sums
-are empty. The last clause can also use an explicit step of one. Other steps, a
-filter, a finite `iterationBudget`, and the interval and bigint modes keep the
-ordinary lowering.
+are empty. The last clause can also use an explicit step of one. With a finite
+`iterationBudget`, the guard checks the entire sum before its last pass.
+
+A call of a small user function that returns the sum can use the same carry.
+The check follows the actual parameters and captures of the compiled function.
+Only this call is copied, under the inlining size and growth limits. Other
+steps, a filter, and the interval and bigint modes keep the ordinary lowering.
 
 `ListJoin(L1, …, Ln)` of lists and scalars (a scalar is an element) is a build
 over the sum of the lengths, whose element at `k` is read from the first list
@@ -5486,8 +5491,13 @@ throws `SettleResult` and the program is lowered again with the elements on the
 complex lane, against which the body is checked (CE-5504). An inferred point
 or list of points can take the complex lane of its body in this mode. The
 inferred dimensions still apply, and no recursive call can have assumed a
-different lane (CE-5540). A run-time length of the result is a value of the
-body: the call has two results, the length and then
+different lane (CE-5540). A declared positional numeric tuple can take the
+complex lane on JavaScript when each coordinate fits its declared type.
+`tupleProofs` supplies the original real or integer type of a widened
+coordinate. Without that proof the check uses `complex`.
+
+A run-time length of the result is a value of the body: the call has two
+results, the length and then
 the list, and the JavaScript code reads the length of the returned array
 (`.length`); the function returns one value, as any other. The verifier checks
 that the type of the list result names the length result of the same call.

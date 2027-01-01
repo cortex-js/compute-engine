@@ -22,7 +22,6 @@ import {
   requiredArity,
 } from '../../../common/type/utils.js';
 import {
-  argsOf,
   isRecord,
   elementIndex,
   elementType,
@@ -76,6 +75,7 @@ import {
   userBinding,
 } from './lower-context.js';
 import { SCALARIZE_LIMIT } from './passes.js';
+import { carryPrefixSums, type PrefixCandidate } from './prefix-sums.js';
 import { shaderBounds } from './shader-bounds.js';
 import { emptyBigOpValue } from '../../symbolic/big-op-identity.js';
 import { MAX_CHUNK_COUNT } from '../../numerics/value-scaled-caps.js';
@@ -1009,6 +1009,9 @@ export function listLowering(
     );
   };
 
+  // The loop that gives a scalar Sum, directly or inside its budget check.
+  const sumLoops = new Map<V, V>();
+
   /** `Sum(body, Limits(k, a, b))`: a loop from the identity of `r`. */
   const aggregate = (e: Fn, r: OperatorRow): V => {
     const limits = e.ops[1] as Fn;
@@ -1070,6 +1073,11 @@ export function listLowering(
         ? b.op('range.first', [lo, hi], scalarType('integer'))
         : lo;
       const v = accumulate(e, r, init, first, hi, term, listTerm);
+      if (
+        e.operator === 'Sum' && cx.can.fullRuntime && a === 1 &&
+        type(v).shape.length === 0 && isSubLane(type(v).lane, 'real')
+      )
+        sumLoops.set(v, v);
       const n = type(v).shape[0];
       // Over a range with no term, the interpreter's value is a list of the
       // identity only when the static type of the sum states its length
@@ -1099,7 +1107,7 @@ export function listLowering(
     let lane: Lane = 'real';
     let shape: readonly Length[] = [];
     let axis: number | undefined;
-    return cx.branch(
+    const result = cx.branch(
       e,
       within,
       () => {
@@ -1119,6 +1127,10 @@ export function listLowering(
       },
       true
     )!;
+    const check = b.producers.get(result);
+    if (check?.k === 'if' && sumLoops.has(check.then.yields[0]))
+      sumLoops.set(result, check.then.yields[0]);
+    return result;
   };
 
   /** The fold of `r` over the scalars and the elements of the lists of
@@ -1562,69 +1574,24 @@ export function listLowering(
     return over(e, s, '', (_x, k) => sm.at(k), true, e);
   };
 
-  /** Comprehension(Sum(t(p), Limits(p, 1, k)), …, k in Range(1, n)).
-   *  Carry the last sum in an iterate. Keep the original loop for its
-   *  first term (or no term), then run just its last pass at each k > 1.
-   *  This keeps the order of addition, including the initial 0 + t(1).
-   *  The comprehension already excludes effects. Check the lowered term
-   *  for a read of k, including through a captured variable. */
-  const prefixSum = (e: Fn, s: Source) => {
-    const sum = e.ops[0];
+  // Record the range and its binders here. The final pass sees the helper
+  // bodies and runs after all checks on the original calls.
+  const prefixes = new Map<Instr, PrefixCandidate>();
+  const prefixSum = (e: Fn, s: Source, fixed?: ReadonlySet<V>) => {
     if (
       !cx.can.fullRuntime ||
-      Number.isFinite(cx.budget) ||
       s.unitEnd === undefined ||
       !isFunction(e, 'Comprehension') ||
-      !isFunction(sum, 'Sum') ||
-      sum.nops !== 2 ||
-      !isFunction(sum.ops[1], 'Limits') ||
-      !cx.isLibrary(sum)
+      !isFunction(e.op1) ||
+      (e.op1.operator !== 'Sum' && cx.isLibrary(e.op1))
     )
       return undefined;
     const zero = integer(0);
+    const effects = b.changes();
     return (column: V, out: V) => {
       const build = b.producers.get(out);
-      if (build?.k !== 'region' || build.op !== 'build') return;
-      const [row] = build.regions;
-      const loop = row.body.at(-1);
-      if (
-        loop?.k !== 'loop' ||
-        loop.outs.length !== 1 ||
-        row.yields[0] !== loop.outs[0] ||
-        loop.init[0] !== zero ||
-        cx.constant(loop.lo) !== 1 ||
-        loop.hi !== column ||
-        !isSubLane(type(loop.outs[0]).lane, 'real') ||
-        type(loop.outs[0]).shape.length !== 0
-      )
-        return;
-      const reads = (r: Region): boolean =>
-        r.yields.includes(column) ||
-        r.body.some(
-          (i) => argsOf(i).includes(column) || regionsOf(i).some(reads)
-        );
-      if (reads(loop.body)) return;
-
-      // The last clause varies fastest. k = 1 starts each new row.
-      const previous = b.newValue(type(loop.outs[0]));
-      build.op = 'iterate';
-      build.args.push(zero);
-      row.params.push(previous);
-      row.body.pop();
-      b.reopen(row, () => {
-        const lo = b.newValue(scalarType('integer'));
-        const init = b.newValue(type(previous));
-        b.emit({
-          k: 'if',
-          cond: cx.apply(e, 'Greater', [column, loop.lo]),
-          outs: [lo, init],
-          then: b.region([], () => [column, previous]),
-          else: b.region([], () => [loop.lo, zero]),
-        });
-        loop.lo = lo;
-        loop.init = [init];
-        row.body.push(loop);
-      });
+      if (build?.k === 'region' && build.op === 'build' && b.changes() === effects)
+        prefixes.set(build, { column, fixed, zero });
     };
   };
 
@@ -2551,6 +2518,7 @@ export function listLowering(
     );
     const total = mul(sources[0].length, strides[0]);
     let column: V;
+    const rowIndices = new Set<V>();
     /** The value of `f` with each index at the index `k` of the product. */
     const at = (k: V, f: () => V): V =>
       cx.withFrame(true, (frame) => {
@@ -2558,6 +2526,7 @@ export function listLowering(
           const q = sources.length === 1 ? k : floorDiv(e, k, strides[j]);
           const i = j === 0 ? q : cx.apply(e, 'Mod', [q, s.length]);
           column = s.at(i);
+          if (j < sources.length - 1) rowIndices.add(column);
           const [first, second] = binders[j];
           if (second === undefined) {
             frame.names.set(first, { v: column, role: 'index' });
@@ -2626,7 +2595,7 @@ export function listLowering(
     const prefix =
       clauses.length === 1
         ? undefined
-        : prefixSum(e, sources[sources.length - 1]);
+        : prefixSum(e, sources[sources.length - 1], rowIndices);
     const k = b.newValue(scalarType('integer'));
     const [v] = cx.region('build', [total], [k], () => [at(k, element)], e);
     prefix?.(column!, v);
@@ -6960,6 +6929,7 @@ export function listLowering(
     stringSet,
     roundedConstants,
     checkMachineValues,
+    finishPrefixes: (p: Program) => carryPrefixSums(p, b, prefixes, sumLoops),
     checkGuards,
     assignedComprehension,
     snapshot: (e: Fn, table: V, read: (row: V) => V): V => {

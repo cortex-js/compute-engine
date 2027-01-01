@@ -1,3 +1,4 @@
+import { _setPartialValueCheck } from './type-compatibility-error.js';
 // This module wires up lazy references that break circular dependencies.
 // Import it once from the main entry point (index.ts) so the registrations
 // run before any user code.
@@ -26,13 +27,12 @@ import { findUnivariateRoots } from './solve.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { _setCompile } from './stochastic-equal.js';
 
-import { failedDictionaryCouldFit, validateArguments } from './validate.js';
+import { failedArgumentCouldFit, validateArguments } from './validate.js';
 import { declaredArgumentUndecided } from './boxed-function.js';
 import { foldReplacedValue } from './replaced-formula.js';
 import {
   _setDeclaredArgumentUndecided,
   _setFoldReplacedValue,
-  _setFailedDictionaryCouldFit,
   _setValidateArguments,
   functionWithReachableNames,
   namesReadIn,
@@ -75,7 +75,7 @@ _setGetPolynomialDegree((expr, v) =>
 );
 _setFindUnivariateRoots(findUnivariateRoots);
 _setValidateArguments(validateArguments);
-_setFailedDictionaryCouldFit(failedDictionaryCouldFit);
+_setPartialValueCheck(failedArgumentCouldFit);
 _setDeclaredArgumentUndecided(declaredArgumentUndecided);
 _setFoldReplacedValue(foldReplacedValue);
 _setFieldAddN(add);

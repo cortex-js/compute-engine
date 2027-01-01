@@ -151,6 +151,33 @@ frac(2, 4) == frac(1, 2)`
     expect(r.value!.toString()).toBe('True');
   });
 
+  test('a constructed value differs from a plain value in either order (CE-4107)', () => {
+    const ce = circleEngine();
+    const c = ce.box(['circle', 1, 2, 3]).evaluate();
+    for (const other of [ce.Nothing, ce.number(3), ce.True, ce.string('a'), ce.expr({ dict: { x: 1, y: 2, r: 3 } })]) {
+      expect(c.isEqual(other)).toBe(false);
+      expect(other.isEqual(c)).toBe(false);
+    }
+    // This call might still need to run the constructor body.
+    expect(ce.box(['circle', 'u']).isEqual(ce.Nothing)).toBeUndefined();
+  });
+
+  test('nested constructed values and nothing are valid payloads', () => {
+    const r = executeEpsil(new ComputeEngine(), `type Cell = tuple<value: number, next: Cell | nothing>
+type Point = record{x: number}
+function Point(x: number) { {x: x} }
+type Segment = tuple<a: Point, b: Point>
+(Cell(1, nothing) == nothing, Segment(Point(1), Point(2)) == nothing)`);
+    expect(r.value!.json).toEqual(['Tuple', 'False', 'False']);
+  });
+
+  test('a sum variant differs from nothing and a plain number (CE-4107)', () => {
+    const r = executeEpsil(new ComputeEngine(), `type Shape = Hollow | Circle(r: number)
+let p = Circle(2)
+(p == nothing, p != nothing, 3 == p, p == Hollow)`);
+    expect(r.value!.json).toEqual(['Tuple', 'False', 'True', 'False', 'False']);
+  });
+
   test('same tag, different payloads compare unequal', () => {
     const ce = circleEngine();
     const a = ce.box(['circle', 1, 2, 3]).evaluate();

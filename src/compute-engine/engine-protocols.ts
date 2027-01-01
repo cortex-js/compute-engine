@@ -1,3 +1,4 @@
+import { partialValueFits } from './boxed-expression/type-compatibility-error.js';
 import { replacingImport } from './import-views.js';
 import { assertDocumentRegistryWritable } from './document-registry-lifetime.js';
 import {
@@ -8238,7 +8239,7 @@ function propertyValueError(
    * that its program resolved (`storedTextResolver`). */
   record: ProtocolRecord
 ): Expression | null {
-  if (!value.isValid || !isDecidedReceiverType(value.type.type)) return null;
+  if (value.isValid && !isDecidedReceiverType(value.type.type)) return null;
   let expected: Type;
   try {
     expected = parseType(
@@ -8254,6 +8255,11 @@ function propertyValueError(
     );
   } catch {
     return null;
+  }
+  if (!value.isValid) {
+    const fits = partialValueFits(value, expected);
+    if (fits === false) return ce.typeError(expected, value.type, value);
+    return fits === undefined ? value : null;
   }
   const checked = checkType(ce, value, expected);
   return checked.isValid ? null : checked;

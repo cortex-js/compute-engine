@@ -137,11 +137,12 @@ print(c)`)
     expect(inBody(['one', 's'])).toBe('r');
   });
 
-  test('a variable refuses a list of symbols that holds a failed element', () => {
+  test('a variable admits a list of symbols that holds a failed element', () => {
     const ce = new ComputeEngine();
     ce.declare('c', 'list<symbol | list<number>>');
     const failed = ce.box(['List', 1, ce.error('missing')]);
-    expect(() => ce.assign('c', ce.box(['List', 'r', failed]))).toThrow();
+    ce.assign('c', ce.box(['List', 'r', failed]));
+    expect(ce.box('c').evaluate().toString()).toBe('[r,[1,Error("missing")]]');
     ce.assign('c', ce.box(['List', 'r', ['List', 1, 2]]));
     expect(ce.box('c').evaluate().toString()).toBe('[r,[1,2]]');
   });

@@ -45,6 +45,33 @@ export function statementDeclaredNames(op: Expression): string[] {
 }
 
 /**
+ * Visit the value and attribute expressions read by a declaration. A
+ * positional type and the type entry of its attributes dictionary are syntax.
+ * Paths count dictionary values in entry order.
+ */
+export function visitDeclarationValues(
+  args: readonly Expression[],
+  visit: (value: Expression, path: number[]) => void
+): void {
+  for (let i = 1; i < args.length; i++) {
+    const op = args[i];
+    if (i === 1 && isSymbol(op)) continue;
+    if (i === args.length - 1 && isDictionary(op))
+      op.entries.forEach(([key, value], j) => {
+        if (key !== 'type') visit(value, [i, j]);
+      });
+    else if (i === args.length - 1 && isFunction(op, 'Dictionary'))
+      op.ops.forEach((entry, j) => {
+        if (!isFunction(entry, 'KeyValuePair')) return;
+        const key = entry.op1;
+        if ((isString(key) ? key.string : sym(key)) !== 'type')
+          visit(entry.op2, [i, j, 1]);
+      });
+    else visit(op, [i]);
+  }
+}
+
+/**
  * The initial value of the `Declare` with the operands `args` (not
  * canonical) when the declaration states no type: the positional value
  * (`Declare(f, "unknown", v)`) or the `value` entry of an attributes

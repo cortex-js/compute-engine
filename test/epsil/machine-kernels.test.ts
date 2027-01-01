@@ -24,7 +24,7 @@ test('a prepared scalar expression can only read its own slots', () => {
   expect(closedScalarCode(expr, vars)).toBeDefined();
 });
 
-test('a solver samples a mutable scalar once per call, a lazy rule cannot', () => {
+test('a solver and a rule each read a mutable scalar at their call', () => {
   twice(
     `let t=4
 function solveForT() {findRoot(x^2-t,[(x,1)]).parameters.x}
@@ -33,11 +33,8 @@ t=9
 [a,solveForT()]`,
     [expect.closeTo(2, 7), expect.closeTo(3, 7)]
   );
-  expect(
-    compileEpsil('let t=4\nlet a=replaceAll(evaluate(x^2),Rule(x,t))\nt=9\na', {
-      structured: true,
-    }).kind
-  ).toBe('declined');
+  twice('let t=4\nlet a=replaceAll(evaluate(x^2),Rule(x,t))\nt=9\na', 16);
+  twice('let t=4\nlet a=replaceAll(evaluate(x^2),Rule(x,t))\nt=9\n[a,replaceAll(evaluate(x^2),Rule(x,t))]', [16,81]);
 });
 
 test.each([

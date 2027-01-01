@@ -71,6 +71,8 @@ describe('operators of a data set on JavaScript', () => {
     [['Differences', ['Differences', 'K']]],
     [['Max', ['Differences', 'L']]],
     [['Quantile', 'L', 'x']],
+    [['WithRandomSeed', 7, ['Quantile', 'L', ['Random']]]],
+    [['WithRandomSeed', 7, ['Histogram', 'L', ['Add', 2, ['Floor', ['Multiply', 10, ['Random']]]]]]],
     [['Quantile', 'L', 0.5]],
     [['Quantile', 'K', 1]],
     [['Quantile', 'L', ['List', 0.25, 0.5, 'x']]],

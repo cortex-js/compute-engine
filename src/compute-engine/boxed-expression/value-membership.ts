@@ -1,3 +1,4 @@
+import { partialValueFits } from './type-compatibility-error.js';
 import type {
   TupleType,
   Type,
@@ -109,6 +110,12 @@ export function typeAcceptsValue(
  */
 export function valueHasType(v: Expression, t: Type): boolean {
   return matchesForValueCheck(v, t) || typeAcceptsValue(v, t);
+}
+
+/** The refusal of a store into a typed slot that holds expressions. */
+export function slotStoreRefusal(v: Expression, t: Type): Expression | undefined {
+  const fits = partialValueFits(v, t, true, valueHasType) ?? valueHasType(v, t);
+  return fits ? undefined : v.engine.typeError(t, v.type, v);
 }
 
 /**

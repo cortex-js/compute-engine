@@ -2,7 +2,7 @@
 
 This directory contains internal specifications, active design work, corpus
 tooling, and historical migration guides. User-facing documentation is under
-[`docs/compute-engine/` in the cortexjs.io repo](https://github.com/cortex-js/cortexjs.io/tree/master/docs/compute-engine)
+[`docs/compute-engine/` in the epsil.dev repo](https://github.com/cortex-js/epsil.dev/tree/master/docs/compute-engine)
 and published at
 [epsil.dev/compute-engine](https://epsil.dev/compute-engine/).
 

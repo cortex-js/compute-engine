@@ -45,6 +45,12 @@ because these steps come first.
 one. Code that runs in it reads the integrand again (`liftIntegrand()`), because the
 names have other definitions while their values are hidden.
 
+When an inner integral gives an infinity times a real factor, the next limit
+needs the sign of that factor over its interval. If the positive and negative
+parts both have positive integrals, the outer integral has no value. Reversing
+the bounds negates a one-sided divergence. The exact and numeric routes share
+this check.
+
 **An integral that is written back** is a function of its own variable only, when the
 limits name all the parameters of the integrand (`inVariable()`). The numeric method
 declines a parameter that no limit names, so `evaluate().N()` would have no value.

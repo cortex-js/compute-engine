@@ -1009,30 +1009,21 @@ and after `x = err` with an earlier value of `x`, a read of `x` gives the error,
 and the program reports it. A value of the wrong type is still refused: with
 `x: number`, `x = "a"` is an `incompatible-type` error.
 
+A packed numeric array reports a failed cell write and keeps the previous
+number (user decision of 2026-12-31). A host holding its live numeric buffer
+therefore sees the same bytes. An expression-backed cell stores the error.
+
 The cost of rules 2 and 4 is that a failure in a part that no operation reads
 does not appear in the result. An Epsil program reports an error in a value that
 a statement assigns, also when no later statement reads the failed part.
 
 ### Where the engine does not follow these rules yet
 
-Measured on 2026-12-28 at `a41d61d0a90750aaf820f3f66008c7c44635e625`, in the
-interpreter.
+The interpreter's remaining cases are listed below.
 
 | Rule | Program | Today | By the rule | Issue |
 | --- | --- | --- | --- | --- |
-| 4 | `(t => t[1])((2, err))` | not evaluated | `2` | CE-4849 |
-| 4 | `map(t => t[1], [(2, err), (1, 2)])` | `[err, 1]` | `[2, 1]` | CE-4849 |
-| 3 | `(2, err) + (1, 1)` | not evaluated | the error | CE-4849 |
-| 5 | `(2, err) == (2, 1)` | not evaluated | the error | CE-4849 |
-| 3 | `norm([3, err])`, and `dot`, `trace`, `determinant`, `inverse` | the list or the matrix | the error | CE-5491 |
 | 3 | `take([1, 2], err)`, `reverse(err)` | not evaluated | the error | CE-5493 |
-| type | `let x: list<number> = [1, err]` | refused | accepted | CE-5495 |
-| store | `let x: number = err`, then `x` | no value | the error | CE-5497 |
-| store | `let x = 1`, `x = err`, then `x` | `1` | the error | CE-5497 |
-| type | `((n: integer) => 3)(v)`, with `v` an `any` that holds `[err, 2]` | `3` | an `incompatible-type` error | CE-4945 |
-
-CE-4807 (a named function called with a dictionary by an operator) is a
-deviation from rule 4 too.
 
 ### The mechanism
 
@@ -1062,8 +1053,8 @@ The cases that do not absorb are the first three exits of `_invalidValue()`
   collection type: the element type of a list literal leaves the failed cell
   out (`[1, err, 3]` is typed `vector<integer^3>`), so `[1, err, 3]` retains a
   collection type, not the whole-value type `error`, and `ListJoin` splices it
-  as it splices any list. Today a variable declared `list<number>` refuses
-  `[1, err, 3]`, against the rule above (CE-5495).
+  as it splices any list. A variable declared `list<number>` accepts
+  `[1, err, 3]` and checks the two successful elements.
   Giving containers a validity notion distinct from their cells (a valid list
   with invalid cells) is a possible future refinement, not current behavior.
 
@@ -1215,10 +1206,10 @@ The cases that do not absorb are the first three exits of `_invalidValue()`
     gives its value. `map(x => x["b"], [{a: err, b: 2}, {a: 1, b: 5}])` is
     `[2, 5]`, and `x => x["a"]` gives `[err, 1]`. `Filter`, `Reduce` and the
     other operators that call a function literal do the same. The valid
-    entries must fit the declared type of the parameter. An operator that
-    calls a named function with such a dictionary keeps the call unevaluated
-    today (CE-4807), and so does a call of any function with a tuple that has
-    a failed part (CE-4849). The predicate is `isFrozenArgument()`
+    entries must fit the declared type of the parameter, including for a
+    named function or a value captured by the callback. A tuple with a failed
+    coordinate likewise passes as one argument. Its arity and successful coordinates must fit the parameter,
+    as the successful cells of a list must. The predicate is `isFrozenArgument()`
     (`boxed-expression/error-value.ts`).
 
   A lazy operator holds its operands as written: a held `List` or `Set`
@@ -1682,7 +1673,10 @@ both routes. A user function with one clause (a function literal, a
 function held as a value, an Epsil `function` with one parameter list) now
 accepts a `NaN` argument at every parameter typed with a numeric type, at
 boxing (`acceptsNaNArgument`, `boxed-expression/validate.ts`) and when it is
-applied (`acceptNaNAtNumericParams`, `function-utils.ts`). A function with
+applied (`acceptNaNAtNumericParams`, `function-utils.ts`). The same admission
+applies when a collection operator supplies each element to the function.
+With `function f(x: real) { 7 }`, mapping `f` over `[NaN, Missing]` gives
+`[7, 7]`. A function with
 several clauses does NOT accept `NaN` at a numeric parameter (user decision
 2026-10-17, which amends this ruling): the clauses are selected by the value
 of the argument, and no clause is the correct one for `NaN` (`fib(NaN)` with
@@ -2634,15 +2628,9 @@ document's history):
   type of a list or set literal when another element of the same level
   succeeded (user decision 2026-10-22). A level whose elements all failed
   keeps the type `list<unknown>` (`[Sin("a")]`), because a cell type
-  `never` would be read as a type with no value. (The next statement is current behavior. The decision of 2026-12-28, §3,
-  replaces it: a failed part passes a declared type.) A symbol with a declared
-  type still refuses such a list unless the declared element type admits
-  `error` (`any`, `unknown`, an explicit `error` arm): the declared-type
-  check reads the elements of the value, not only its type
-  (`failedElementRefusedBy`, `boxed-expression/type-compatibility-error.ts`).
-  A parameter binding does not refuse it: a call of a function whose
-  parameter is declared `list<number>` with the argument `[1, Sin("a")]`
-  runs. It was
+  `never` would be read as a type with no value. A declaration and a parameter binding
+  both check the successful elements. A variable or parameter declared
+  `list<number>` accepts `[1, Sin("a")]`. The type of a list with a failed cell was
   `list<unknown>` from 2026-10-19 to 2026-10-22, and `error` before
   2026-10-19, when `ListJoin` wrapped such a list as one element. A NaN or
   `~oo` cell is an

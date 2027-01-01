@@ -29,7 +29,7 @@ import {
   isAbsentableCollectionOperand,
   isAbsentScalarSymbol,
   isBareTupleOperand,
-  listCoordinateTupleOperandError,
+  arithmeticTupleOperandError,
   markAbsentPointCells,
   nonNumericOperandError,
   settledAbsentableValue,
@@ -10604,8 +10604,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         );
         if (nonNumeric !== undefined) return nonNumeric;
         // A tuple with a list coordinate is data, not a point: arithmetic
-        // over it is an error (see `listCoordinateTupleOperandError`).
-        const listTuple = listCoordinateTupleOperandError(engine!, [num, den]);
+        // over it is an error (see `arithmeticTupleOperandError`).
+        const listTuple = arithmeticTupleOperandError(engine!, 'Divide', [num, den]);
         if (listTuple !== undefined) return listTuple;
         const evalNum = num;
         const evalDen = den;
@@ -14782,8 +14782,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         const nonNumeric = nonNumericOperandError(engine!, [x], 'Negate');
         if (nonNumeric !== undefined) return nonNumeric;
         // A tuple with a list coordinate is data, not a point: arithmetic
-        // over it is an error (see `listCoordinateTupleOperandError`).
-        const listTuple = listCoordinateTupleOperandError(engine!, [x]);
+        // over it is an error (see `arithmeticTupleOperandError`).
+        const listTuple = arithmeticTupleOperandError(engine!, 'Negate', [x]);
         if (listTuple !== undefined) return listTuple;
         const evalX = x;
         // The negation of a kind value (a residue class) is the answer of
@@ -15441,8 +15441,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const nonNumeric = nonNumericOperandError(engine!, [x, n], 'Power');
           if (nonNumeric !== undefined) return nonNumeric;
           // A tuple with a list coordinate is data, not a point: arithmetic
-          // over it is an error (see `listCoordinateTupleOperandError`).
-          const listTuple = listCoordinateTupleOperandError(engine!, [x, n]);
+          // over it is an error (see `arithmeticTupleOperandError`).
+          const listTuple = arithmeticTupleOperandError(engine!, 'Power', [x, n]);
           if (listTuple !== undefined) return listTuple;
           // The exponent carrier, enforced at the evaluate seam (see the
           // comment on the signature above): a `~oo` exponent — infinite
@@ -22022,8 +22022,8 @@ function addEvaluatedOperands(
   const nonNumeric = nonNumericOperandError(engine!, evaluated, 'Add');
   if (nonNumeric !== undefined) return nonNumeric;
   // A tuple with a list coordinate is data, not a point: arithmetic
-  // over it is an error (see `listCoordinateTupleOperandError`).
-  const listTuple = listCoordinateTupleOperandError(engine!, evaluated);
+  // over it is an error (see `arithmeticTupleOperandError`).
+  const listTuple = arithmeticTupleOperandError(engine!, 'Add', evaluated);
   if (listTuple !== undefined) return listTuple;
   // The driver's missing-value gate saw the operands UNEVALUATED
   // (`Add` is lazy), so an absence produced by the evaluation above —
@@ -22259,8 +22259,8 @@ function mulEvaluatedOperands(
   const nonNumeric = nonNumericOperandError(engine!, evaluated, 'Multiply');
   if (nonNumeric !== undefined) return nonNumeric;
   // A tuple with a list coordinate is data, not a point: arithmetic
-  // over it is an error (see `listCoordinateTupleOperandError`).
-  const listTuple = listCoordinateTupleOperandError(engine!, evaluated);
+  // over it is an error (see `arithmeticTupleOperandError`).
+  const listTuple = arithmeticTupleOperandError(engine!, 'Multiply', evaluated);
   if (listTuple !== undefined) return listTuple;
   // See the matching note in `Add`: `Multiply` is lazy, so the driver's
   // missing-value gate never saw the EVALUATED operands, and the

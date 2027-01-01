@@ -7158,7 +7158,7 @@ function elementAssignment(
 ): MathJsonExpression {
   if (parser.isLibraryFunction(target.list))
     return assignmentToLibraryFunction(parser, target.list, start);
-  if (operator(rhs) === 'Assign') rhs = ['Error', "'chained-assignment'"];
+  if (operator(rhs) === 'Assign') return ['Error', "'chained-assignment'"];
   const result: MathJsonExpression = [
     'Assign',
     target.list,
@@ -7356,7 +7356,7 @@ function parseAssign(
   lhs: MathJsonExpression,
   until?: Readonly<Terminator>
 ): MathJsonExpression | null {
-  let result = parseAssignStatement(parser, lhs, until);
+  const result = parseAssignStatement(parser, lhs, until);
   // An assignment is a statement, not a value, so a chained assignment
   // `a \coloneq b \coloneq 3` is a syntax error, as in Epsil: write two
   // statements, `b \coloneq 3; a \coloneq b`.
@@ -7364,11 +7364,7 @@ function parseAssign(
     operator(result) === 'Assign' &&
     operator(operand(result, 2)) === 'Assign'
   )
-    result = [
-      'Assign',
-      operand(result, 1)!,
-      ['Error', "'chained-assignment'"],
-    ] as MathJsonExpression;
+    return ['Error', "'chained-assignment'"];
   if (result !== null && typeof result === 'object') {
     // An assignment to a list element changes the list in scope, and does not
     // declare a local (`ELEMENT_ASSIGNS`).

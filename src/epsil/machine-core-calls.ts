@@ -1,6 +1,7 @@
 import { prepareSystem } from './machine-ode.js';
 import { Complex } from 'complex.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
+import { polynomialDegree } from '../compute-engine/boxed-expression/polynomials.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -132,15 +133,35 @@ export function prepareCoreCalls(
       }
     });
   }
-  // When exact values are observable, prepare only closed calls that
-  // deliver a result directly. Never enter a quotation to find calls.
-  for (const n of outputs ?? references.keys()) {
+  // Obtain the whole list before rounding any of its operands.
+  function integerList(site: Node, call: Node) {
+    const answer = engine().box(call).evaluate();
+    if (
+      isFunction(answer, 'List') &&
+      answer.ops.every((v) => isNumber(v) && Number.isSafeInteger(v.re))
+    )
+      values.set(
+        site,
+        answer.ops.map((v) => v.re)
+      );
+  }
+  // Exact integer lists are lossless even inside the program. Other
+  // prepared numbers may approximate only at the numerical boundary.
+  for (const n of references.keys()) {
     const head = op(n);
-    if (head === 'NDSolve' && facts.library(n)) {
+    if (
+      outputs &&
+      !outputs.has(n) &&
+      head !== 'ContinuedFraction' &&
+      head !== 'IntegerDigits'
+    )
+      continue;
+    if (!facts.library(n)) continue;
+    if (head === 'NDSolve') {
       values.set(n, prepareSystem(n, facts));
       continue;
     }
-    if (head === 'ContinuedFraction' && facts.library(n)) {
+    if (head === 'ContinuedFraction') {
       // Rounding an irrational before expansion can change the length
       // and even the last term of the requested prefix.
       const [x, k] = operands(n);
@@ -162,26 +183,10 @@ export function prepareCoreCalls(
         machineValue(arg)! > 0
       )
         exact = ['Sqrt', machineValue(arg)!];
-      if (exact !== undefined) {
-        const answer = engine()
-          .box(['ContinuedFraction', exact, count])
-          .evaluate();
-        if (
-          isFunction(answer, 'List') &&
-          answer.ops.every((v) => isNumber(v) && Number.isSafeInteger(v.re))
-        )
-          values.set(
-            n,
-            answer.ops.map((v) => v.re)
-          );
-      }
+      if (exact !== undefined) integerList(n, [head, exact, count]);
       continue;
     }
-    if (
-      head === 'IntegerDigits' &&
-      facts.library(n) &&
-      operands(n).length === 1
-    ) {
+    if (head === 'IntegerDigits' && operands(n).length === 1) {
       // Never recover digits from a rounded double. A closed literal or
       // small factorial has an independent exact source before erasure.
       let x = operands(n)[0];
@@ -194,35 +199,23 @@ export function prepareCoreCalls(
         if (definition && operator(definition) === 'Declare')
           x = simpleInitializer(definition) ?? x;
       }
-      let value: Node | undefined;
-      if (
-        typeof x === 'object' &&
-        'num' in x &&
-        /^-?\d{16,512}$/.test(String(x.num)) &&
-        typeof x.num === 'string'
-      )
-        value = { num: x.num };
       const [k] = operands(x);
       if (
-        op(x) === 'Factorial' &&
-        facts.library(x) &&
-        operands(x).length === 1 &&
-        integerLiteral(k) &&
-        machineValue(k)! >= 0 &&
-        machineValue(k)! <= 170
+        (typeof x === 'object' &&
+          'num' in x &&
+          typeof x.num === 'string' &&
+          /^-?\d{16,512}$/.test(x.num)) ||
+        (op(x) === 'Factorial' &&
+          facts.library(x) &&
+          operands(x).length === 1 &&
+          integerLiteral(k) &&
+          machineValue(k)! >= 0 &&
+          machineValue(k)! <= 170)
       )
-        value = ['Factorial', machineValue(k)!];
-      if (value !== undefined) {
-        const answer = engine().box(['IntegerDigits', value]).evaluate();
-        if (isFunction(answer, 'List') && answer.ops.every(isNumber))
-          values.set(
-            n,
-            answer.ops.map((v) => v.re)
-          );
-      }
+        integerList(n, [head, x]);
       continue;
     }
-    if (head === 'Integrate' && facts.library(n)) {
+    if (head === 'Integrate') {
       const result = closedIntegral(n, facts);
       if (result) {
         values.set(n, result.value);
@@ -242,19 +235,20 @@ export function prepareCoreCalls(
       }
     }
     if (head !== 'Solve' && head !== 'NSolve') continue;
-    // Equation services can take live inputs. A real annotation alone
-    // does not rule out an exact value in a lexical slot.
-    if (outputs || materialized?.has(n)) continue;
+    // Rewrite owns exact Solve results. It can return a closed NSolve,
+    // but live inputs in its lexical slots may still be exact Core values.
+    if ((outputs && head === 'Solve') || materialized?.has(n)) continue;
     const [eq, variable] = operands(n);
     // Systems and domain specifications have their own contracts.
-    if (!eq || !variable || !symbol(variable) || op(eq) !== 'Equal') continue;
+    if (!eq || !variable || !symbol(variable) || op(eq) === 'List') continue;
+    const sides = facts.equationSides(eq);
     const fail = (site: Node): never => {
       throw new UnsupportedProgram(
         site,
         'Expected a closed univariate equation.'
       );
     };
-    // A declared unknown can restrict the solution domain. The
+    // A declaration or a runtime assumption can restrict the domain. The
     // unrestricted Core placeholder is valid only without such a scope.
     const name = symbol(variable)!;
     const enclosing = new Set<Node>();
@@ -262,64 +256,53 @@ export function prepareCoreCalls(
     if (
       engine().lookupDefinition(name) ||
       operands(n).length !== 2 ||
-      operands(eq).length !== 2 ||
+      sides.length !== 2 ||
       bindings[id(variable)]?.form !== 'parameter' ||
       bindings.some(
         (b) =>
-          b.name === name &&
-          (b.kind === 'program' ||
-            b.kind === 'external' ||
-            (b.kind === 'local' &&
-              enclosing.has(b.owner) &&
-              (b.form !== 'parameter' || operator(b.owner) === 'Function') &&
-              b !== bindings[id(variable)]))
+          (b.kind === 'library' && b.name === 'Assume') ||
+          (b.name === name &&
+            (b.kind === 'program' ||
+              b.kind === 'external' ||
+              (b.kind === 'local' &&
+                enclosing.has(b.owner) &&
+                (b.form !== 'parameter' || operator(b.owner) === 'Function') &&
+                b !== bindings[id(variable)])))
       )
     )
       fail(n);
     bound.add(variable);
     let remaining = 64;
-    // Translate syntax only. Core owns differentiation, solving and
-    // solution ordering. Limit both source size and polynomial degree.
-    function term(x: Node, index: number, limit: number): [Node, number] {
+    function term(x: Node, index: number): Node {
       if (--remaining < 0) return fail(x);
-      if (symbol(x) && id(x) === index) {
-        bound.add(x);
-        return [unknown, 1];
+      if (integerLiteral(x)) return machineValue(x)!;
+      const power = variablePower(x, index, facts);
+      if (power) {
+        bound.add(power.base);
+        return power.degree === 1 ? unknown : ['Power', unknown, power.degree];
       }
-      const value = finiteLiteral(x);
-      if (value !== undefined && integerLiteral(x)) return [value, 0];
       const args = operands(x);
       const [a, b] = args;
       const tag = op(x);
-      if (tag === 'Negate' && args.length === 1) {
-        const [base, degree] = term(a, index, limit);
-        return [['Negate', base], degree];
-      }
+      if (tag === 'Negate' && args.length === 1)
+        return ['Negate', term(a, index)];
       if (args.length !== 2) return fail(x);
-      if (tag === 'Power') {
-        const k = finiteLiteral(b);
-        if (
-          k === undefined ||
-          !integerLiteral(b) ||
-          k < 1 ||
-          k > limit ||
-          !symbol(a) ||
-          id(a) !== index
-        )
-          return fail(x);
-        bound.add(a);
-        return [['Power', unknown, k], k];
-      }
       if (tag !== 'Add' && tag !== 'Multiply' && tag !== 'Subtract')
         return fail(x);
-      const [left, l] = term(a, index, limit);
-      const [right, r] = term(b, index, limit);
-      const degree = tag === 'Multiply' ? l + r : Math.max(l, r);
-      if (degree > limit) return fail(x);
-      return [[tag, left, right], degree];
+      return [tag, term(a, index), term(b, index)];
+    }
+    function polynomial(x: Node, index: number, limit: number): [Node, number] {
+      const formula = term(x, index);
+      // Bound the work before cancellation can reduce the degree.
+      const degree = polynomialDegree(
+        engine().box(formula, { form: 'raw' }),
+        unknown
+      );
+      if (degree < 0 || degree > limit) return fail(x);
+      return [formula, degree];
     }
     function side(x: Node): [Node, number] {
-      if (op(x) !== 'D') return term(x, id(variable), 5);
+      if (op(x) !== 'D') return polynomial(x, id(variable), 5);
       const [body, formal] = operands(x);
       if (
         operands(x).length !== 2 ||
@@ -330,15 +313,16 @@ export function prepareCoreCalls(
       bound.add(formal);
       let target = body;
       let index = id(formal);
-      // Inline only a unique, immutable unary definition applied to the
-      // dummy itself. Its body has no free reads, calls or side effects.
-      if (typeof op(body) === 'number') {
+      // D(f,x) applies the same unary definition as D(f(x),x).
+      // Its body must have no free reads, calls or side effects.
+      if (bindings[id(body)]?.form === 'function') {
         const def = facts.definition(id(body)) ?? fail(body);
-        const [arg] = operands(body);
+        const args = symbol(body) ? [formal] : operands(body);
+        const [arg] = args;
         if (
           operator(def) !== 'DefineFunction' ||
           !facts.immutable(body) ||
-          operands(body).length !== 1 ||
+          args.length !== 1 ||
           !symbol(arg) ||
           id(arg) !== index
         )
@@ -355,11 +339,11 @@ export function prepareCoreCalls(
         index = id(param);
         bound.add(arg);
       }
-      const [formula, degree] = term(target, index, 6);
+      const [formula, degree] = polynomial(target, index, 6);
       return [['D', formula, unknown], degree - 1];
     }
-    const [a, b] = operands(eq);
-    if (facts.library(n) && integerLiteral(b) && finiteLiteral(b) === 0) {
+    const [a, b] = sides;
+    if (!outputs && integerLiteral(b) && finiteLiteral(b) === 0) {
       const polynomial = monicInputs(a, id(variable), facts);
       if (polynomial) {
         for (const x of polynomial.locals) bound.add(x);
@@ -375,12 +359,13 @@ export function prepareCoreCalls(
     }
     const [lhs, degree] = side(a);
     const slot = calls.length;
-    const explicit =
-      op(b) === 'Evaluate' && operands(b).length === 1
-        ? operands(b)[0]
-        : undefined;
-    if (head === 'NSolve' && explicit !== undefined && symbol(explicit)) {
-      const input = explicit;
+    const input = facts.explicit(b) ?? b;
+    if (
+      !outputs &&
+      head === 'NSolve' &&
+      symbol(input) &&
+      id(input) !== id(variable)
+    ) {
       // A monic power of degree one or two has a finite numeric
       // solution list for every finite real right-hand side.
       if (
@@ -394,7 +379,7 @@ export function prepareCoreCalls(
       );
       continue;
     }
-    const [rhs, other] = side(explicit ?? b);
+    const [rhs, other] = side(input);
     if (Math.max(degree, other) < 1) fail(eq);
     const parent = parents.get(n);
     try {
@@ -413,23 +398,44 @@ export function prepareCoreCalls(
   return { values, sites, dummies, calls, required };
 }
 
-function realInput(n: Node, facts: KernelFacts) {
-  const real = (x: Node) => {
-    if (finiteLiteral(x) !== undefined) return true;
-    if (!symbol(x) || !facts.immutable(x)) return false;
+// Rounding an exact integer before subtraction can change root multiplicity.
+type Bounds = readonly [lo: number, hi: number, integers: boolean];
+
+function literalBounds(x: Node): Bounds | undefined {
+  const value = finiteLiteral(x);
+  if (value !== undefined && Math.abs(value) <= Number.MAX_SAFE_INTEGER)
+    return [value, value, Number.isSafeInteger(value)];
+}
+
+function realInput(n: Node, facts: KernelFacts): Bounds | undefined {
+  const real = (x: Node): Bounds | undefined => {
+    if (!symbol(x)) return literalBounds(x);
+    if (!facts.immutable(x)) return;
     const index = facts.id(x);
-    if (facts.scalarInput(index)) return true;
     const def = facts.definition(index);
     const value =
       def && operator(def) === 'Declare' ? initializer(def) : undefined;
-    return value !== undefined && finiteLiteral(value) !== undefined;
+    if (value !== undefined) return literalBounds(value);
+    if (facts.scalarInput(index)) return [-Infinity, Infinity, false];
   };
-  return real(n) || facts.parameterSources(facts.id(n))?.args.every(real);
+  const sources = facts.parameterSources(facts.id(n));
+  if (!sources) return real(n);
+  let lo = Infinity;
+  let hi = -Infinity;
+  let integers = true;
+  for (const arg of sources.args) {
+    const bounds = real(arg);
+    if (!bounds) return;
+    lo = Math.min(lo, bounds[0]);
+    hi = Math.max(hi, bounds[1]);
+    integers &&= bounds[2];
+  }
+  return [lo, hi, integers];
 }
 
 // The integrand is held. Prove closure on the original occurrences before
 // canonicalization can cancel a read or hide a call with effects.
-function closedIntegral(n: Node, facts: KernelFacts) {
+export function closedIntegral(n: Node, facts: KernelFacts) {
   const { bindings, id, op, library } = facts;
   const [body, ...limits] = operands(n);
   if (!limits.length || limits.length > 2) return;
@@ -512,10 +518,22 @@ function closedIntegral(n: Node, facts: KernelFacts) {
     if (result.has('Integrate')) return;
     const value = result.N();
     if (isNumber(value) && value.im === 0 && Number.isFinite(value.re))
-      return { value: value.re, locals };
+      return { value: value.re, exact: result.json, locals };
   } catch {
     return;
   }
+}
+
+// Closed equations and live coefficients use the same lexical unknown.
+function variablePower(x: Node, index: number, facts: KernelFacts) {
+  let degree = 1;
+  if (facts.op(x) === 'Power' && facts.library(x) && operands(x).length === 2) {
+    const [base, k] = operands(x);
+    if (!integerLiteral(k) || machineValue(k)! < 1) return;
+    degree = machineValue(k)!;
+    x = base;
+  }
+  if (symbol(x) && facts.id(x) === index) return { base: x, degree };
 }
 
 // A dense descending polynomial has a fixed degree even when every
@@ -527,35 +545,59 @@ function monicInputs(lhs: Node, variable: number, facts: KernelFacts) {
   const signs: number[] = [];
   let dynamic = false;
   let remaining = 32;
-  function real(x: Node): boolean {
-    if (--remaining < 0) return false;
-    if (finiteLiteral(x) !== undefined) return true;
-    if (symbol(x)) return id(x) !== variable && !!realInput(x, facts);
+  function real(x: Node, explicit = false): Bounds | undefined {
+    if (--remaining < 0) return;
+    const literal = literalBounds(x);
+    if (literal) return literal;
+    if (symbol(x)) {
+      dynamic = true;
+      if (id(x) !== variable) return realInput(x, facts);
+      return;
+    }
     const head = op(x);
     const args = operands(x);
-    if (!library(x)) return false;
-    if (head === 'Negate') return args.length === 1 && real(args[0]);
-    return (
-      (head === 'Add' || head === 'Subtract' || head === 'Multiply') &&
-      args.length === 2 &&
-      args.every(real)
-    );
+    if (!library(x)) return;
+    if (head === 'Negate' && args.length === 1) {
+      const a = real(args[0]);
+      if (a) return [-a[1], -a[0], a[2]];
+      return;
+    }
+    if (args.length !== 2) return;
+    const a = real(args[0]);
+    const b = real(args[1]);
+    if (!a || !b) return;
+    const integers = a[2] && b[2];
+    // An explicitly evaluated product of two machine values has one
+    // rounding. Longer floating expressions can reassociate in Core.
+    if (
+      !integers &&
+      !(
+        explicit &&
+        head === 'Multiply' &&
+        args.every((arg) => symbol(arg) || finiteLiteral(arg) !== undefined) &&
+        [a, b].some(([lo, hi]) => lo === hi && !Number.isInteger(lo))
+      )
+    )
+      return;
+    let bounds: [number, number];
+    if (head === 'Add') bounds = [a[0] + b[0], a[1] + b[1]];
+    else if (head === 'Subtract') bounds = [a[0] - b[1], a[1] - b[0]];
+    else if (head === 'Multiply') {
+      const products = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]];
+      bounds = [Math.min(...products), Math.max(...products)];
+    } else return;
+    // A rounded intermediate may change the number of roots even when
+    // the final coefficient is a small integer.
+    if (
+      bounds[0] >= -Number.MAX_SAFE_INTEGER &&
+      bounds[1] <= Number.MAX_SAFE_INTEGER
+    )
+      return [...bounds, integers];
   }
   function power(x: Node, k: number) {
-    if (k > 1) {
-      const [base, exponent] = operands(x);
-      if (
-        op(x) !== 'Power' ||
-        !library(x) ||
-        operands(x).length !== 2 ||
-        !integerLiteral(exponent) ||
-        finiteLiteral(exponent) !== k
-      )
-        return false;
-      x = base;
-    }
-    if (!symbol(x) || id(x) !== variable) return false;
-    locals.push(x);
+    const term = variablePower(x, variable, facts);
+    if (term?.degree !== k) return false;
+    locals.push(term.base);
     return true;
   }
   let term = lhs;
@@ -574,13 +616,12 @@ function monicInputs(lhs: Node, variable: number, facts: KernelFacts) {
         return;
       coefficient = operands(right)[0];
     }
-    if (op(coefficient) === 'Evaluate' && library(coefficient)) {
-      if (operands(coefficient).length !== 1) return;
-      coefficient = operands(coefficient)[0];
-      if (!real(coefficient)) return;
-      dynamic ||= finiteLiteral(coefficient) === undefined;
-    } else if (!integerLiteral(coefficient)) return;
-    inputs.unshift(coefficient);
+    const input = facts.explicit(coefficient) ?? coefficient;
+    if (!real(input, input !== coefficient)) return;
+    // An explicitly evaluated calculation also needs a machine input
+    // when it contains only literals, outside the closed integer grammar.
+    dynamic ||= input !== coefficient && finiteLiteral(input) === undefined;
+    inputs.unshift(input);
     signs.unshift(op(term) === 'Add' ? 1 : -1);
     term = left;
   }

@@ -181,7 +181,7 @@ const LN_ERROR = [
   ['ErrorTrace', ['ErrorFrame', "'Ln'", 1]],
 ];
 
-describe('CE-4112: a refused value that is an error gives that error', () => {
+describe('storing an error preserves the failure and its location', () => {
   const witness = (declaration: string) =>
     `function f(v) {\n  ${declaration}\n  n = ln(v)\n  n\n}\nf("a")\n`;
 
@@ -204,7 +204,7 @@ describe('CE-4112: a refused value that is an error gives that error', () => {
     ['a loop', 'let m = 0\n  for x in [1, v] { m = h(x) }\n  m'],
     [
       'a name of a pattern',
-      'let a = 0\n  let b = 0\n  (a, b) := (1, h(v))\n  a',
+      'let a = 0\n  let b = 0\n  (a, b) := (1, h(v))\n  b',
     ],
     ['a whole pattern', 'let a = 0\n  let b = 0\n  (a, b) := h(v)\n  a'],
     ['a declared pattern', 'let (a, b) = h(v)\n  a'],
@@ -214,10 +214,215 @@ describe('CE-4112: a refused value that is an error gives that error', () => {
     expect(value.json).toEqual(LN_ERROR);
   });
 
+  // CE-5497 and CE-5495. Storing a value does not demand its failed parts.
+  test.each([
+    ['let x: number = numberFrom("bad")', 'x', 'error'],
+    ['let x = 1\nx = numberFrom("bad")', 'x', 'error'],
+    ['let x = numberFrom("bad")', 'x', 'error'],
+    ['let x: any = numberFrom("bad")', 'x', 'error'],
+    [
+      'type B = object{x: integer}\nlet b = B(x: 1)\nb.x = numberFrom("bad")',
+      'b.x',
+      'error',
+    ],
+    [
+      'let a = arrayFrom([1, 2], "any")\na[1] = numberFrom("bad")',
+      'a[1]',
+      'error',
+    ],
+    ['let x = 1\nx = numberFrom("bad")\nx = 2', 'x', '2'],
+    ['let x: list<number> = [1, numberFrom("bad")]', 'x[1]', '1'],
+    ['let x: tuple<number, number> = (1, numberFrom("bad"))', 'x[1]', '1'],
+    [
+      'let x: record{a: number, b: number} = {a: 1, b: numberFrom("bad")}',
+      'x.a',
+      '1',
+    ],
+    ['let x: list<number> = [1, 2]\nx[2] = numberFrom("bad")', 'x[2]', 'error'],
+  ])(
+    'a stored failure remains readable after %s',
+    async (store, read, expected) => {
+      for (const execute of [executeEpsil, executeEpsilAsync]) {
+        const result = await execute(new ComputeEngine(), store + '\n' + read);
+        if (expected === 'error')
+          expect(result.value.toString()).toContain('invalid-number');
+        else expect(result.value.toString()).toBe(expected);
+        expect(
+          result.diagnostics.some((d) => d.message.includes('invalid-number'))
+        ).toBe(true);
+      }
+    }
+  );
+
+  test.each([
+    ['let x = 1\nx = Error("bad")', 'x'],
+    ['let x = [1, 2]\nx[2] = Error("bad")', 'x[2]'],
+  ])('an error written in place is stored by %s', (store, read) => {
+    const r = executeEpsil(new ComputeEngine(), store + '\n' + read);
+    expect(r.value.toString()).toBe('Error("bad")');
+    expect(r.diagnostics.some((d) => d.message.includes('bad'))).toBe(true);
+  });
+
+  test.each([
+    [
+      'let m = [[1, 2], [3, 4]]',
+      'm[1][2] = numberFrom("bad")',
+      '(m[1][1], isError(m[1][2]), m[2][2])',
+      '(1, True, 4)',
+    ],
+    [
+      'let x = [1, 2, 3]',
+      'x[1..2] = numberFrom("bad")',
+      '(isError(x[1]), isError(x[2]), x[3])',
+      '(True, True, 3)',
+    ],
+    [
+      'let x = [1, 2, 3]',
+      'x[[true, false, true]] = [numberFrom("bad"), 5]',
+      '(isError(x[1]), x[2], x[3])',
+      '(True, 2, 5)',
+    ],
+    ['let x = 1', 'x += numberFrom("bad")', 'isError(x)', 'True'],
+    [
+      'let x = [1, 2]',
+      'x[2] += numberFrom("bad")',
+      '(x[1], isError(x[2]))',
+      '(1, True)',
+    ],
+    [
+      'let x = [1, 2, 3]',
+      'x[1..2] += numberFrom("bad")',
+      '(isError(x[1]), isError(x[2]), x[3])',
+      '(True, True, 3)',
+    ],
+    [
+      'let x = arrayFrom([1, 2], "any")',
+      'x[1] += numberFrom("bad")',
+      '(isError(x[1]), x[2])',
+      '(True, 2)',
+    ],
+    [
+      'let xs = [1, 2, 3]',
+      'parallel for i in 1..1 { xs[[1,2]] += [numberFrom("bad"), 2] }',
+      '(isError(xs[1]), xs[2], xs[3])',
+      '(True, 4, 3)',
+    ],
+    ['let x = [1, numberFrom("bad"), 3]', 'x[1..2] = [4, 5]', 'x', '[4,5,3]'],
+  ])(
+    'a write keeps other cells in %s, %s',
+    async (declaration, write, read, expected) => {
+      for (const evaluate of [executeEpsil, executeEpsilAsync]) {
+        const r = await evaluate(
+          new ComputeEngine(),
+          [declaration, write, read].join('\n')
+        );
+        expect(r.value.toString()).toBe(expected);
+        expect(
+          r.diagnostics.some((d) => d.message[3] === 'invalid-number')
+        ).toBe(true);
+      }
+    }
+  );
+
+  test.each([
+    ['(xs[1], y) := (numberFrom("bad"), 5)', '(True, 5)'],
+    ['(xs[4], y) := (numberFrom("bad"), 5)', '(False, 3)'],
+    ['(xs[1], y) := (numberFrom("bad"), "wrong")', '(False, 3)'],
+    ['(xs[1], y) := numberFrom("bad")', '(False, 3)'],
+    ['(y, xs[1]) := (5, "wrong")', '(False, 3)'],
+  ])(
+    'a mixed assignment checks all leaves and writes every admitted value: %s',
+    (write, expected) => {
+      const r = executeEpsil(
+        new ComputeEngine(),
+        [
+          'let xs: list<number> = [1, 2]',
+          'let y: number = 3',
+          write,
+          '(isError(xs[1]), y)',
+        ].join('\n')
+      );
+      expect(r.value.toString()).toBe(expected);
+      expect(r.diagnostics.length).toBeGreaterThan(0);
+    }
+  );
+
+  test.each([
+    ['[1,1,1]', '[numberFrom("bad"),1]', '(True, 3, 2)'],
+    ['[numberFrom("bad"),1,1]', '[1,1]', '(False, 3, 2)'],
+    ['[1,1,1]', '[1,1]', '(False, 3, 2)'],
+  ])(
+    'parallel selection stores all contributions just as the serial loop does',
+    (initial, delta, expected) => {
+      for (const loop of ['for', 'parallel for']) {
+        const source = [
+          'let xs: list<number> = ' + initial,
+          'let n = 0',
+          loop + ' i in 1..2 { xs[[2,3]] += ' + delta + '; n += 1 }',
+          '(isError(xs[2]), xs[3], n)',
+        ].join('\n');
+        const result = executeEpsil(new ComputeEngine(), source);
+        expect(result.value.toString()).toBe(expected);
+        const reports = result.diagnostics.filter(
+          (d) => d.message[3] === 'invalid-number'
+        );
+        expect(reports).toHaveLength(source.includes('numberFrom') ? 1 : 0);
+      }
+    }
+  );
+
+  test.each(['Assign', 'AddTo'])(
+    'an invalid target is the error of %s',
+    (operator) => {
+      const ce = new ComputeEngine();
+      const target = ce.error('bad-target');
+      const result = ce.box([operator, target.json, 5]).evaluate();
+      expect(result.operator).toBe('Error');
+      expect(result.toString()).toContain('bad-target');
+    }
+  );
+
+  test('an expression array can store a tagged value with a failed part', () => {
+    const source =
+      'type Maybe = Empty | Some(v: list<number>)\nlet x = Some([1, numberFrom("bad")])\nlet a = arrayFrom([1], "any")\na[1] = x\na[1]';
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.value.operator).toBe('Some');
+    expect(result.value.toString()).toContain('invalid-number');
+  });
+
+  test.each(['b.p', 'a[1]'])(
+    '%s checks a successful part even beside an error',
+    (target) => {
+      for (const first of ['1', 'numberFrom("bad")']) {
+        const ce = new ComputeEngine();
+        ce.declare('q', 'real');
+        const source =
+          'type B = object{p: tuple<number, number>}\nlet b = B(p: (5, 6))\nlet a = arrayFrom([(5, 6)], "tuple<number, number>")\n' +
+          target +
+          ' = (' +
+          first +
+          ', if q > 0 { "s" } else { 3 })\n' +
+          target;
+        const result = executeEpsil(ce, source);
+        expect(result.value.toString()).toBe('(5, 6)');
+        expect(
+          result.diagnostics.some((d) => d.message[3] === 'incompatible-type')
+        ).toBe(true);
+      }
+    }
+  );
+
+  test('an invalid list index is refused before storing the failed replacement', () => {
+    const source = 'let x = [1, 2]\nx[5] = numberFrom("bad")\nx';
+    const r = executeEpsil(new ComputeEngine(), source);
+    expect(r.value.toString()).toBe('[1,2]');
+    expect(r.diagnostics.map((d) => d.message[3])).toContain('out-of-range');
+  });
+
   test('the diagnostic of a statement at the top level has the cause', () => {
     const src = 'function h(v) { ln(v) }\nlet n = 7\nn = h("a")\nn';
     const result = executeEpsil(new ComputeEngine(), src);
-    expect(result.value.json).toEqual(7);
+    expect(result.value.json).toEqual(LN_ERROR);
     expect(result.diagnostics.map((d) => d.message)).toEqual([
       [
         'runtime-error',
@@ -239,7 +444,7 @@ describe('CE-4112: a refused value that is an error gives that error', () => {
     );
   });
 
-  test('each form of `Assign` and `Declare`; no variable changes', () => {
+  test('each form of `Assign` and `Declare` stores the values of the matched leaves', () => {
     const ce = new ComputeEngine();
     ce.declare('h', {
       signature: '(any) -> any',
@@ -257,7 +462,7 @@ describe('CE-4112: a refused value that is an error gives that error', () => {
     expect(
       ce.box(['Assign', ['Tuple', 'a', 'b'], ['Tuple', 1, ['h', 1]]]).evaluate()
         .json
-    ).toEqual(failed);
+    ).toEqual(['Tuple', 1, failed]);
     expect(
       ce
         .box([
@@ -276,10 +481,10 @@ describe('CE-4112: a refused value that is an error gives that error', () => {
           ['Tuple', 1, ['h', 1]],
         ])
         .evaluate().json
-    ).toEqual(failed);
-    for (const name of ['n', 'x_1', 'a', 'b'])
-      expect(ce.box(name).evaluate().json).toEqual(7);
-    expect(ce.box('q').evaluate().json).toEqual('q');
+    ).toEqual(['Tuple', 1, failed]);
+    for (const name of ['n', 'x_1', 'b', 'r'])
+      expect(ce.box(name).evaluate().json).toEqual(failed);
+    for (const name of ['a', 'q']) expect(ce.box(name).evaluate().json).toBe(1);
   });
 
   test('a write to a constructor keeps its own error', () => {

@@ -136,6 +136,27 @@ const CASES: [name: string, json: Json, points: Point[], tolerance?: number][] =
   ['PDF, F', ['PDF', ['FRatioDistribution', 'a', 'b'], 'x'], grid({ a: [...POSITIVE, 2000], b: [...POSITIVE, 2000], x: X }), 1e-12],
 ];
 
+test('Student t quantiles in JavaScript (CE-5542)', () => {
+  const quantile = run(['Quantile', ['StudentTDistribution', 'a'], 'x']);
+  expect(quantile({ a: 3, x: 0.3 })).toBeCloseTo(-0.5843897274398182, 12);
+  // One degree of freedom gives the standard Cauchy distribution.
+  expect(quantile({ a: 1, x: 0.75 })).toBeCloseTo(1, 12);
+  expect(quantile({ a: 3, x: 0.5 })).toBe(0);
+  expect(quantile({ a: 3, x: 0 })).toBe(-Infinity);
+  expect(quantile({ a: 3, x: 1 })).toBe(Infinity);
+  const pair = run(['Quantile', ['StudentTDistribution', 'a'], ['List', 0.5, 'x']]);
+  expect(pair({ a: 3, x: 0.3 })).toEqual([0, quantile({ a: 3, x: 0.3 })]);
+});
+
+test('a t quantile reads the degrees of freedom and probability once in order', () => {
+  const json = [
+    'WithRandomSeed', 7,
+    ['Quantile', ['StudentTDistribution', ['Add', 'a', ['Random']]], ['Random']],
+  ];
+  const actual = run(json)({ a: 3 });
+  expect(actual).toBeCloseTo(interpret(json, { a: 3 }), 12);
+});
+
 describe('PDF and CDF on JavaScript give the interpreter value', () => {
   // The whole grid in the nightly tier, and one point in 11 otherwise: no
   // list of values has a length that 11 divides, so the sample takes each

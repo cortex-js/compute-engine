@@ -1,7 +1,6 @@
 import type { rewritePlan } from './machine-rewrite.js';
 import { symbolicPlan } from './machine-symbolic-plan.js';
 import { closedIdentities } from './machine-identities.js';
-import { recurrencePlans } from './machine-recurrences.js';
 import {
   formulaRecords,
   type FormulaRecord,
@@ -68,10 +67,15 @@ export function planFormulas(
   facts: KernelFacts,
   layouts: PointLayouts,
   engine: Expression['engine'],
-  { points: candidates, rewrite }: ReturnType<typeof rewritePlan>
+  {
+    points: replacements,
+    rewrite,
+    native,
+    outputs,
+    recurrences,
+  }: ReturnType<typeof rewritePlan>
 ) {
   const slices = new Map<Node, Slice>();
-  const replacements = new Map<Node, Node[]>();
   const kernels: string[] = [];
   const specialized = new Set<Node>();
   const integrals = planIntegrals(facts);
@@ -80,26 +84,16 @@ export function planFormulas(
   const prepared = new Map<Node, Map<string, Slice>>();
   const indexed = new Map<Node, IndexedRules>();
   const consumed = new Set<Node>();
-  const recurrences = recurrencePlans(statements, facts);
   for (const [node, code] of recurrences.kernels)
     slices.set(node, { kernel: kernels.push(code) - 1 });
-  // A formula can emit a whole result or individual returned cells.
-  // A comprehension source, guard or binding can still have exact uses.
-  const outputs = new Set<Node>();
-  function output(n: Node) {
-    outputs.add(n);
-    const head = facts.op(n);
-    if (head === 'List' || head === 'Tuple') operands(n).forEach(output);
-    else if (head === 'Comprehension') output(operands(n)[0]);
-  }
-  output(statements.at(-1)!);
   const result = {
     outputs,
-    rewrite: rewrite && { ...rewrite, points: candidates },
+    native,
+    rewrite: rewrite && { ...rewrite, points: replacements },
     materialized: undefined as ReturnType<typeof symbolicPlan>,
     recurrences,
     slices,
-    replacements,
+    replacements: rewrite ? undefined : replacements,
     kernels,
     specialized,
     integrals,
@@ -115,13 +109,10 @@ export function planFormulas(
   // A program can contain independent symbolic models. The binding IDs
   // name the union of their variables. Each use has its own rule order.
   const variables: number[] = [];
-  const signatures = new Map<Node, number[]>();
-  for (const [n, pairs] of candidates) {
-    if (recurrences.points.has(n)) continue;
-    const [target, rules] = operands(n);
-    if (op(rules) === 'Comprehension') {
-      const input = operands(target)[0];
-      const plan = indexedRules(n, input, rules, facts, records);
+  for (const n of recurrences.points.keys()) replacements.delete(n);
+  for (const [n, { args, order }] of replacements) {
+    if (!order.length) {
+      const plan = indexedRules(n, args[0], operands(n)[1], facts, records);
       indexed.set(n, plan);
       for (const order of plan.orders.values())
         for (const i of order) if (!variables.includes(i)) variables.push(i);
@@ -131,23 +122,8 @@ export function planFormulas(
         slices.set(list, plan.size);
         consumed.add(list);
       }
-      replacements.set(n, [input]);
-      continue;
     }
-    const names = pairs.map((pair) => {
-      const [name] = operands(pair);
-      if (bindings[id(name)]?.kind !== 'unresolved')
-        throw new UnsupportedProgram(pair);
-      return id(name);
-    });
-    if (!names.length || new Set(names).size !== names.length)
-      throw new UnsupportedProgram(rules, 'Expected distinct rule variables.');
-    for (const i of names) if (!variables.includes(i)) variables.push(i);
-    signatures.set(n, names);
-    replacements.set(n, [
-      operands(target)[0],
-      ...pairs.map((p) => operands(p)[1]),
-    ]);
+    for (const i of order) if (!variables.includes(i)) variables.push(i);
   }
   records.verify();
   const ruleVariables = new Set(variables);
@@ -226,16 +202,13 @@ export function planFormulas(
     engine,
     new Set([...derivatives.values()].map(({ other }) => other)),
     replacements,
-    signatures,
     layouts
   );
   result.materialized = materialized;
   if (materialized) {
-    for (const site of materialized.substitutions.keys()) {
+    for (const site of materialized.substitutions.keys())
       replacements.delete(site);
-      signatures.delete(site);
-    }
-    for (const [call, order] of signatures)
+    for (const [call, { order }] of replacements)
       if (order.some((i) => materialized.coordinates.has(i)))
         throw new UnsupportedProgram(
           call,
@@ -302,16 +275,22 @@ export function planFormulas(
   // A formal substitution can leave free names until its enclosing
   // Simplify. Only a fully reduced scalar may leave that expression.
   const identities = new Set<Node>();
-  for (const [n, [target, rhs]] of replacements) {
+  for (const [
+    n,
+    {
+      args: [target, rhs],
+      order,
+    },
+  ] of replacements) {
     const parent = parents.get(n);
     if (
       !parent ||
       op(parent) !== 'Simplify' ||
       operands(parent).length !== 1 ||
       op(target) !== 'D' ||
-      signatures.get(n)?.length !== 1 ||
+      order.length !== 1 ||
       operands(target).length !== 2 ||
-      symbol(operands(target)[1]) !== bindings[signatures.get(n)![0]].name ||
+      symbol(operands(target)[1]) !== bindings[order[0]].name ||
       !rhs ||
       typeof op(rhs) !== 'number'
     )
@@ -360,11 +339,16 @@ export function planFormulas(
     if (isNumber(x)) return x.im === 0 && Number.isFinite(x.re) && x.re > 0;
     if (isSymbol(x)) {
       const i = variables[names.indexOf(x.symbol)];
-      if (i === undefined || !points.length) return false;
-      return points.every(([n, args]) => {
-        const k = signatures.get(n)?.indexOf(i) ?? -1;
-        return k >= 0 && (finiteLiteral(args[k + 1]) ?? 0) > 0;
-      });
+      if (i === undefined) return false;
+      let supplied = false;
+      for (const [, { args, order }] of points) {
+        if (!order.length) return false;
+        const k = order.indexOf(i);
+        if (k < 0) continue;
+        if ((finiteLiteral(args[k + 1]) ?? 0) <= 0) return false;
+        supplied = true;
+      }
+      return supplied;
     }
     return (
       isFunction(x) &&
@@ -427,11 +411,12 @@ export function planFormulas(
       );
     }
     if (head === 'Integrate' && args.length === 2 && op(b) === 'Tuple') {
-      const [formal, start, end] = operands(b);
+      const [formal, ...limits] = operands(b);
+      const [start, end] = limits.map(machineValue);
       if (
-        operands(b).length !== 3 ||
-        !Number.isSafeInteger(machineValue(start)) ||
-        !Number.isSafeInteger(machineValue(end)) ||
+        limits.length !== 2 ||
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(end) ||
         bindings[id(formal)]?.form !== 'parameter' ||
         op(a) !== 'Evaluate'
       )
@@ -443,18 +428,13 @@ export function planFormulas(
         lower(a, new Map(env).set(id(formal), ce.symbol(name)), depth + 1),
         a
       );
-      if (polynomialDegree(x, name) > 16) return reject(n);
-      const coefficients = getPolynomialCoefficients(x, name) ?? reject(n);
-      // Integrate each monomial exactly before lowering the coefficient
-      // expression. Keep powers in the CE so large integers do not round.
-      const integral = coefficients.map((c, i) => {
-        const d = ce.number(i + 1);
-        const hi = ce.function('Power', [ce.number(machineValue(end)!), d]);
-        const lo = ce.function('Power', [ce.number(machineValue(start)!), d]);
-        const width = ce.function('Subtract', [hi, lo]);
-        return ce.function('Divide', [ce.function('Multiply', [c, width]), d]);
-      });
-      return ce.function('Add', integral).simplify();
+      const degree = polynomialDegree(x, name);
+      if (degree < 0 || degree > 16) return reject(n);
+      const bounds = ce.box(['Tuple', name, start!, end!]);
+      const integral = ce.function('Integrate', [x, bounds]).evaluate();
+      if (!integral.isValid || integral.has(['Integrate', name]))
+        return reject(n);
+      return integral.simplify();
     }
     if (head === 'Expand' && args.length === 1) {
       const each = (x: Formula): Formula =>
@@ -632,8 +612,10 @@ export function planFormulas(
       return ce.function('Divide', [scalar(read(a), a), ce.number(divisor)]);
     }
     if (partialSubstitutions.has(n)) {
-      const [body, ...args] = replacements.get(n)!;
-      const vars = signatures.get(n)!;
+      const {
+        args: [body, ...args],
+        order: vars,
+      } = replacements.get(n)!;
       const rules = Object.fromEntries(
         args.map((arg, i) => [
           names[variables.indexOf(vars[i])],
@@ -817,30 +799,29 @@ export function planFormulas(
   // a bare coefficient need not have its assigned numeric value here.
   // Keep this coordinate out of unrelated substitution signatures.
   const comparisons = new Set<Node>();
-  for (const [call, [left, right]] of equalities) {
-    // One private identity per proven pair. The use check below
-    // rejects an escape, including a print outside the failure arm.
+  // The use check below proves the pair can only be compared. It
+  // needs a shared identity, never a callable scalar kernel.
+  function identity(call: Node, ...nodes: Node[]) {
     const token = { kernel: kernels.push('Symbol()') - 1 };
-    slices.set(left, token);
-    slices.set(right, token);
+    for (const node of nodes) slices.set(node, token);
     comparisons.add(call);
   }
+  for (const [call, pair] of equalities) identity(call, ...pair);
   for (const [n, { use, other, index, name }] of derivatives) {
-    if (!vars[name]) {
-      ce.declare(name, 'real');
-      vars[name] = 'epsilCoordinate' + index;
-    }
+    if (!ce.lookupDefinition(name)) ce.declare(name, 'real');
     const left = scalar(lower(n), n);
     const right = scalar(
       lower(other, new Map([[index, ce.symbol(name)]])),
       other
     );
-    if (!left.isSame(right) || !left.freeVariables.includes(name)) reject(n);
-    const slice = emit(left, n, [], [name]);
-    slices.set(n, slice);
-    slices.set(use, slice);
-    slices.set(other, slice);
-    comparisons.add(parents.get(use)!);
+    if (
+      !left.isValid ||
+      !left.isSame(right) ||
+      left.freeVariables.length !== 1 ||
+      left.freeVariables[0] !== name
+    )
+      reject(n);
+    identity(parents.get(use)!, n, use, other);
   }
   // A substitution helper consumes a formula but returns an ordinary
   // runtime value. Stop dependency propagation at its calls, including
@@ -850,7 +831,12 @@ export function planFormulas(
     number,
     { fn: Node; calls: Node[]; position: number }
   >();
-  for (const [n, [target]] of replacements) {
+  for (const [
+    n,
+    {
+      args: [target],
+    },
+  ] of replacements) {
     if (partialSubstitutions.has(n) || !symbol(target)) continue;
     const index = id(target);
     if (bindings[index]?.form !== 'parameter') continue;
@@ -974,12 +960,17 @@ export function planFormulas(
     }
   }
 
-  for (const [n, [target]] of replacements) {
+  for (const [
+    n,
+    {
+      args: [target, ...rest],
+      order,
+    },
+  ] of replacements) {
     if (partialSubstitutions.has(n)) continue;
-    for (const rhs of replacements.get(n)!.slice(1))
-      if (!facts.passiveRule(rhs)) reject(rhs);
+    for (const rhs of rest) if (!facts.passiveRule(rhs)) reject(rhs);
     consumed.add(target);
-    const slots = signatures.get(n);
+    const slots = order.length ? order : undefined;
     // Dynamic indexing selects a scalar or subtable at run time.
     // Verify every possible selection against the same rule order.
     let base = target;
@@ -999,7 +990,7 @@ export function planFormulas(
       if (slots.some((slot, i) => slot !== variables[i]))
         slices.set(base, slice);
       consumed.add(base);
-    } else if (op(target) === 'D' || depends(target))
+    } else if (op(target) === 'D' || depends(target) || literal.has(id(target)))
       slices.set(target, emit(lower(target), n, slots ?? reject(n)));
     else {
       const { fn, calls, position } = inputs.get(id(target)) ?? reject(n);

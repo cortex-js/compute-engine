@@ -359,6 +359,55 @@ describe('evaluate() and evaluateAsync() give the same value', () => {
     }
   });
 
+  // CE-5419. A call can reveal a scalar guard only after its operands have
+  // been evaluated. It selects the returned list as a whole, as for a name.
+  test.each<MathJsonExpression[]>([
+    ['Sin', ['F', 'x']],
+    ['Negate', ['F', 'x']],
+    ['Power', ['F', 'x'], 2],
+    ['Add', 1, ['F', 'x']],
+    ['Multiply', 2, ['F', 'x']],
+    ['Sum', ['Sin', ['F', 'x']]],
+    ['Product', ['Sin', ['F', 'x']]],
+    ['Max', ['Sin', ['F', 'x']]],
+  ])('%s keeps the whole guard returned by a call', async (...json) => {
+    for (const route of ['evaluate', 'evaluateAsync'] as const) {
+      const ce = new ComputeEngine();
+      ce.assign('F', ce.box([
+        'Function', ['If', ['Greater', 't', 0], ['List', 1, 2]], 't',
+      ]));
+      const expr = ce.box(json);
+      const held = await expr[route]();
+      ce.assign('x', -1);
+      expect((await expr[route]()).json).toBe('Missing');
+      expect((await held[route]()).json).toBe('Missing');
+      ce.assign('x', 1);
+      expect((await held[route]()).json).toEqual((await expr[route]()).json);
+    }
+  });
+
+  test('lifting a returned restriction runs its source once', async () => {
+    for (const route of ['evaluate', 'evaluateAsync'] as const) {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('Source', {
+        signature: '() -> list<integer>',
+        pure: false,
+        evaluate: () => {
+          calls++;
+          return ce.box(restricted).evaluate();
+        },
+      });
+      const held = await ce.box(['Negate', ['Source']])[route]();
+      expect(calls).toBe(1);
+      ce.assign('x', 1);
+      expect((await held[route]()).json).toEqual(['List', -1, -2]);
+      ce.assign('x', -1);
+      expect((await held[route]()).json).toBe('Missing');
+      expect(calls).toBe(1);
+    }
+  });
+
   // A reduction that reads the elements of a restricted list keeps the
   // restriction whole, so that the list is absent where the condition fails,
   // and not a list of `NaN` cells (CE-5017).

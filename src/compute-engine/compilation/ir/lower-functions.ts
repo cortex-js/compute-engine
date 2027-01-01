@@ -3556,6 +3556,47 @@ export function functionLowering(
             : isFunction(x, 'Typed')
               ? unascribed(x.ops[0])
               : x;
+        // A numeric point has one lane for all its coordinates. That lane
+        // proves a number result, but a narrower coordinate (for example,
+        // the integer in a pair of an integer and a real) needs its own
+        // proof. A result ascription is the promise being checked.
+        if (
+          !sig.inferredResult &&
+          t.shape.length === 1 &&
+          typeof r === 'object' &&
+          r.kind === 'tuple' &&
+          (t.lane === 'real' || t.lane === 'integer')
+        ) {
+          const lane = t.lane;
+          const fields = r.elements;
+          const proof = cx.tupleProofs.get(body);
+          const laneAt = (i: number) =>
+            (proof === 'record' ? undefined : proof?.[i]) ?? lane;
+          const narrower = fields.some(
+            ({ type }, i) => !isSubtype(laneAt(i), type)
+          );
+          const value = literal.ops[0];
+          // An early return can bypass the final tuple of a Block.
+          if (
+            narrower &&
+            (value.has('Return') ||
+              !resultsOf(value).every(
+                (arm) =>
+                  isFunction(arm, 'Tuple') &&
+                  fields.every(
+                    ({ type: field }, i) =>
+                      isSubtype(laneAt(i), field) ||
+                      (arm.ops[i] !== undefined &&
+                        !isFunction(arm.ops[i], 'Typed') &&
+                        isSubtype(arm.ops[i].type.type, field))
+                  )
+              ))
+          )
+            decline(
+              literal,
+              `the coordinates of \`${e.operator}\` do not prove its declared result \`${engineTypeToString(r)}\``
+            );
+        }
         // A value of a nominal type, at any depth of the body, is not a
         // value of a structural type that does not admit every value: the
         // interpreter gives an `incompatible-type` error for `XS(t, "a")`
@@ -3870,17 +3911,31 @@ export function functionLowering(
           fn.recursive.length === 0 &&
           !fn.guess &&
           !fn.assumed;
-        // A point uses one representation for all coordinates. If a
-        // coordinate is complex, the real coordinates use that representation
-        // too. Keep the inferred dimensions and use the body's representation
-        // when no recursive call has already assumed one.
-        const complexBody =
+        // A complex coordinate widens the representation of the whole
+        // point. Keep the body's representation when no recursive call
+        // has assumed one. A written result still needs proof for each
+        // coordinate whose type excludes complex values.
+        let complexBody = false;
+        if (
           cx.can.fullRuntime &&
           cx.can.complex &&
-          sig.inferredResult &&
           tuple !== undefined &&
           t.lane === 'complex' &&
-          !fn.assumed;
+          !fn.assumed
+        ) {
+          const proof = cx.tupleProofs.get(body);
+          complexBody =
+            sig.inferredResult ||
+            (tuple === 0 &&
+              typeof r === 'object' &&
+              r.kind === 'tuple' &&
+              r.elements.every(({ name, type }, i) => {
+                const coordinate = proof === 'record' ? undefined : proof?.[i];
+                return (
+                  name === undefined && isSubtype(coordinate ?? 'complex', type)
+                );
+              }));
+        }
         // The shape of the body, past a run-time length.
         const fixed = list?.shape[0] === 'run-time' ? 1 : 0;
         if (

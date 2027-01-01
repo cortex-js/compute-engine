@@ -171,13 +171,7 @@ describe('Other collection literals', () => {
   });
 });
 
-describe('A declared collection refuses a value with a failed element', () => {
-  // The type of `[1, Error(…)]` leaves the failed element out, so the
-  // declared-type check reads the elements of the value
-  // (`failedElementRefusedBy`, `boxed-expression/type-compatibility-error.ts`).
-  // A declared element type that is a supertype of `error` (`any`, `unknown`,
-  // an explicit `error` arm) admits the failed element. User decision
-  // 2026-10-22.
+describe('A declared type checks the successful elements', () => {
   const ERR = ['Error', "'oops'"];
 
   /** Declare `s` with `type` (when given), then assign `value` to it. */
@@ -207,11 +201,6 @@ describe('A declared collection refuses a value with a failed element', () => {
       'record{k: list<number>}',
       ['Dictionary', ['Tuple', "'k'", ['List', 1, ERR]]],
     ],
-  ])('%s refuses %j', (type, value) => {
-    expect(assign(type, value)).toThrow(/failed element `Error\("oops"\)`/);
-  });
-
-  test.each([
     ['list<any>', ['List', 1, ERR]],
     ['list', ['List', 1, ERR]],
     ['list<unknown>', ['List', 1, ERR]],
@@ -242,39 +231,29 @@ describe('A declared collection refuses a value with a failed element', () => {
     const engine = scopedEngine;
     engine.assign('fs', ['List', 1, ERR]);
     engine.declare('s', 'list<number>');
-    expect(() => engine.assign('s', 'fs')).toThrow(/failed element/);
+    engine.assign('s', 'fs');
+    expect(engine.box('s').evaluate().json).toEqual(['List', 1, ERR]);
   });
 
   test('the value of an element-wise If with a Missing condition cell', () => {
-    // A condition with a `Missing` cell is a static error of the selection
-    // (the selection rule of 2026-11-02, `docs/BROADCAST-MODEL.md`), so the
-    // whole value is an `incompatible-type` error, not a list with a failed
-    // element, and the declared collection refuses it as an error.
+    // The failed selection itself is the value assigned.
     const engine = scopedEngine;
     engine.declare('x', 'list<integer>');
     const value = engine
       .box(['If', ['List', 'True', 'Missing', 'False'], 1, 0])
       .evaluate();
     expect(value.operator).toBe('Error');
-    expect(() => engine.assign('x', value)).toThrow(/incompatible-type/);
+    engine.assign('x', value);
+    expect(engine.symbol('x').evaluate().isSame(value)).toBe(true);
   });
 
-  test('the Assign operator gives an incompatible-type error value', () => {
+  test('Assign stores a partial list and rejects a wrong successful cell', () => {
     const engine = scopedEngine;
     engine.declare('s', 'list<number>');
-    const result = engine.box(['Assign', 's', ['List', 1, ERR]]).evaluate();
-    expect(result.operator).toBe('Error');
-    expect(result.toString()).toContain('incompatible-type');
-    expect(result.toString()).toContain('failed element');
-  });
-
-  test('a union is read arm by arm', () => {
-    // The list matches the arm `list<number>`, which refuses the failed
-    // element; the arm `set<any>` admits it, but the list is not a set.
-    expect(assign('list<number> | set<any>', ['List', 1, ERR])).toThrow(
-      /failed element/
-    );
-    expect(assign('list<number> | list<any>', ['List', 1, ERR])).not.toThrow();
+    const good = ['List', 1, ERR];
+    expect(engine.box(['Assign', 's', good]).evaluate().json).toEqual(good);
+    expect(assign('list<number> | set<any>', ['List', { str: 'bad' }, ERR])).toThrow();
+    expect(assign('list<number> | list<any>', ['List', { str: 'bad' }, ERR])).not.toThrow();
   });
 
   test.each(['collection<list<number>>', 'indexed_collection<list<number>>'])(
@@ -282,7 +261,7 @@ describe('A declared collection refuses a value with a failed element', () => {
     (type) => {
       expect(
         assign(type, ['List', ['List', 1, ERR], ['List', 2, 3]])
-      ).toThrow(/failed element/);
+      ).not.toThrow();
       expect(
         assign(type, ['List', ['List', 1, 2], ['List', 2, 3]])
       ).not.toThrow();
@@ -291,6 +270,30 @@ describe('A declared collection refuses a value with a failed element', () => {
       expect(
         assign(type, ['Tuple', ['List', 1, 2], ['List', 2, 3]])
       ).toThrow(/is not compatible with the type/);
+    }
+  );
+
+  test.each(['tensor<number>', 'matrix<number>'])(
+    '%s still requires rectangular rows around a failed cell',
+    (type) => {
+      for (const cell of [1, ERR]) {
+        expect(
+          assign(type, ['List', ['List', 1, 2], ['List', cell]])
+        ).toThrow();
+        expect(
+          assign(type, ['List', ['List', cell], ['List', 1, 2]])
+        ).toThrow();
+        expect(
+          assign(type, ['List', ['List', 1, 2], ['List', cell, 3]])
+        ).not.toThrow();
+      }
+      // The first row failed as a whole. Two other rows still show their lengths.
+      expect(
+        assign(type, ['List', ERR, ['List', 1], ['List', 2, 3]])
+      ).toThrow();
+      expect(
+        assign(type, ['List', ERR, ['List', 1], ['List', 2]])
+      ).not.toThrow();
     }
   );
 
@@ -318,6 +321,76 @@ describe('A declared collection refuses a value with a failed element', () => {
     }
   );
 
+  test.each(['number', '(number) -> number'])(
+    'a host variable of type %s can be initialized, overwritten and recovered',
+    (type) => {
+      const ce = new ComputeEngine();
+      const error = ce.error('bad');
+      ce.declare('s', { type, value: error });
+      expect(ce.symbol('s').evaluate().json).toEqual(error.json);
+      ce.assign('s', type === 'number' ? 2 : ['Function', 'k', 'k']);
+      ce.assign('s', error);
+      expect(ce.symbol('s').evaluate().json).toEqual(error.json);
+      ce.assign('s', type === 'number' ? 3 : ['Function', 3, 'k']);
+      const value = type === 'number' ? ce.symbol('s') : ce.box(['s', 1]);
+      expect(value.evaluate().json).toBe(3);
+    }
+  );
+
+  test('a partial value that depends on a symbol checks its successful parts on read', () => {
+    for (const q of [1, -1]) {
+      const ce = new ComputeEngine();
+      ce.declare('p', 'tuple<number, number>');
+      ce.assign('p', [
+        'Tuple',
+        1,
+        ['If', ['Greater', 'q', 0], "'s'", ['Error', "'bad'"]],
+      ]);
+      ce.assign('q', q);
+      const read = ce.symbol('p').evaluate();
+      if (q > 0)
+        expect(read.toString()).toMatch(
+          /^Error\(ErrorCode\("incompatible-type"/
+        );
+      else expect(read.toString()).toBe('(1, Error("bad"))');
+    }
+  });
+
+  test('a successful coordinate is rechecked even when a sibling still failed', () => {
+    const ce = new ComputeEngine();
+    ce.declare('p', 'tuple<number, number>');
+    ce.assign('p', [
+      'Tuple',
+      ['Error', "'bad'"],
+      ['If', ['Greater', 'q', 0], "'s'", 2],
+    ]);
+    ce.assign('q', 1);
+    expect(ce.symbol('p').evaluate().toString()).toMatch(
+      /^Error\(ErrorCode\("incompatible-type"/
+    );
+    ce.assign('q', -1);
+    expect(ce.symbol('p').evaluate().toString()).toBe('(Error("bad"), 2)');
+  });
+
+  test('a partial tensor with shared rows checks each row once', () => {
+    const ce = new ComputeEngine();
+    const row = ce._fn('List', [ce.error('bad'), ce.number(1)]);
+    const reads = jest.spyOn(row, 'ops', 'get');
+    try {
+      let tensor = row;
+      const levels = 10;
+      for (let i = 0; i < levels; i++)
+        tensor = ce._fn('List', [tensor, tensor]);
+      ce.declare('s', 'tensor<number>');
+      ce.assign('s', tensor);
+      // The complete store also reads rows to compute the tensor's shape
+      // and type. Bound those passes per distinct row, not per tensor cell.
+      expect(reads.mock.calls.length).toBeLessThan(10 * (levels + 1));
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
   test('a literal shared by many parents is read once per declared type', () => {
     // `List(t, t)` repeated 34 times has 35 distinct nodes and 2^34 paths. A
     // walk of every path would not finish in hours. The time bound is a hang
@@ -333,37 +406,15 @@ describe('A declared collection refuses a value with a failed element', () => {
   });
 });
 
-describe('The refusal message of a failed element', () => {
-  const ERR = ['Error', "'oops'"];
-
-  test('the type is not stated when it matches the declared type', () => {
-    const engine = scopedEngine;
-    engine.declare('s', 'list<number>');
-    expect(() => engine.assign('s', ['List', 1, ERR])).toThrow(
-      /The value `\[1,Error\("oops"\)\]` is not compatible with the type `list<number>`\n\|   The value holds the failed element/
-    );
-    // The error value has no value type: it does not read "got vector<…>".
-    const result = engine.box(['Assign', 's', ['List', 1, ERR]]).evaluate();
-    expect(result.toString()).not.toContain('vector<integer^2>');
-  });
-
-  test('the type is stated when it does not match either', () => {
-    const engine = scopedEngine;
-    engine.declare('s', 'list<number>');
-    expect(() => engine.assign('s', ['List', { str: 'a' }, ERR])).toThrow(
-      /of type `list<string\^2>` is not compatible with the type `list<number>`\n\|   The value holds the failed element/
-    );
-  });
-
+describe('The diagnostic of a stored value with a failed element', () => {
   test('the Epsil route', () => {
     const only = executeEpsil(
       new ComputeEngine(),
       'function g(x) { 1/x }\nlet q: list<number> = [1, g("a")]\nq'
     );
     expect(only.diagnostics).toHaveLength(1);
-    const onlyText = String(only.diagnostics[0].message[1]);
-    expect(onlyText).toContain('failed element');
-    expect(onlyText).not.toContain('got `');
+    expect(only.value.operator).toBe('List');
+    expect(only.diagnostics[0].message[3]).toBe('incompatible-type');
     const both = executeEpsil(
       new ComputeEngine(),
       'function g(x) { 1/x }\nlet q: list<number> = ["a", g("a")]\nq'
@@ -371,14 +422,10 @@ describe('The refusal message of a failed element', () => {
     expect(both.diagnostics).toHaveLength(1);
     const bothText = String(both.diagnostics[0].message[1]);
     expect(bothText).toContain('got `list<string^2>`');
-    expect(bothText).toContain('failed element');
   });
 });
 
 describe('A parameter binding does not refuse an argument with a failed element', () => {
-  // Only a declared variable refuses the value. The call runs, and the body
-  // reads the failed element as a value. Each call returns 1, as before the
-  // type of such a list left the failed element out.
   const ERR = ['Error', "'oops'"];
 
   test('the box route', () => {
@@ -421,7 +468,7 @@ describe('A parameter binding does not refuse an argument with a failed element'
     expect(r.value.toString()).toBe('1');
   });
 
-  test('a declared variable inside the body still refuses it', () => {
+  test('a declared variable inside the body stores it', () => {
     const engine = scopedEngine;
     engine.declare('s', 'list<number>');
     expect(
@@ -437,7 +484,8 @@ describe('A parameter binding does not refuse an argument with a failed element'
         ])
         .evaluate()
         .toString()
-    ).toContain('failed element');
+    ).toBe('"Nothing"');
+    expect(engine.symbol('s').evaluate().json).toEqual(['List', 1, ERR]);
   });
 });
 

@@ -5,6 +5,8 @@
  */
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import { executeEpsil } from '../../../../src/epsil';
+import type { MathJsonExpression } from '../../../../src/math-json/types';
 
 const compiled = (ce: ComputeEngine, expr: any, mode: string): any =>
   compile(ce.box(expr), { mode, fallback: false } as any);
@@ -91,6 +93,29 @@ describe('an inferred point result in complex mode (CE-5540)', () => {
     expect(im).toBeCloseTo(Math.acosh(3), 12);
   });
 
+  test('a coordinate proved real can be passed to a real parameter', () => {
+    ce.assign(
+      'double',
+      ce.expr(['Function', ['Multiply', 2, 't'], ['Typed', 't', "'real'"]])
+    );
+    ce.assign(
+      'mixedPoint',
+      ce.expr([
+        'Function',
+        ['Tuple', ['PointZ', 'p'], ['Arccos', ['PointZ', 'p']]],
+        ['Typed', 'p', "'tuple<number, number, number>'"],
+      ])
+    );
+    const q = [0, 0, 3.5];
+    const point = ['mixedPoint', 'q'];
+    const coordinates = [['PointX', point], ['At', point, 1], ['At', point, -2]];
+    for (const coordinate of coordinates)
+      expect(compiled(ce, ['double', coordinate], 'complex').run({ q })).toBe(7);
+    expect(() => compiled(ce, ['double', ['PointY', point]], 'complex')).toThrow(
+      'an argument of `double` that is not `real`'
+    );
+  });
+
   test('keeps the same coordinates when the call broadcasts over points', () => {
     const qs = [
       [0, 0, 0],
@@ -145,5 +170,60 @@ describe('an inferred point result in complex mode (CE-5540)', () => {
     expect(() => compiled(ce, ['realPoint', 'u'], 'complex')).toThrow(
       'a body of `realPoint` that is not `tuple<integer, real>`'
     );
+  });
+});
+
+describe('a declared point result in complex mode', () => {
+  const inputType = 'tuple<number, number, number>';
+  const angle: MathJsonExpression = ['Arccos', ['PointZ', 'p']];
+  const q = [0, 0, 3];
+
+  const declaredPoint = (result: string, coordinates: MathJsonExpression[]) => {
+    const ce = new ComputeEngine();
+    ce.declare('q', 'tuple<real, real, real>');
+    ce.declare('A', { signature: `(${inputType}) -> ${result}` });
+    ce.assign(
+      'A',
+      ce.expr([
+        'Function',
+        ['Tuple', ...coordinates],
+        ['Typed', 'p', `'${inputType}'`],
+      ])
+    );
+    return ce;
+  };
+
+  test.each(['tuple<integer, number>', 'tuple<number, number>'])(
+    '%s accepts a point with a complex coordinate in a number slot',
+    (result) => {
+      const ce = declaredPoint(result, [1, angle]);
+      const [x, y] = compiled(ce, ['A', 'q'], 'complex').run({ q });
+      expect(x).toBe(1);
+      expect(y.re).toBeCloseTo(0, 12);
+      expect(y.im).toBeCloseTo(Math.acosh(3), 12);
+    }
+  );
+
+  test.each([
+    { label: 'a complex coordinate', coordinate: angle },
+    { label: 'a real fraction', coordinate: 0.5 },
+  ])('an integer slot rejects $label', ({ coordinate }) => {
+    const ce = declaredPoint('tuple<integer, number>', [coordinate, angle]);
+    expect(() => compiled(ce, ['A', 'q'], 'complex')).toThrow(
+      'a body of `A` that is not `tuple<integer, number>`'
+    );
+  });
+
+  test('an Epsil result annotation keeps its integer coordinate', () => {
+    const ce = new ComputeEngine();
+    ce.declare('q', 'tuple<real, real, real>');
+    const setup = executeEpsil(
+      ce,
+      `function A(p: ${inputType}) -> tuple<integer, number> { (1, arccos(p[3])) }
+       function next(n: integer) { n + 1 }`
+    );
+    expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const code = compiled(ce, ['next', ['PointX', ['A', 'q']]], 'complex');
+    expect(code.run({ q })).toBe(2);
   });
 });

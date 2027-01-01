@@ -6,6 +6,7 @@
  * length is stated or is a value of the program.
  */
 
+import { isFunction } from '../../boxed-expression/type-guards.js';
 import type { Expression } from '../../global-types.js';
 import { MAX_FIT_DEGREE } from '../../numerics/polynomial-fit.js';
 import { isSubLane, type Length, type V } from './ir.js';
@@ -46,9 +47,8 @@ export function dataLowering(
     lane: 'integer' | 'real' = 'real'
   ): V => at(kernelMatrix(e, name, args, integer(1), n, lane), integer(0));
 
-  /** The operand `x`, a list of real numbers. */
-  const reals = (e: Fn, x: Expression): V => {
-    const v = cx.value(x)!;
+  /** Require a list of real numbers. */
+  const reals = (e: Fn, v: V): V => {
     if (
       cx.tuples.has(v) ||
       type(v).shape.length !== 1 ||
@@ -60,8 +60,7 @@ export function dataLowering(
 
   /** The operand `x`, an integer; a real is tested at run time, where the
    *  interpreter's value is an error or the call unevaluated. */
-  const count = (x: Expression): V => {
-    const v = cx.scalar(x);
+  const count = (x: Expression, v = cx.scalar(x)): V => {
     if (type(v).lane === 'integer') return v;
     if (type(v).lane !== 'real')
       decline(x, 'a count that is not a real number');
@@ -71,7 +70,8 @@ export function dataLowering(
   /** The abscissas and the ordinates of the points `xs`: two lists, or one
    *  list of pairs. */
   const points = (e: Fn, xs: readonly Expression[]): [V, V] => {
-    if (xs.length === 2) return [reals(e, xs[0]), reals(e, xs[1])];
+    if (xs.length === 2)
+      return [reals(e, cx.value(xs[0])!), reals(e, cx.value(xs[1])!)];
     const l = cx.value(xs[0])!;
     const { lane, shape } = type(l);
     if (shape.length !== 2 || shape[1] !== 2 || !isSubLane(lane, 'real'))
@@ -118,15 +118,16 @@ export function dataLowering(
    *  the list of their edges: the count of each bin, after its lower edge
    *  for `Histogram`. */
   const binned = (e: Fn): V => {
-    const l = reals(e, e.ops[0]);
+    const l = reals(e, cx.value(e.ops[0])!);
     const bins = e.ops[1];
     let edges: V;
     let n: V;
-    if (type(cx.value(bins)!).shape.length > 0) {
-      edges = reals(e, bins);
+    const binValue = cx.value(bins)!;
+    if (type(binValue).shape.length > 0) {
+      edges = reals(e, binValue);
       n = lists.int(e, 'Subtract', length(type(edges).shape[0]), integer(1));
     } else {
-      n = count(bins);
+      n = count(bins, binValue);
       const m = lists.int(e, 'Add', n, integer(1));
       edges = kernelList(e, 'rows.edges', [l, n], m);
     }
@@ -144,16 +145,25 @@ export function dataLowering(
     return v;
   };
 
-  /** `Quantile(l, p)` of a list of real numbers, for a number `p` or a list
-   *  of them. The list is sorted once. */
-  const quantile = (e: Fn): V => {
-    const l = reals(e, e.ops[0]);
+  /** Read the distribution parameters or sort the sample once, before
+   *  reading the probability (a scalar or a list). */
+  const quantileAt = (e: Fn): ((q: V) => V) => {
+    const source = e.ops[0];
+    if (isFunction(source, 'StudentTDistribution') && source.nops === 1 && cx.isLibrary(source)) {
+      const degrees = cx.scalar(source.op1);
+      return (q) => cx.apply(e, op('studenttquantile'), [degrees, q]);
+    }
+    const l = reals(e, cx.value(source)!);
     const sort = op(type(l).lane === 'integer' ? 'sort.int' : 'sort');
-    const p = cx.value(e.ops[1])!;
     const sorted = cx.apply(e, sort, [l]);
-    const one = (q: V) => cx.apply(e, op('quantile'), [sorted, q]);
-    if (type(p).shape.length === 0) return one(cx.scalar(e.ops[1]));
-    const ps = reals(e, e.ops[1]);
+    return (q) => cx.apply(e, op('quantile'), [sorted, q]);
+  };
+
+  const quantile = (e: Fn): V => {
+    const one = quantileAt(e);
+    const p = cx.value(e.ops[1])!;
+    if (type(p).shape.length === 0) return one(p);
+    const ps = reals(e, p);
     return build(e, length(type(ps).shape[0]), (k) => one(at(ps, k)));
   };
 
@@ -162,7 +172,7 @@ export function dataLowering(
     const h = e.operator;
     if (h === 'Differences') {
       if (e.nops !== 1) decline(e, `\`${h}\` of ${e.nops} operands`);
-      const l = reals(e, e.ops[0]);
+      const l = reals(e, cx.value(e.ops[0])!);
       const n = length(type(l).shape[0]);
       // No element, of no element: the interpreter's empty list.
       const last = lists.int(e, 'Subtract', n, integer(1));

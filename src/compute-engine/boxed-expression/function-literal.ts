@@ -1258,7 +1258,7 @@ export function mapSlotOperands(
  * kept as it is. A changed node is rebuilt raw; unchanged subtrees are
  * shared.
  */
-function mapPinOperands(
+export function mapPinOperands(
   pattern: Expression,
   f: (operand: Expression) => Expression
 ): Expression {

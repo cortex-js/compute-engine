@@ -57,7 +57,7 @@ const tests = new Map(
     '!missing': 'IsMissing',
   })
 );
-function predicate(type: string, site: Node) {
+export function machinePredicate(type: string, site: Node) {
   const name = tests.get(type);
   if (!name)
     throw new UnsupportedProgram(
@@ -462,7 +462,10 @@ export function verifyMachinePlan(
   );
 
   const variants = new Map<string, string[]>();
-  const layouts = new Map<string, { fields: string[]; kind: string }>();
+  const layouts = new Map<
+    string,
+    { fields: string[]; kind: string; storage?: Record<string, Type> }
+  >();
   for (const t of types) {
     const [name, ...metadata] = operands(t);
     const cases = metadata.filter((c) => operator(c) !== 'Dictionary');
@@ -493,7 +496,14 @@ export function verifyMachinePlan(
         : typeof def === 'object'
           ? def.kind
           : fail(t);
-      layouts.set(tag, { fields, kind });
+      layouts.set(tag, {
+        fields,
+        kind,
+        storage:
+          typeof def === 'object' && def.kind === 'object'
+            ? def.elements
+            : undefined,
+      });
     }
   }
   // Each method keeps the original function node. Its captures and
@@ -643,7 +653,7 @@ export function verifyMachinePlan(
       site,
       layouts.has(type)
         ? { name: 'tag', tag: type, negate: false }
-        : predicate(type, site)
+        : machinePredicate(type, site)
     );
   }
   const conformanceTests = new Map<Node, boolean>();
@@ -729,9 +739,15 @@ export function verifyMachinePlan(
     // Keep just the sites that can observe syntax, with their lexical
     // owners. Check direct held calls after collecting all references.
     if (
-      ['Hold', 'IsSame', 'Assume', 'ReplaceAll', 'FixedPoint', 'Rule'].includes(
-        head
-      ) ||
+      [
+        'Hold',
+        'IsSame',
+        'Assume',
+        'ReplaceAll',
+        'FixedPoint',
+        'Rule',
+        'Integrate',
+      ].includes(head) ||
       (head === 'DefineFunction' && operands(n).length > 2) ||
       (head === 'Declare' && stringValue(operands(n)[1])?.includes('->'))
     )
@@ -1410,6 +1426,8 @@ export function verifyMachinePlan(
     }),
   });
   return {
+    variants,
+    writtenType,
     arrayType,
     listProviders,
     fanout,
@@ -1424,13 +1442,7 @@ export function verifyMachinePlan(
       kernels,
       layouts,
       program.engine,
-      rewritePlan(
-        syntax,
-        statements.at(-1)!,
-        kernels,
-        sites.scalar,
-        program.engine
-      )
+      rewritePlan(syntax, statements, kernels, sites.scalar, program.engine)
     ),
     layouts,
     erased,

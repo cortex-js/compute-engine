@@ -448,7 +448,7 @@ describe('ERROR PROPAGATION — collection-embedded errors do not bubble', () =>
   // failure of the collection: bubbling it would discard the whole list (and
   // every valid element in it) to report one cell. So `errorValue()` does not
   // descend into `List`/`Set`/`Tuple`/`Dictionary`. An application over a
-  // `Tuple` freezes; a `List` or `Set` is a collection that can be iterated,
+  // `Tuple` can read its successful coordinates; a list or set is iterable,
   // so the operator reads its cells and the failed cell gives its error to
   // the element it is in.
   test('`f([1, "a" + 1])` keeps the collection and maps `f` over its cells', () => {
@@ -476,9 +476,10 @@ describe('ERROR PROPAGATION — collection-embedded errors do not bubble', () =>
     expect(piped.ops![1].operator).toBe('Error');
   });
 
-  test('a Tuple operand behaves the same', () => {
-    const { ce } = setup();
-    expect(ce.box(['f', ['Tuple', 1, BAD]]).evaluate().operator).toBe('f');
+  test('a Tuple with a failed coordinate is passed whole to its function', () => {
+    const { ce, calls } = setup();
+    expect(ce.box(['f', ['Tuple', 1, BAD]]).evaluate().json).toBe(99);
+    expect(calls()).toBe(1);
   });
 
   test('an invalid NON-collection tree still bubbles its first error', () => {

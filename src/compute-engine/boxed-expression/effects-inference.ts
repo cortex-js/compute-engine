@@ -107,7 +107,7 @@ import {
 import { typeAcceptsValue } from './value-membership.js';
 import {
   declaredTypeError,
-  failedElementRefusedBy,
+  partialValueFits,
   genericOverloadLiteralError,
 } from './type-compatibility-error.js';
 import { substituteDeclaredBounds } from './generic-instantiation.js';
@@ -747,7 +747,7 @@ export function matchesOrAbsent(
  *
  * Defer only when the value can change. For example, the coordinates of
  * `(-sqrt(1-a^2), a)` are real for `a = 0.5` but need not be for `a = 5`.
- * Overlap alone cannot excuse an absent value, a failed element check,
+ * Overlap alone cannot excuse an absent value, an incompatible successful element,
  * a held literal or an incompatible function signature.
  */
 export function storeAdmission(
@@ -758,8 +758,13 @@ export function storeAdmission(
   /** The symbol being declared/assigned, for the diagnostic. */
   symbol?: string
 ): 'match' | 'overlap' | 'refuse' {
-  if (matchesOrAbsent(ce, value.type, declared, effectsDeclared, value, symbol))
+  if (matchesOrAbsent(ce, value.type, declared, effectsDeclared, value, symbol)) {
+    // A successful part of a stored expression may acquire its value later.
+    // Read it against the declaration when its free variables have values.
+    if (!value.isValid && !isFunction(value, 'Error') && hasVariable(ce, value))
+      return 'overlap';
     return 'match';
+  }
   // A free symbol, or a list of them, at a declared type that holds symbols
   // (`let c: list<symbol> = [r, theta]`): the list is typed `vector<2>`, and
   // `r` is typed `number` after `r^2`, but the value is made of symbols. A read
@@ -783,17 +788,21 @@ function mayEvaluateIntoDeclaredType(
   if (declared.isPolymorphic || hasFunctionSignature(declared.type))
     return false;
   if (isAbsentSymbol(value) || !value.isValid) return false;
-  if (failedElementRefusedBy(value, declared.type) !== undefined) return false;
   // A number literal held through a restriction (`2 {a > 0}`) is that number
   // or `Missing`, whatever value `a` takes: the literal decides, as for the
   // ungated literal (`restrictionValueType()`).
   if (restrictionValueType(value.type, value) !== undefined) return false;
-  const variable = value.symbols.some((id) => {
+  return (
+    hasVariable(ce, value) &&
+    typesOverlap(presentedValueType(ce, value).type, declared.type)
+  );
+}
+
+function hasVariable(ce: ComputeEngine, value: Expression): boolean {
+  return value.symbols.some((id) => {
     const def = ce.lookupDefinition(id);
     return def === undefined || !('value' in def) || !def.value.isConstant;
   });
-  if (!variable) return false;
-  return typesOverlap(presentedValueType(ce, value).type, declared.type);
 }
 
 /** How a comparison with a declared type judges the effects: whether the
@@ -894,21 +903,12 @@ export function matchesDeclaredTypeAxes(
   )
     return false;
 
-  // The same contract for a failed element of a collection literal. The
-  // type of `[1, Error(…)]` leaves the failed element out (a type describes
-  // the successful values), so it is `vector<integer^2>`, which a
-  // `list<number>` admits. The value itself is read: a collection that holds
-  // a failed element is refused unless the declared type admits `error` at
-  // the position of that element (`failedElementRefusedBy`). The declared
-  // type is read before its placeholders are refined from the value below,
-  // so a declared `list<unknown>` still admits the value. A parameter
-  // binding suspends this part of the check (`withoutFailedElementCheck`):
-  // only a declared variable refuses the value.
-  if (
-    valueExpr !== undefined &&
-    failedElementRefusedBy(valueExpr, declared.type) !== undefined
-  )
-    return false;
+  // An error occupies any slot. A container that holds one still has a
+  // known shape and its successful parts must fit, as at a parameter.
+  if (valueExpr !== undefined && !valueExpr.isValid) {
+    const partial = partialValueFits(valueExpr, declared.type);
+    if (partial !== undefined) return partial;
+  }
 
   // The mirror of the placeholder rule below, at whole-type granularity: a
   // value whose type is `unknown` states nothing about itself ("some value,

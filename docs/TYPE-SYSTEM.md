@@ -77,8 +77,9 @@ verdicts (`storeAdmission()` in `boxed-expression/effects-inference.ts`):
   function signature or polymorphic declared type.
 
 A store accepts `Missing` at the first step. A failed part also passes by
-[the rule](#what-a-type-says), though stores still refuse some such values
-(CE-5495, CE-5497).
+[the rule](#what-a-type-says). A variable declared `list<number>` can hold
+a list with a failed element. Its length and its successful elements still
+have to fit, including on a read of a formula admitted by overlap.
 
 Example: with `a: real` and `P: tuple<real, real>`, the value
 `(-sqrt(1 - a^2), a)` is typed `tuple<complex, real>`. The store accepts it; a
@@ -1848,7 +1849,9 @@ array of any cell type. The rules:
   with `type` is nominal, and its values carry its name (`Byte(1)`), so it
   has expression cells; the one exception is a declared tuple of four bytes,
   whose cells are read as values of that type. No other code decides a
-  storage.
+  storage. A write to an expression cell can store an error or a composite
+  value with a failed part. A write of an error to a packed cell
+  reports it and preserves the previous bytes of the live buffer.
 
 ## The type of a name with no explicit type
 

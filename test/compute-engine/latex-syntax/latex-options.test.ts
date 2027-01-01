@@ -226,7 +226,7 @@ describe('Style options accept a constant as well as a function', () => {
   });
 });
 
-describe('solidus/quotient root style over a Power base (Tycho item 113)', () => {
+describe('bases of roots written as powers', () => {
   // The exponent-spelled root styles must delimit a base that is itself a
   // Power: bare `x^2^{1/2}` is unparsable LaTeX (`unexpected-superscript`),
   // so the base is parenthesized — `(x^2)^{1/2}` — like the generic Power
@@ -234,6 +234,8 @@ describe('solidus/quotient root style over a Power base (Tycho item 113)', () =>
   const shapes: [string, unknown][] = [
     ['Sqrt(Power)', ['Sqrt', ['Power', 'x', 2]]],
     ['Root(Power, 3)', ['Root', ['Power', 'x', 2], 3]],
+    ['negative radicand (CE-5544)', ['Sqrt', -4]],
+    ['positive radicand', ['Sqrt', 4]],
     ['nested Sqrt', ['Sqrt', ['Sqrt', ['Power', 'x', 2]]]],
   ];
   for (const style of ['solidus', 'quotient'] as const) {

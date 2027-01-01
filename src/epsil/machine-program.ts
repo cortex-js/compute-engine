@@ -16,7 +16,8 @@ import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
-import { arrayCellType } from '../common/type/array-storage.js';
+import { arrayCellType, arrayStorageKind } from '../common/type/array-storage.js';
+import { machineStores } from './machine-stores.js';
 import { typeToString } from '../common/type/serialize.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
@@ -112,13 +113,15 @@ export function lowerMachineProgram(
     ['String', 'Counts', 'GroupBy'].includes(name)
   );
   const writesText = plan.logSites.size > 0 || needsRangeText;
-  const unknownCells = (node: Node) =>
-    writesText &&
-    fail(
+  const unknownCells = (node: Node) => {
+    if (plan.errors.storesErrors)
+      fail(node, 'Cannot determine whether the array can store an error. Supply its cell type.');
+    return writesText && fail(
       node,
       'Cannot tell the type of the cells, which the text of an array shows. ' +
         'Write it as the second argument: `arrayFrom(_, "number")`.'
     );
+  };
   const prelude: string[] = [];
   const { formulas, analytic } = plan;
   const materialized = formulas.materialized;
@@ -126,7 +129,11 @@ export function lowerMachineProgram(
   const rewrite =
     formulas.rewrite &&
     rewriteEmitter(formulas.rewrite, plan.kernels, relations);
-  if (rewrite && (host || names.length)) fail(statements[0]);
+  if (formulas.rewrite && (host || names.length)) {
+    const site = formulas.rewrite.exact.keys().next().value ??
+      formulas.rewrite.points.keys().next().value ?? statements[0];
+    fail(site, 'An exact symbolic result requires a standalone program without external inputs or a host target.');
+  }
   const core = host
     ? undefined
     : prepareCoreCalls(
@@ -751,6 +758,10 @@ export function lowerMachineProgram(
   function value(node: Node, env: Scope, selector: boolean): string {
     const operation = materialized?.operation(node);
     if (operation) {
+      if (operation.kind === 'substitute') {
+        const slice = numerical(node, env);
+        if (slice) return slice;
+      }
       const provider = 'R.sym';
       if (operation.kind === 'variable')
         return provider + '.variables[' + operation.id + ']';
@@ -833,6 +844,28 @@ export function lowerMachineProgram(
         ? String(prepared)
         : JSON.stringify(prepared);
     }
+    const projection = formulas.recurrences.projections.get(node);
+    if (projection !== undefined) return expr(projection, env);
+    const closed = formulas.slices.get(node);
+    if (closed !== undefined) {
+      selection?.record(node, 'formula');
+      return formula(closed);
+    }
+    const replacement =
+      formulas.recurrences.points.get(node) ??
+      formulas.replacements?.get(node)?.args;
+    if (replacement) {
+      selection?.record(node, 'helper', { helper: 'substitute' });
+      const args = replacement.map((n) => expr(n, env));
+      const indexed = formulas.indexed.get(node);
+      if (indexed) {
+        const at = reference(indexed.access);
+        const point = expr(operands(indexed.access)[0], env);
+        for (let i = 1; i <= indexed.size; i++)
+          args.push(at + '(' + point + ',' + i + ')');
+      }
+      return 'R.substitute(' + args.join(',') + ')';
+    }
     // In a syntax context try a slice before Core consumes its arithmetic.
     if (rewrite) {
       const local = rewrite.readHeld(node, env) ?? numerical(node, env);
@@ -902,27 +935,6 @@ export function lowerMachineProgram(
           .join(',') +
         '})'
       );
-    }
-    const projection = formulas.recurrences.projections.get(node);
-    if (projection !== undefined) return expr(projection, env);
-    const closed = formulas.slices.get(node);
-    if (closed !== undefined) {
-      selection?.record(node, 'formula');
-      return formula(closed);
-    }
-    const replacement =
-      formulas.recurrences.points.get(node) ?? formulas.replacements.get(node);
-    if (replacement) {
-      selection?.record(node, 'helper', { helper: 'substitute' });
-      const args = replacement.map((n) => expr(n, env));
-      const indexed = formulas.indexed.get(node);
-      if (indexed) {
-        const at = reference(indexed.access);
-        const point = expr(operands(indexed.access)[0], env);
-        for (let i = 1; i <= indexed.size; i++)
-          args.push(at + '(' + point + ',' + i + ')');
-      }
-      return 'R.substitute(' + args.join(',') + ')';
     }
     const head = operator(node);
     if (!head) {
@@ -1364,6 +1376,8 @@ export function lowerMachineProgram(
         const values = cells
           ? [read(a), quote(typeToString(cells))]
           : args.map(argument);
+        if (cells && plan.errors.storesErrors && arrayStorageKind(cells).storage === 'expression')
+          values.push('true');
         return resolve(node, head, env) + '(' + values.join(',') + ')';
       }
       case 'Timing':
@@ -1768,6 +1782,9 @@ export function lowerMachineProgram(
     );
   }
 
+  const stores = machineStores(plan);
+  const { canHoldError } = plan.errors;
+
   function statement(
     node: Node,
     env: Scope,
@@ -1802,17 +1819,35 @@ export function lowerMachineProgram(
             : 'let ';
         const target = pattern(a, env, false);
         const declare = (x: string) => keyword + target + (x && '=' + x) + ';';
-        if (!canBeError(node)) return declare(value) + done;
-        if (name) return declare(value) + guard(target) + done;
+        if (init === undefined) return declare(value) + done;
+        if (!canBeError(node) && !canHoldError(init))
+          return declare(value) + done;
         const checked = fresh();
+        const annotation = stringValue(args[1]);
+        const admit =
+          annotation && canHoldError(init)
+            ? stores.admit(
+                init,
+                stores.slot(a),
+                checked,
+                leave,
+                stores.declarationValue(sites.checked.get(node))
+              )
+            : '';
+        if (!admit && (!canBeError(node) || name))
+          return (
+            declare(value) + (canBeError(node) ? guard(target) : '') + done
+          );
         return (
           'const ' +
           checked +
           '=' +
           value +
           ';' +
-          guard(checked) +
-          declare(checked) +
+          admit +
+          (name
+            ? declare(checked) + guard(target)
+            : guard(checked) + declare(checked)) +
           done
         );
       }
@@ -1840,14 +1875,33 @@ export function lowerMachineProgram(
       case 'Continue':
         return 'continue;';
       case 'Assign': {
-        // An assignment stores nothing when its value is an error.
         const mayFail = canBeError(node);
-        const guards = (rhs: string, target = a): string => {
-          if (!mayFail || (symbol(target) === '_' && target !== a)) return '';
-          const parts = operator(target) === 'Tuple' ? operands(target) : [];
+        if (leave === 'throw ' && operator(a) === 'Tuple' && canHoldError(b))
+          return fail(node, 'Cannot report an unhandled error.');
+        // Prepare the checks for the whole destructuring before the first
+        // store. A failed leaf is a value; a failed tuple has no shape.
+        const guards = (rhs: string, target = a, value = b): string => {
+          if (!canHoldError(b)) return '';
+          if (operator(target) !== 'Tuple')
+            return symbol(target)
+              ? stores.admit(value, stores.slot(target), rhs, leave)
+              : '';
+          const parts = operands(target);
+          const values = operands(value);
+          if (
+            operator(value) !== 'Tuple' ||
+            parts.length !== values.length ||
+            parts.some((x) => ['Optional', 'Spread'].includes(operator(x)))
+          )
+            return fail(
+              target,
+              'Cannot validate the shape of this destructuring assignment.'
+            );
           return (
             guard(rhs) +
-            parts.map((x, i) => guards(rhs + '[' + i + ']', x)).join('')
+            parts
+              .map((part, i) => guards(rhs + '[' + i + ']', part, values[i]))
+              .join('')
           );
         };
         const isCell = (x: Node) => operator(x) === 'At';
@@ -1907,6 +1961,17 @@ export function lowerMachineProgram(
               ')' +
               ';';
           };
+          // A mixed destructuring validates every target before publishing
+          // any of the stores. Leave a possibly failed tuple of updates to
+          // the interpreter until the machine can prepare them together.
+          if (
+            canHoldError(b) &&
+            (operator(b) !== 'Tuple' || operands(b).some(canHoldError))
+          )
+            return fail(
+              node,
+              'Cannot validate all destinations of a fallible destructuring assignment.'
+            );
           const write = resolve(a);
           const rhs = constant(read(b));
           return (
@@ -1945,13 +2010,17 @@ export function lowerMachineProgram(
             );
           const { names, code } = operandsOf(operands(a));
           const [cell, value] = [fresh(), fresh()];
+          const write =
+            stores.arrayAdmission(b, value, leave, cell) +
+            `R.store(...${cell},${value});`;
           return (
             code +
             guardIndices(names, operands(a).slice(1)) +
             `const ${cell}=R.cell(${names.join(',')}),` +
             `${value}=${read(b)};` +
+            (leave === 'return ' ? `try{${write}}catch(e){return e;}` : write) +
             guard(value) +
-            `R.store(...${cell},${value});}` +
+            '}' +
             done
           );
         }
@@ -1960,12 +2029,29 @@ export function lowerMachineProgram(
           symbol(a) &&
           symbol(a) === symbol(operands(b)[0]);
         if (store) selection?.record(b, 'helper', { helper: 'store' });
-        if (store && (mayFail || !operands(b).slice(1).every(isArithmetic))) {
+        const replacement = store ? operands(b).at(-1)! : undefined;
+        const checkedStore = sites.checked.get(b);
+        const many = !!store && operands(b).slice(1, -1).some((i, pos) => {
+          if (machineValue(i) !== null || stringValue(i) !== null ||
+              plan.kernels.integerExpression(i)) return false;
+          if (isFunction(checkedStore, 'ReplaceAt') &&
+              checkedStore.ops[pos + 1]?.type.matches('number | string | character')) return false;
+          return true;
+        });
+        const targetType = store ? stores.slot(a) : undefined;
+        const fits = targetType && checkedStore?.type.matches(targetType);
+        const cells =
+          replacement !== undefined && (many || (!fits && canHoldError(replacement)))
+            ? stores.listCell(a, b, many)
+            : undefined;
+        if (
+          store &&
+          (mayFail || cells || !operands(b).slice(1).every(isArithmetic))
+        ) {
           // The collection and the cell of an array are found before the value
           // is computed: an index or the value can call a function that
           // changes the variable or the path to the cell.
           const { names, code: values } = operandsOf(operands(b).slice(0, -1));
-          const [root, index] = names;
           const [cell, rhs] = [fresh(), fresh()];
           const code =
             values +
@@ -1974,57 +2060,95 @@ export function lowerMachineProgram(
             `${rhs}=${read(operands(b).at(-1)!)};`;
           const name = pattern(a, env, false);
           const list = [...names, rhs].join(',');
-          const changed = 'R.store(' + list + ')';
+          const changed = cells
+            ? `R.replace(${names[0]},[${[...names.slice(1), rhs].join(',')}],${cells})`
+            : 'R.store(' + list + ')';
+          const value = operands(b).at(-1)!;
+          const check = canHoldError(value);
+          const candidate = fresh();
+          const slotType = stores.slot(a);
+          const persistent = !slotType || !arrayCellType(slotType);
+          const admit =
+            cells === undefined && check && persistent
+              ? stores.admit(b, slotType, candidate, leave)
+              : '';
+          const arrayAdmit =
+            check && cells === undefined
+              ? stores.arrayAdmission(value, rhs, leave, cell)
+              : '';
+          const put = `R.store(...${cell},${rhs});`;
+          // R.store verifies the positions and replacement shape before a
+          // persistent value is published. A failed candidate is discarded.
           const write =
-            `{if(${cell})R.store(...${cell},${rhs});else ${name}=${changed};` +
-            (host?.writes && !mayFail ? written(name) + ';' : '') +
+            `if(${cell}){${arrayAdmit}${put}}else{` +
+            (admit
+              ? `const ${candidate}=${changed};${admit}${name}=${candidate};`
+              : `${name}=${changed};`) +
             '}';
-          if (!mayFail) return code + write + '}' + done;
-          if (names.length !== 2) return code + guard(rhs) + write + '}' + done;
-          // One element of a list or a dictionary keeps its value, and the
-          // next statement runs. An array, a range and an index that selects
-          // no element end the body.
-          const element =
-            `Number.isInteger(${index})&&${index}!==0&&` +
-            `Math.abs(${index})<=${root}.length`;
+          // A persistent list or dictionary stores a failed element in its
+          // new value. A failed index was already handled above.
           return (
             code +
-            'if(!(' +
-            rhs +
-            ' instanceof Error))' +
-            write +
-            'else if(Array.isArray(' +
-            root +
-            ')&&("_array" in ' +
-            root +
-            '||!(' +
-            element +
-            ')))' +
-            leave +
-            rhs +
-            ';}' +
+            (mayFail && leave === 'return '
+              ? `try{${write}}catch(e){return e;}`
+              : write) +
+            (host?.writes ? written(name) + ';' : '') +
+            (mayFail ? `if(${cell}){${guard(rhs)}}` : '') +
+            '}' +
             done
           );
         }
-        if (mayFail && operator(a) === 'Field') {
+        if ((mayFail || canHoldError(b)) && operator(a) === 'Field') {
           // The object is computed before the value.
           const key = fieldKey(a);
-          const { names, code } = operandsOf([operands(a)[0], b]);
+          const receiver = fresh();
+          const value = fresh();
+          const { target, admit } = stores.fieldAdmission(
+            a,
+            b,
+            receiver,
+            value,
+            leave
+          );
           return (
-            code +
-            guard(names[1]) +
-            names[0] +
-            '[' +
-            key +
-            ']=' +
-            names[1] +
-            ';}' +
+            `{const ${receiver}=${read(operands(a)[0])};` +
+            (canBeError(operands(a)[0]) ? guard(receiver) : '') +
+            target +
+            `const ${value}=${read(b)};` +
+            admit +
+            `${receiver}[${key}]=${value};` +
+            guard(value) +
+            '}' +
             done
           );
         }
         const rhs = store
           ? 'R.store(' + operands(b).map(read).join(',') + ')'
           : read(b);
+        if (mayFail && symbol(a)) {
+          const target = pattern(a, env, false);
+          const checked = fresh();
+          const assignment = sites.checked.get(node);
+          const admit = canHoldError(b)
+            ? stores.admit(
+                b,
+                stores.slot(a),
+                checked,
+                leave,
+                isFunction(assignment, 'Assign') ? assignment.op2 : undefined
+              )
+            : '';
+          if (admit)
+            return (
+              `{const ${checked}=${rhs};${admit}` +
+              written(`(${target}=${checked})`) +
+              ';' +
+              guard(target) +
+              '}' +
+              done
+            );
+          return written(`(${target}=${rhs})`) + ';' + guard(target) + done;
+        }
         if (mayFail) {
           const checked = fresh();
           return (
@@ -2047,6 +2171,11 @@ export function lowerMachineProgram(
       }
       case 'AddTo': {
         if (operator(a) === 'At') {
+          if (canHoldError(b) || canHoldError(operands(a)[0]))
+            return fail(
+              node,
+              'Cannot verify the stored result of this compound assignment.'
+            );
           helper(node, 'increment');
           const [root, ...indices] = operands(a);
           if (!symbol(root)) {
@@ -2073,6 +2202,22 @@ export function lowerMachineProgram(
         helper(node, 'Add');
         const name = pattern(a, env, false);
         const callee = 'R.Add(';
+        if (canHoldError(b) || canBeError(a)) {
+          const old = fresh(),
+            added = fresh(),
+            result = fresh();
+          const admit = stores.admit(node, stores.slot(a), result, leave);
+          return (
+            `{const ${old}=${name},${added}=${read(b)},${result}=` +
+            `${old} instanceof Error?${old}:${added} instanceof Error?${added}:` +
+            `R.Add(${old},${added});${admit}` +
+            written(`${name}=${result}`) +
+            ';' +
+            guard(result) +
+            (tail ? `return ${result};` : '') +
+            '}'
+          );
+        }
         return (
           prefix +
           written(name + '=' + callee + name + ',' + read(b) + ')') +

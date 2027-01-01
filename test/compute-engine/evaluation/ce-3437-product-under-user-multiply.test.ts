@@ -149,8 +149,11 @@ describe('CE-3437: a product built after a user Multiply is defined', () => {
     });
     const cell = ['If', ['Less', 0, 'x'], ['Error', "'bad'"], 0];
     const p = ce.number(2).mul(ce.box(['List', cell, 1] as any));
-    for (const v of [p.evaluate(), p.N(), await p.evaluateAsync()])
-      expect(v.toString()).toMatch(/^\[Error\("bad"\),2\]$/);
+    const held = [p.evaluate(), p.N(), await p.evaluateAsync()];
+    ce.assign('x', -1);
+    for (const value of held) expect(value.evaluate().json).toEqual(['List', 0, 2]);
+    ce.assign('x', 1);
+    for (const value of held) expect(value.evaluate().toString()).toBe('[Error("bad"),2]');
     expect(calls).toBe(0);
   });
 

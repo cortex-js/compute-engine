@@ -1243,7 +1243,7 @@ Interpret a notational expression as its mathematical meaning. In v1: a continua
 
 ```epsil
 interpret(1 + 2 + ContinuationPlaceholder + n)
-// ➔ sum_(k=1)^(n)(k)
+// ➔ sum(k, Limits(k, 1, n))
 ```
 
 ### isComposite

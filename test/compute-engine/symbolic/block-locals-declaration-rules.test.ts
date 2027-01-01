@@ -370,7 +370,7 @@ describe('AN ASSIGNMENT IS A STATEMENT', () => {
   test('a chained assignment is a syntax error', () => {
     const ce = new ComputeEngine();
     expect(ce.parse('a \\coloneq b \\coloneq 3', { form: 'raw' }).json).toEqual(
-      ['Assign', 'a', ['Error', "'chained-assignment'"]]
+      ['Error', "'chained-assignment'"]
     );
   });
 

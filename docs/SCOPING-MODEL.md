@@ -11,6 +11,14 @@ substitution, free-symbol analysis, closure capture, and dereference must use
 the binding selected by the scope chain. Raw-name fallback is a compatibility
 escape hatch, not the identity model.
 
+A pattern capture binds its name in the guard and body of a match case.
+Only pinned expressions in the pattern read the surrounding scope. A local
+declaration reads its eager initializer before it introduces its target.
+For example, in `{ let x = x + 1; x^2 }` the first read of `x` is free and
+the read in `x^2` is local. A recursive function initializer can read the
+function it declares. Substitution and free-variable analysis follow these
+same scopes.
+
 A canonical call denotes its definition (`operatorDefinition`, or the value
 definition of a head bound to a variable, such as a function made with
 `DefineFunction`), not its name. A library rule (a canonical fold, a
@@ -1082,8 +1090,14 @@ variables, and `declaredBinders()` gives them as it gives the index of a `Sum`. 
 value would be captured: with `g(p) = Set(p * k, Element(k, Integers))`, `g(k)`
 is `Set(k * k_1, Element(k_1, Integers))`. The domain of a membership is read
 outside that scope. A `Condition` is held as written, so its names are found by
-their spelling. In the first operand of `Solve`, a set of an equation and a
-domain (`{x^2 = 4, x ∈ 1..5}`) is a set of equations and binds nothing.
+their spelling. A symbol body binds that symbol. A compound body such as
+`a·k` binds the variables for which the condition supplies a membership:
+in `{a·k | k ∈ S, k > a}`, `k` is bound and `a` is free. In the first
+operand of `Solve`, a set of an equation and a domain
+(`{x^2 = 4, x ∈ 1..5}`) is a set of equations and binds nothing. Stored
+separately, the same set-builder evaluates to `{False, True}`. Those two
+constraints have no simultaneous solution. To store the original equations
+for a later call, use a list.
 
 Some parts of an operand of a binder are outside the scope of its variables: the
 bounds of a clause (the last `k` of `Sum(k, Limits(k, 1, k))`) and the domain of a

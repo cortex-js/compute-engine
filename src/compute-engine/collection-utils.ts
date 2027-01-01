@@ -5643,6 +5643,7 @@ export function isTuple(expr: Expression): boolean {
   // has no value binding of its own, so the symbol arm below does not apply
   // to it, and its type arm is what the pre-check decides.
   if (isNumber(expr)) return false;
+  if (isFunction(expr, 'Tuple')) return true;
   if (
     isScalarLiftApplication(expr) &&
     operandTypeCannotBeTuple(expr, SCALAR_LIFT_DESCENT)
@@ -5655,7 +5656,8 @@ export function isTuple(expr: Expression): boolean {
   if (isTupleShapedType(expr.type.type)) return true;
   if (isSymbol(expr)) {
     const v = expr.value;
-    if (v !== undefined && !isSymbol(v)) return isTupleShapedType(v.type.type);
+    if (v !== undefined && !isSymbol(v))
+      return isFunction(v, 'Tuple') || isTupleShapedType(v.type.type);
   }
   return false;
 }
@@ -8244,7 +8246,7 @@ export function isListCoordinateTupleType(type: Type): boolean {
 }
 
 /** The arithmetic operators whose evaluate handlers report an error for a
- * `Tuple` operand with a list coordinate (`listCoordinateTupleOperandError`
+ * `Tuple` operand with a list coordinate (`arithmeticTupleOperandError`
  * in `boxed-expression/validate.ts`). */
 const LIST_COORDINATE_TUPLE_ARITHMETIC = new Set([
   'Add',

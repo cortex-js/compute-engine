@@ -309,3 +309,90 @@ describe('controls: a body that meets the declared result still compiles', () =>
     ).not.toThrow();
   });
 });
+
+describe('CE-5550: an integer coordinate of a numeric point result', () => {
+  test.each(['captured', 'argument'])(
+    'the %s coordinate must fit its declared type',
+    async (source) => {
+      const ce = new ComputeEngine();
+      ce.assign('a', 1);
+      ce.declare('f', '(number) -> tuple<integer, number>');
+      ce.assign(
+        'f',
+        ce.box([
+          'Function',
+          ['Tuple', source === 'captured' ? 'a' : 'k', 'k'],
+          'k',
+        ])
+      );
+      const fraction = ce.box(['Rational', 3, 2]);
+      if (source === 'captured') ce.assign('a', fraction);
+      const call = ce.box(['f', source === 'captured' ? 4 : fraction.json]);
+      expect(call.evaluate().toString()).toContain('incompatible-type');
+      expect((await call.evaluateAsync()).toString()).toContain(
+        'incompatible-type'
+      );
+      expect(() => compile(call, { fallback: false })).toThrow(
+        /Could not compile/
+      );
+    }
+  );
+
+  test('an integer coordinate and a real coordinate can share a numeric point', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 2);
+    ce.declare('f', '(number) -> tuple<integer, number>');
+    ce.assign('f', ce.box(['Function', ['Tuple', 'a', 'k'], 'k']));
+    const call = ce.box(['f', ['Rational', 3, 2]]);
+    expect(call.evaluate().toString()).toBe('(2, 3/2)');
+    expect(compile(call, { fallback: false }).run!({})).toEqual([2, 1.5]);
+  });
+  test.each(['good', 'bad'])(
+    'a conditional point checks every branch (%s)',
+    (kind) => {
+      const ce = new ComputeEngine();
+      ce.declare('f', '(number) -> tuple<integer, number>');
+      ce.assign(
+        'f',
+        ce.box([
+          'Function',
+          [
+            'If',
+            ['Greater', 'k', 0],
+            ['Tuple', 1, 'k'],
+            ['Tuple', kind === 'good' ? 2 : 'k', 'k'],
+          ],
+          'k',
+        ])
+      );
+      const call = ce.box(['f', ['Rational', -3, 2]]);
+      if (kind === 'good')
+        expect(compile(call, { fallback: false }).run!({})).toEqual([2, -1.5]);
+      else
+        expect(() => compile(call, { fallback: false })).toThrow(
+          /Could not compile/
+        );
+    }
+  );
+
+  test('an early return may bypass the last tuple', () => {
+    const ce = new ComputeEngine();
+    ce.declare('f', '(number) -> tuple<integer, number>');
+    ce.assign(
+      'f',
+      ce.box([
+        'Function',
+        [
+          'Block',
+          ['If', ['Less', 'k', 0], ['Return', ['Tuple', 'k', 'k']]],
+          ['Tuple', 1, 'k'],
+        ],
+        'k',
+      ])
+    );
+    const call = ce.box(['f', ['Rational', -3, 2]]);
+    expect(() => compile(call, { fallback: false })).toThrow(
+      /Could not compile/
+    );
+  });
+});

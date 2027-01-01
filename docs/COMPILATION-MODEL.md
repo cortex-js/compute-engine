@@ -2603,11 +2603,25 @@ the program. See [Broadcasting](BROADCAST-MODEL.md).
 
 In a structured Epsil program, a statement whose value is an error ends the
 body of its function, as in the interpreter: the compiled function returns the
-error, and an assignment stores nothing. As in the interpreter, a failed
-assignment of one element of a list or a dictionary (`xs[1] = numberFrom(s)`)
-does not end the body. Only `RuntimeError` and `numberFrom`
-make an error value, so `machineErrors()` (`src/epsil/machine-errors.ts`) finds
-the statements that can have one, and only those get a check. For a statement
+error. An assignment to a variable, a physical object field or an expression
+array cell stores that error before the function exits. A packed numeric
+array retains its previous cell. Updating a list or dictionary element
+(`xs[1] = numberFrom(s)`) stores the failed cell in the copy and execution
+continues. A list write checks the values it places at the selected positions.
+A persistent replacement is checked before its copy is published,
+so a wrong shape or an incompatible successful cell preserves the old list.
+For `let x: list<integer> = [1, 2]`, the write
+`x[2] = numberFrom("bad")` keeps the error in the second cell, while
+`x[2] = numberFrom("2.5")` fails the integer check.
+
+The compiler declines a fallible destructuring with a computed destination
+when it cannot check every target before writing. A top-level destructuring
+that can produce an unreported error and a fallible compound update of a
+collection also decline. Ordinary scalar increments can store the error.
+The machine uses the checked expression's type first. A runtime predicate
+checks the successful components when their types are uncertain. Types it
+cannot check decline. `machineErrors()` (`src/epsil/machine-errors.ts`)
+follows values from `RuntimeError` and `numberFrom` into slots and calls. For a statement
 of the program, the interpreter reports the error and runs the next statement.
 A compiled program cannot report it: the program declines when the statement
 calls a function whose last expression can be an error, and otherwise throws
@@ -4275,6 +4289,11 @@ a distribution as the result).
 | `ChiSquare`, `Gamma`                                                  | kernel              | kernel, `javascript` |
 | `Hypergeometric`                                                      | declines            | declines |
 
+On JavaScript, `Quantile(StudentTDistribution(ν), p)` calls the interpreter's
+machine-precision inverse CDF. The constructor is written as the first
+operand. Its degrees of freedom can depend on the inputs. A list of
+probabilities gives a list of quantiles for those same degrees of freedom.
+
 The closed form of the `PDF` of the seven distributions of the second and
 third rows multiplies and divides factors that leave the doubles where the value does
 not: the Poisson mass `λ^k e^(-λ) / k!` is `0.0326` at `λ = k = 150`, and
@@ -4642,6 +4661,22 @@ compiled body when the result is settled before callers use it. For example,
 returns a point with inferred type `tuple<integer, number>`. At `p.z = 3`,
 `PointX(A(p))` gives `1` and `PointY(A(p))` gives `arccos(3)` as a complex
 number. The same rule applies when `A` broadcasts over a list of points.
+A numeric point stores its coordinates in a common numeric lane. For a
+declared result such as `tuple<integer, number>`, the first coordinate must
+be provably integral. A tuple literal with an integer coordinate supplies
+that proof. Compilation declines when the body only promises a real number
+in that position.
+
+A single point with a declared numeric tuple result can also contain a
+complex coordinate. With `-> tuple<integer, number>`, the compiled body
+must prove the first coordinate is an integer, and the second coordinate can
+be complex. A recursive call that already uses the result's representation
+requires the body to use it too.
+
+Reading a fixed coordinate of a single point can recover the type proved
+when the body built it. With `double(t: real) = 2 * t`,
+`double(PointX(A(p)))` compiles and gives `2`. The whole point can still
+contain a complex coordinate.
 
 A function whose result jumps at a point (`Floor`, `Ceil`, `Round`,
 `Sign`, a comparison) of an exact rational constant that no double holds

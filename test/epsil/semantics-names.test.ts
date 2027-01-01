@@ -153,6 +153,25 @@ g(7, 3)`;
     expect(await run(call, 1)).toEqual(expected);
   });
 
+  // CE-5407. Decide the branch before or after leaving g's scope.
+  test.each([
+    ['expand(D(m(1), x))', 8],
+    ['[1, 2] |> map(x => D(m(1), x))', ['List', 8, 8]],
+    ['[1, 2] |> map(x => x + limit(m(1), x, 2))', ['List', 17, 18]],
+  ])('a delayed formula calls its local function in %s', async (expr, expected) => {
+    const call = `function g(y) { let m = z => z*x*y; if q > 0 { ${expr} } else { 0 } }
+g(8)`;
+    expect(await run('let q = 1\n' + call)).toEqual(expected);
+    expect(await run(call, 1)).toEqual(expected);
+  });
+
+  test('a delayed formula calls its function argument at the named variable', async () => {
+    const call = `function g(f) { if q > 0 { [1, 2] |> map(x => D(f(x)*x, x)) } else { 0 } }
+g(t => t + x)`;
+    expect(await run('let q = 1\n' + call)).toEqual(['List', 4, 8]);
+    expect(await run(call, 1)).toEqual(['List', 4, 8]);
+  });
+
   test('renaming a loop index or parameter leaves the caller’s formula alone', async () => {
     for (const name of ['x', 'j']) {
       const body = `sum(p, (${name}, 1, 3)) + (${name} => p + ${name})(3)`;

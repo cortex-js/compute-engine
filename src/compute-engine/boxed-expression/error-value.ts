@@ -63,8 +63,7 @@ export function isCollectionHead(expr: Expression): boolean {
  * The tree stays invalid (`isValid` is `false`, and `.errors` lists the
  * error), so this is a test of the HEAD only: the caller has already found
  * the tree invalid. A `Tuple` is not included: a tuple is one value (a
- * point), not a sequence of independent elements, so a failed coordinate
- * keeps the whole tuple frozen.
+ * point). Its coordinates can be read by position; the tuple is not iterable.
  */
 export function isIterableWithFailedCells(expr: Expression): boolean {
   return (
@@ -84,7 +83,8 @@ export function isIterableWithFailedCells(expr: Expression): boolean {
  * elements give the failed cell as a value.
  */
 export function isInvalidNonCollection(expr: Expression): boolean {
-  if (expr.isValid || isIterableWithFailedCells(expr)) return false;
+  if (expr.isValid || isIterableWithFailedCells(expr) || isDictionary(expr))
+    return false;
   return !(isCollectionHead(expr) && failedCellsAreIterable(expr));
 }
 
@@ -95,11 +95,15 @@ export function isInvalidNonCollection(expr: Expression): boolean {
  * `false` for a valid tree, for a collection value with a failed cell
  * (`isInvalidNonCollection()`), and for a `Dictionary` with a failed entry:
  * its entries are independent of each other, so `d ↦ d["b"]` gives the value
- * of `b` when another entry holds an error. A `Tuple` is one value (a point),
- * so a failed coordinate gives `true` (`docs/ERROR-MODEL.md` §3).
+ * of `b` when another entry holds an error. A tuple likewise lets the body
+ * read its successful coordinates (`docs/ERROR-MODEL.md` §3).
  */
 export function isFrozenArgument(arg: Expression): boolean {
-  if (isDictionary(arg) || isFunction(arg, 'Dictionary')) return false;
+  if (
+    isDictionary(arg) ||
+    isFunction(arg, 'Dictionary') ||
+    isFunction(arg, 'Tuple')
+  ) return false;
   return isInvalidNonCollection(arg);
 }
 
@@ -118,7 +122,7 @@ export function isInvalidNonCanonical(expr: Expression): boolean {
 
 /**
  * True when every `Error` in the operands of `expr` sits in a cell of a
- * `List` or `Set` literal (`isIterableWithFailedCells()`), so that an
+ * list, set or tuple literal, so that an
  * operator can read such an operand as a collection value: `Length([1, err,
  * 3])` counts it, `Map(f, [1, err, 3])` applies `f` to each cell.
  *
@@ -133,9 +137,8 @@ export function isInvalidNonCanonical(expr: Expression): boolean {
  *
  * Read only when the error walks have found no error that bubbles: the
  * errors that remain are inside collection literals or under a selecting
- * operator. When one of them is inside a `Tuple`, a `Dictionary` or a
- * `KeyValuePair` literal instead, the answer is `false`, and the node keeps
- * the failed value frozen in place.
+ * operator. A tuple or dictionary is a value whose part can be read the
+ * same way. A malformed `KeyValuePair` keeps the failed value in place.
  *
  * The walk uses an explicit stack and visits a shared operand once: the
  * `canonical` getter calls it on any invalid tree, which can be as deep as the
@@ -143,20 +146,42 @@ export function isInvalidNonCanonical(expr: Expression): boolean {
  */
 export function failedCellsAreIterable(expr: Expression): boolean {
   const seen = new Set<Expression>([expr]);
-  const stack: Expression[] = [expr];
+  const seenInBody = new Set<Expression>();
+  const stack: [Expression, boolean][] = [[expr, false]];
   while (stack.length > 0) {
-    const node = stack.pop()!;
-    if (!isFunction(node)) return false;
+    const [node, inFunction] = stack.pop()!;
+    // A callback's body is code. A selection can defer its failure until
+    // the callback runs, but an unconditional error in its code, even in a
+    // tuple or in the dictionary holding a declaration, prevents binding.
+    const body = inFunction || isFunction(node, 'Function');
+    const ops = isFunction(node)
+      ? node.ops
+      : body && isDictionary(node)
+        ? node.values
+        : undefined;
+    if (ops === undefined) return false;
     let found = false;
-    for (const op of node.ops) {
+    for (const op of ops) {
       if (op.isValid) continue;
       found = true;
-      if (isIterableWithFailedCells(op) || defersErrorAbsorption(op)) continue;
-      if (isFunction(op, 'Error') || COLLECTION_OPERATORS.has(op.operator))
+      if (defersErrorAbsorption(op)) continue;
+      if (
+        !body &&
+        (isIterableWithFailedCells(op) ||
+          isDictionary(op) ||
+          isFunction(op, 'Dictionary') ||
+          isFunction(op, 'Tuple'))
+      )
+        continue;
+      if (
+        isFunction(op, 'Error') ||
+        (!body && COLLECTION_OPERATORS.has(op.operator))
+      )
         return false;
-      if (seen.has(op)) continue;
-      seen.add(op);
-      stack.push(op);
+      const visited = body ? seenInBody : seen;
+      if (visited.has(op)) continue;
+      visited.add(op);
+      stack.push([op, body]);
     }
     // An invalid node with no invalid operand has an error of its own.
     if (!found) return false;
@@ -167,7 +192,7 @@ export function failedCellsAreIterable(expr: Expression): boolean {
 /**
  * True when the `canonical` getter binds the invalid tree `expr`, as it binds
  * a valid one: `expr` is a `List` or `Set` literal that holds a failed cell,
- * a `Dictionary` literal with a failed entry (the operators that read an entry
+ * a `Tuple` or `Dictionary` with a failed part (the operators that read a part
  * need the bound form, also when the dictionary is an element of a list), or an
  * application whose only errors sit in the cells of such literals. The
  * getter returns any other invalid tree as it is, except a `Program`: it binds
@@ -175,9 +200,20 @@ export function failedCellsAreIterable(expr: Expression): boolean {
  * not stop the next one.
  */
 export function isBoundWithFailedCells(expr: Expression): boolean {
+  // Let a raw selector choose its branch and a raw observer inspect its
+  // operand before treating an embedded error as the value of the call.
+  if (isFunction(expr) && !expr.isCanonical) {
+    const def = expr.engine.lookupDefinition(expr.operator);
+    if (
+      def && 'operator' in def &&
+      (def.operator.selectsOperands || def.operator.inspectsErrors)
+    )
+      return true;
+  }
   return (
     isIterableWithFailedCells(expr) ||
     isFunction(expr, 'Dictionary') ||
+    isFunction(expr, 'Tuple') ||
     failedCellsAreIterable(expr)
   );
 }
@@ -292,19 +328,28 @@ export function answersWithoutFailedCells(expr: Expression): boolean {
  * cell `[1, <error>]` of the list of lists `[[1, <error>], 2]` gives
  * `<error>`. It never gives the cell itself, so `Mean([[1, <error>], 2])` is
  * the error, not the inner list. An error found by `errorValue()` keeps the
- * breadcrumb that `errorValue()` builds.
+ * breadcrumb that `errorValue()` builds. With `demandedOnly`, an error in
+ * a branch awaiting selection does not count as a failure of the cell.
  */
-export function failedCellError(cell: Expression): Expression | undefined {
+export function failedCellError(
+  cell: Expression,
+  demandedOnly = false
+): Expression | undefined {
   if (cell.isValid) return undefined;
   const err = errorValue(cell);
   if (err !== undefined) return err;
-  if (isFunction(cell) && COLLECTION_OPERATORS.has(cell.operator)) {
-    for (const op of cell.ops) {
-      const inner = failedCellError(op);
+  const parts = isDictionary(cell)
+    ? cell.values
+    : isFunction(cell) && COLLECTION_OPERATORS.has(cell.operator)
+      ? cell.ops
+      : undefined;
+  if (parts !== undefined) {
+    for (const op of parts) {
+      const inner = failedCellError(op, demandedOnly);
       if (inner !== undefined) return inner;
     }
   }
-  return cell.errors[0];
+  return demandedOnly ? undefined : cell.errors[0];
 }
 
 /**
@@ -441,7 +486,11 @@ const COLLECTION_OPERATORS = new Set([
  */
 export function defersErrorAbsorption(expr: Expression): boolean {
   if (!isFunction(expr)) return false;
-  const def = expr.operatorDefinition;
+  let def = expr.operatorDefinition;
+  if (def === undefined && !expr.isCanonical) {
+    const binding = expr.engine.lookupDefinition(expr.operator);
+    if (binding && 'operator' in binding) def = binding.operator;
+  }
   if (def === undefined || def.selectsOperands !== true) return false;
   if (def.inspectsErrors) return false;
   return !isCollectionHead(expr);

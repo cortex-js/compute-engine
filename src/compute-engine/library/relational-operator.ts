@@ -2958,9 +2958,11 @@ function walkBudget(ce: ComputeEngine): WalkBudget {
   return { left: ce.maxCollectionSize, exhausted: false };
 }
 
-/** True when `x` is a collection that holds a failed cell. */
+/** True when `x` is a collection or tuple with a failed part. */
 function holdsFailedCell(x: Expression): boolean {
-  return !x.isValid && !isInvalidNonCollection(x);
+  // Dictionary equality compares keys and fields in the dictionary handler.
+  return !x.isValid && !isDictionary(x) &&
+    (isFunction(x, 'Tuple') || !isInvalidNonCollection(x));
 }
 
 /**
@@ -2995,17 +2997,27 @@ function failedCellEquality(
   if (!aHolds && !bHolds) {
     // A failed scalar cell (an `Error`) is equal to nothing that is known.
     if (!a.isValid || !b.isValid)
-      return failedCellError(a) ?? failedCellError(b);
+      return failedCellError(a, true) ?? failedCellError(b, true);
     const order = exactLiteralOrder(a, b);
     return order !== undefined ? order === 0 : eq(a, b);
   }
-  const error = failedCellError(aHolds ? a : b);
+  const failed = aHolds ? a : b;
+  const error = failedCellError(failed, isFunction(failed, 'Tuple'));
+  const ta = tupleComponents(a);
+  const tb = tupleComponents(b);
+  if (ta && tb)
+    return ta.length === tb.length && failedElementPairs(ta, tb, budget, error);
+  if (ta || tb) {
+    const other = ta ? b : a;
+    if ((other.isValid || holdsFailedCell(other)) &&
+        other.type.isDisjointFrom('tuple')) return false;
+    return error;
+  }
   if (!a.isCollection || !b.isCollection) return error;
   // The kinds and the counts first: these prove a difference whatever the
   // value of the failed cell.
   if (a.type.matches('set<any>') !== b.type.matches('set<any>')) return false;
   if (isString(a) !== isString(b)) return false;
-  if (isFunction(a, 'Tuple') !== isFunction(b, 'Tuple')) return false;
   if (
     a.isFiniteCollection !== undefined &&
     b.isFiniteCollection !== undefined &&
@@ -3032,8 +3044,17 @@ function failedCellEquality(
     b.isFiniteCollection !== true
   )
     return error;
-  const xs = a.each()[Symbol.iterator]();
-  const ys = b.each()[Symbol.iterator]();
+  return failedElementPairs(a.each(), b.each(), budget, error);
+}
+
+function failedElementPairs(
+  a: Iterable<Expression>,
+  b: Iterable<Expression>,
+  budget: WalkBudget,
+  error: Expression | undefined
+): boolean | Expression | undefined {
+  const xs = a[Symbol.iterator]();
+  const ys = b[Symbol.iterator]();
   let first: Expression | undefined;
   let undecided = false;
   while (true) {

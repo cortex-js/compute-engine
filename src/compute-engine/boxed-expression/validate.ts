@@ -50,9 +50,9 @@ import {
   resolveTypeReference,
 } from '../../common/type/subtype.js';
 import { callbackArityError } from './callback-arity.js';
-import { callbackIncompatibility } from '../../common/type/compatibility.js';
 import {
   broadcastAdmitsCollectionElement,
+  callbackAcceptsSupply,
   callbackMapsOperatorWide,
   signatureTakesNoCollectionWhole,
 } from './callback-broadcast-admission.js';
@@ -79,6 +79,7 @@ import {
   type KindTypeNames,
   unfoldAliasOnDescent,
   type AliasDescent,
+  provablyDisjointByTag,
   signatureSlotType,
   staticCollectionDims,
   functionResult,
@@ -112,7 +113,7 @@ import {
   isErrorTypedOperand,
   isErrorTypedWithoutErrorValue,
 } from './error-typed-operand.js';
-import { withErrorFrames } from './error-value.js';
+import { failedCellError, withErrorFrames } from './error-value.js';
 import { parseType } from '../../common/type/parse.js';
 import { withoutNothing } from '../../common/type/omission.js';
 import { typeToString } from '../../common/type/serialize.js';
@@ -154,8 +155,8 @@ import {
 } from './effects-inference.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import type {
-  DictionaryInterface,
   Expression,
+  FunctionInterface,
   IComputeEngine as ComputeEngine,
   Scope,
   BoxedOperatorDefinition,
@@ -2459,7 +2460,7 @@ export function checkNumericArgs(
  * when the body is evaluated, and without this test `-x` stayed the inert
  * `-("s", a)`, while `f("s")` gives the error. A tuple with a list
  * component is not refused here: that is the separate error of
- * `listCoordinateTupleOperandError`.
+ * `arithmeticTupleOperandError`.
  */
 // Parsed once: the guard runs for every operand of every numeric
 // evaluation, so it must not re-resolve the type string per call.
@@ -2527,7 +2528,9 @@ function isNonNumericTupleType(t: Type): boolean {
 }
 
 /**
- * The error for an arithmetic operand that is a `Tuple` with a LIST
+ * Arithmetic reads every coordinate of a tuple, so a failed part supplies its
+ * error. When the operation broadcasts, each element handles its own tuple.
+ * This function also reports an arithmetic operand that is a `Tuple` with a LIST
  * coordinate, such as `Tuple(A, B)` with `A = [1, 2, 3]` and
  * `B = [10, 20, 30]` (see `isTupleWithListCoordinate`). Returns `undefined`
  * when no operand is such a tuple.
@@ -2550,10 +2553,28 @@ function isNonNumericTupleType(t: Type): boolean {
  * `Power`) call this on their EVALUATED operands, so
  * the check happens at evaluation and the canonical form is unchanged.
  */
-export function listCoordinateTupleOperandError(
+export function arithmeticTupleOperandError(
   ce: ComputeEngine,
+  operator: string,
   ops: ReadonlyArray<Expression>
 ): Expression | undefined {
+  if (ops.some((x) => isFunction(x, 'Tuple') && !x.isValid) &&
+      !ops.some((x) => x.isCollection)) {
+    for (const [i, x] of ops.entries()) {
+      if (!isFunction(x, 'Tuple')) continue;
+      for (const [j, part] of x.ops.entries()) {
+        const err = failedCellError(part, true);
+        if (err !== undefined)
+          return withErrorFrames(err, [
+            { operator: 'Tuple', index: j + 1 },
+            { operator, index: i + 1 },
+          ]);
+      }
+    }
+    // A conditional coordinate may still succeed. Keep the operation so that
+    // a later failure applies to the whole point.
+    return ce._fn(operator, ops);
+  }
   const bad = ops.find((x) => isTupleWithListCoordinate(x));
   if (bad === undefined || !isFunction(bad)) return undefined;
   const expected: Type = {
@@ -3148,7 +3169,7 @@ function fieldCouldFit(x: Expression, t: Type): boolean {
 }
 
 /**
- * Whether the dictionary `x`, which holds an error, can be an argument at a
+ * Whether the valid parts of a dictionary or tuple `x` can be an argument at a
  * parameter of type `param`. A valid entry is judged as the entry of a valid
  * dictionary is (`fieldCouldFit()`), so `Missing`, `NaN` and an entry with
  * no value are accepted there too. An entry that holds an error is accepted at
@@ -3156,14 +3177,63 @@ function fieldCouldFit(x: Expression, t: Type): boolean {
  * The caller has replaced each type variable of `param` by its bound
  * (`readTypeVariablesAsBounds()`).
  */
-export function failedDictionaryCouldFit(
-  x: Expression & DictionaryInterface,
-  param: Type
+export function failedArgumentCouldFit(
+  x: Expression,
+  param: Type,
+  settled = false,
+  checkSuccessful = fieldCouldFit
 ): boolean {
-  const fits = (v: Expression, t: Type): boolean => {
-    if (v.isValid) return fieldCouldFit(v, t);
-    return isDictionary(v) ? failedDictionaryCouldFit(v, t) : true;
+  // A literal may share a whole row (or a nested tensor) at many positions.
+  // Check each value at each declared type once for this admission.
+  const seen = new Map<Expression, Map<Type, boolean>>();
+  const fits = (value: Expression, type: Type): boolean => {
+    if (value.isValid) return checkSuccessful(value, type);
+    const cached = seen.get(value)?.get(type);
+    if (cached !== undefined) return cached;
+    const result = partialPartsFit(value, type, settled, fits);
+    const types = seen.get(value) ?? new Map<Type, boolean>();
+    types.set(type, result);
+    seen.set(value, types);
+    return result;
   };
+  return fits(x, param);
+}
+
+function partialPartsFit(
+  x: Expression,
+  param: Type,
+  settled: boolean,
+  fits: (value: Expression, type: Type) => boolean
+): boolean {
+  if (isFunction(x, 'Tuple'))
+    return paramArms(param).some((arm) => {
+      if (typeof arm === 'string' || arm.kind !== 'tuple')
+        return !provablyDisjointByTag('tuple', arm);
+      return (
+        x.nops === arm.elements.length &&
+        x.ops.every((op, i) => fits(op, arm.elements[i].type))
+      );
+    });
+  if (isFunction(x, 'List') || isFunction(x, 'Set')) {
+    const shape = x.operator === 'List' ? 'list' : 'set';
+    return paramArms(param).some((arm) => {
+      if (provablyDisjointByTag(shape, arm)) return false;
+      if (
+        typeof arm !== 'string' &&
+        arm.kind === 'list' &&
+        (listShapeRefuted(x, arm) ||
+          ((arm.dimensions === null || (arm.dimensions?.length ?? 0) > 1) &&
+            raggedPartialTensor(x)))
+      )
+        return false;
+      const element = collectionElementType(arm);
+      return element === undefined || x.ops.every((op) => fits(op, element));
+    });
+  }
+  // Passing a failed part does not use it. A pending branch might still
+  // succeed with a value outside the annotated type.
+  if (!isDictionary(x)) return !settled || param === 'any' || param === 'unknown' ||
+    failedCellError(x, true) !== undefined;
   return paramArms(param).some((arm) => {
     if (typeof arm !== 'string' && arm.kind === 'record')
       return (
@@ -3174,7 +3244,7 @@ export function failedDictionaryCouldFit(
       );
     if (typeof arm !== 'string' && arm.kind === 'dictionary')
       return x.values.every((v) => fits(v, arm.values));
-    if (provablyDisjoint({ kind: 'dictionary', values: 'any' }, arm))
+    if (provablyDisjointByTag({ kind: 'dictionary', values: 'any' }, arm))
       return false;
     // The elements of a dictionary are its pairs of a key and a value.
     const element = collectionElementType(arm);
@@ -3182,7 +3252,7 @@ export function failedDictionaryCouldFit(
       element === undefined ||
       x.entries.every(
         ([, v]) =>
-          !provablyDisjoint(
+          !provablyDisjointByTag(
             {
               kind: 'tuple',
               elements: [
@@ -4279,20 +4349,7 @@ function dictionaryEntriesRefuted(
         (r.kind === 'collection' &&
           (isFunction(v, 'List') || isFunction(v, 'Set')))
       ) {
-        if (r.kind === 'list' && r.dimensions) {
-          if (otherLength(v.nops, r.dimensions[0])) return true;
-          // The rows of a matrix have one length, also when its type does not
-          // state it.
-          if (r.dimensions.length > 1) {
-            const row = v.ops[0];
-            if (
-              row === undefined ||
-              (isFunction(row, 'List') &&
-                v.ops.some((x) => isFunction(x, 'List') && x.nops !== row.nops))
-            )
-              return true;
-          }
-        }
+        if (r.kind === 'list' && listShapeRefuted(v, r)) return true;
         // The elements of a long list are read only when its type does not
         // show that they fit.
         if (isSubtype(v.type.type, r)) return false;
@@ -4317,6 +4374,45 @@ function dictionaryEntriesRefuted(
   }
   if (runtimeCheckExemptParam(r)) return provablyDisjoint(v.type.type, r);
   return admissionOf(v, r) === 'refute';
+}
+
+/** A tensor needs equal row lengths at every depth. A failed whole row
+ * gives no length, but a row of failed cells does. A literal can share its
+ * rows, so inspect each once per level. */
+function raggedPartialTensor(value: Expression): boolean {
+  if (value.shape.length > 0) return false;
+  let level = new Set([value]);
+  while (level.size > 0) {
+    const next = new Set<Expression>();
+    let width: number | undefined;
+    let hasScalar = false;
+    for (const part of level) {
+      if (isFunction(part, 'List')) {
+        if (width !== undefined && width !== part.nops) return true;
+        width = part.nops;
+        for (const cell of part.ops) next.add(cell);
+      } else if (
+        part.isValid &&
+        !isAbsentSymbol(part) &&
+        provablyDisjointByTag('list', part.type.type)
+      ) {
+        hasScalar = true;
+      }
+    }
+    if (width !== undefined && hasScalar) return true;
+    level = next;
+  }
+  return false;
+}
+
+/** Whether the length or the row lengths of a list contradict its shape. */
+function listShapeRefuted(v: Expression & FunctionInterface, r: ListType): boolean {
+  if (!r.dimensions) return false;
+  if (otherLength(v.nops, r.dimensions[0])) return true;
+  if (r.dimensions.length <= 1) return false;
+  const row = v.ops[0];
+  return row === undefined || (isFunction(row, 'List') &&
+    v.ops.some((x) => isFunction(x, 'List') && x.nops !== row.nops));
 }
 
 /** One checkable parameter position: its (instantiated, ground) type, plus
@@ -5466,7 +5562,7 @@ function arrowSlotAdmission(
     if (!armArityCapable(arm, opType)) continue;
     sawArityCapableArm = true;
     if (!narrowingPreservesEffects(opType, arm)) continue;
-    if (callbackIncompatibility(arm, opType) === undefined) return 'admit';
+    if (callbackAcceptsSupply(op, opType, arm)) return 'admit';
     // The BROADCAST admission (user ruling of 2026-09-22). A callback whose
     // parameters are all scalar is applied element-wise to a collection
     // argument instead of binding it whole, so a slot that supplies a

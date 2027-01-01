@@ -2,9 +2,83 @@
 
 ### Behavior Changes
 
+- Substitution preserves pattern captures in match guards and bodies.
+  In a block, it replaces an outer name read by a local initializer and
+  preserves subsequent reads of the local (CE-5490).
+
+- **Assignments preserve failed values.** A typed variable can hold an error.
+  A typed list accepts failed elements and still checks its successful
+  elements. Writing a failed value to a list selection, an object field or
+  an expression-backed array cell preserves other fields and positions.
+  Epsil reports the original failure. Standalone Epsil also checks the
+  successful parts of replacements and preserves the previous value when
+  it rejects an update. A packed numeric array reports a failed cell write
+  and keeps the previous number (CE-5495, CE-5497).
+
+- A collection callback with one parameter list accepts `NaN` at a numeric
+  parameter as it does in a direct call, including through `Reverse` and
+  `Sort` (CE-5473).
+
+- Compilation checks the declared type of each coordinate in a numeric tuple
+  result. A function promising an integer coordinate declines when its body
+  can return an exact non-integer there (CE-5550).
+
+- **A function can read the successful parts of a tuple with a failed
+  coordinate.** `(t => t[1])((2, numberFrom("bad")))` gives `2`. Adding the
+  tuple to `(1, 1)` gives the coordinate's error. Parameter types still check
+  the successful parts of a tuple, list or set (CE-4849, CE-4945).
 - JavaScript `complex` mode compiles inferred point results such as
   `A(p) = (1, arccos(p.z))`, including calls that broadcast over a list of
   points (CE-5540).
+- Reading a fixed coordinate of a JavaScript point preserves its proven
+  numeric type. In `complex` mode, a real coordinate can be passed to a
+  real-only parameter even when another coordinate can be complex.
+- In JavaScript `complex` mode, an explicit point result such as
+  `tuple<integer, number>` compiles when the body proves the integer coordinate
+  and the `number` coordinate can be complex.
+
+### Improvements
+
+- **JavaScript reuses consecutive prefix sums across calls to a small pure
+  function.** Each sum keeps its iteration budget and addition order. The
+  Tycho playback example now takes about 1.5 ms per coordinate on the test
+  machine, down from 31–32 ms (CE-5510).
+- **Student t quantiles compile to JavaScript.** Both the degrees of freedom
+  and the probability can vary at run time. A list of probabilities gives
+  one quantile for each.
+
+### Resolved Issues
+
+- **A limit in a delayed branch keeps its named variable.** With a local
+  function `m(z) = 8*x*z`, `[1, 2] |> map(x => x + limit(m(1), x, 2))`
+  now gives `[17, 18]` even when the branch is selected after the call returns
+  (CE-5407).
+- **A function returning a restricted list preserves its condition under a
+  broadcast.** Taking its sine, or summing the result, gives `Missing` when
+  the condition becomes false (CE-5419).
+
+- **Matrix reductions propagate a failed coordinate.** A norm, determinant,
+  inverse or dot product returns the original error. The norm of a list of
+  points and a product by cells preserve the other results (CE-5491).
+- **Nested improper integrals preserve the direction of divergence.** The
+  numerical value of the integral of `y/x` over the unit square is positive
+  infinity. When an inner integral changes between positive and negative
+  infinity, exact evaluation no longer assigns the outer integral a sign
+  (CE-5411, CE-5453).
+
+- **A function can read a successful field of a record that holds an error.**
+  With `f(x) = x.b`, `map(f, [{a: numberFrom("bad"), b: 2}])` gives `[2]`.
+  Filtering a dictionary by its entries and numerically evaluating a map over
+  a saved list also preserve successful fields (CE-4807, CE-4943).
+- **A constructed value compares unequal to a plain number or `nothing`.**
+  For `type Shape = Hollow | Circle(r: number)`, `Circle(2) != nothing`
+  now returns `true`.
+- **The Epsil REPL prints symbolic sums, products, integrals and limits as
+  calls that can be read back.** A held integral keeps its variable and both
+  bounds. Qualified names such as `std::max` also survive inside `Hold`.
+- **LaTeX preserves the sign of a negative base when a root is written as a
+  power.** A nested square root of −4 now writes `(-4)^{1/2}` and reads back
+  as $2i$.
 
 ### Resolved Issues
 

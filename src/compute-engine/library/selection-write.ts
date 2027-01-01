@@ -48,7 +48,7 @@ export function selectorError(op: Expression): Expression | undefined {
 }
 
 /** A scalar edge consumes one index but no dimension of the replacement. */
-type Contribution = { path: number[]; value: Expression };
+type Contribution = { path: number[]; value: Expression; sum: Expression };
 
 type Selection = {
   original: Expression;
@@ -178,7 +178,7 @@ function* replace(
   add: boolean,
   contributions?: Contribution[],
   path: number[] = []
-): OperandSteps<Expression> {
+): OperandSteps<{ written: Expression } | Expression> {
   const { original, children, retained } = selection;
   const ce = original.engine;
   if (
@@ -193,12 +193,18 @@ function* replace(
     // Check the scalar operation as well as the shape before emitting
     // even the first contribution. AddTo performs the actual addition.
     const sum = ce.function('Add', [original, value]);
-    if (!sum.isValid) return sum;
-    contributions.push({ path: [...path], value });
-    return sum;
+    if (original.isValid && value.isValid && !sum.isValid) return sum;
+    contributions.push({ path: [...path], value, sum });
+    return { written: sum };
   }
-  if (!children)
-    return add ? yield ce.function('Add', [original, value]) : value;
+  if (!children) {
+    if (!add) return { written: value };
+    const sum = yield ce.function('Add', [original, value]);
+    // A known, incompatible increment invalidates the selection as a whole.
+    // A failed operand is a cell value, including when the sum reads it.
+    if (original.isValid && value.isValid && !sum.isValid) return sum;
+    return { written: sum };
+  }
   if (!isFunction(original, 'List')) return refusal(ce, 'Expected a list');
   let entries: Expression[] | undefined;
   if (retained && !broadcast) {
@@ -225,10 +231,10 @@ function* replace(
       path
     );
     path.pop();
-    if (!v.isValid) return v;
-    result[key] = v;
+    if (!('written' in v)) return v;
+    result[key] = v.written;
   }
-  return ce._fn('List', result);
+  return { written: ce._fn('List', result) };
 }
 
 /**
@@ -295,18 +301,18 @@ export function* selectionWrite(
   const selected = yield* capture(source, indices, 0, new Map());
   if (!('original' in selected)) return selected;
   const replacement = root ? yield value : value;
-  if (!replacement.isValid) return replacement;
   const broadcast =
     !replacement.isCollection || replacement.type.matches('string | character');
   const contributions: Contribution[] | undefined = parallel ? [] : undefined;
-  const written = yield* replace(
+  const update = yield* replace(
     selected,
     replacement,
     broadcast,
     add,
     contributions
   );
-  if (!written.isValid) return written;
+  if (!('written' in update)) return update;
+  const { written } = update;
   const result = add
     ? written
     : withListedCells(selected, written, numericApproximation);
@@ -328,9 +334,14 @@ export function* selectionWrite(
         ...entry.path.map((k) => ce.number(k)),
       ]);
       const update = yield ce._fn('AddTo', [target, entry.value]);
-      if (!update.isValid) return update;
+      if (isFunction(update, 'Error')) return update;
     }
-    return ce.Nothing;
+    // A failed contribution is part of a selection, just as in the serial
+    // write. Report the selected sums without making an unrelated cell or
+    // a single failed element an error of the whole loop body.
+    return contributions.some((entry) => !entry.sum.isValid)
+      ? ce._fn('List', contributions.map((entry) => entry.sum))
+      : ce.Nothing;
   }
   if (unchanged && !unchanged())
     return refusal(ce, 'The target changed during the selection write');

@@ -799,6 +799,16 @@ function serializeMeasurement(
   ]);
 }
 
+// A leading minus binds less tightly than the exponent, including when the
+// base is a negative number literal rather than a Negate expression.
+function serializePowerBase(
+  serializer: Serializer,
+  base: MathJsonExpression | null | undefined
+): string {
+  const latex = serializer.wrapPowerBase(base);
+  return latex.startsWith('-') ? serializer.wrapString(latex, 'normal') : latex;
+}
+
 function serializeRoot(
   serializer: Serializer,
   style: 'radical' | 'quotient' | 'solidus',
@@ -813,13 +823,13 @@ function serializeRoot(
   if (style === 'solidus') {
     return supsub(
       '^',
-      serializer.wrapPowerBase(base),
+      serializePowerBase(serializer, base),
       '1/' + serializer.serialize(degree)
     );
   } else if (style === 'quotient') {
     return supsub(
       '^',
-      serializer.wrapPowerBase(base),
+      serializePowerBase(serializer, base),
       '\\frac{1}{' + serializer.serialize(degree) + '}'
     );
   }
@@ -2538,7 +2548,7 @@ function serializeFraction(
             serializer.serialize(denom),
             serializer.options.applyFunctionStyle(denom, serializer.level)
           )
-        : serializer.wrapPowerBase(denom),
+        : serializePowerBase(serializer, denom),
       '-1'
     );
     // Only an exact numerator 1 is left out. A float `1.0` stays, so that
@@ -2863,9 +2873,6 @@ function serializePower(
     }
   }
 
-  const wrapNegativeBase = (latex: string): string =>
-    latex.startsWith('-') ? serializer.wrapString(latex, 'normal') : latex;
-
   // A Power base means (a^b)^c. It must serialize as (a^b)^c — NOT a^{b^c},
   // which reads as a^(b^c), a different expression (e.g. (x^3)^{2/5} would
   // become x^{3^{2/5}} and fail to round-trip). `wrapPowerBase` fences a
@@ -2877,7 +2884,7 @@ function serializePower(
   // redundant (`x^{\frac{1}{2}}`, not `x^{(\frac{1}{2})}`).
   return supsub(
     '^',
-    wrapNegativeBase(serializer.wrapPowerBase(base)),
+    serializePowerBase(serializer, base),
     serializer.serialize(stripGroupingParentheses(exp))
   );
 }
@@ -5163,10 +5170,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     name: 'Square',
     precedence: 720,
     serialize: (serializer, expr) => {
-      const base = serializer.wrapPowerBase(operand(expr, 1));
-      const wrapped = base.startsWith('-')
-        ? serializer.wrapString(base, 'normal')
-        : base;
+      const wrapped = serializePowerBase(serializer, operand(expr, 1));
       // A base that ends with a superscript (`A^T`, `z^\star`) is braced:
       // `A^T^2` is a double-superscript error in TeX.
       if (endsWithSuperscript(wrapped)) return `{${wrapped}}^2`;

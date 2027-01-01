@@ -1,5 +1,6 @@
+import { recurrencePlans } from './machine-recurrences.js';
 import type { Expression } from '../compute-engine.js';
-import { mathHeads } from './machine-math.js';
+import { mathHeads, symbolicArithmetic } from './machine-math.js';
 import { symbolicOperation } from './machine-symbolic-plan.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
@@ -9,12 +10,21 @@ import {
   stringValue,
   machineValue,
 } from '../math-json/utils.js';
-import type { KernelFacts } from './machine-kernels.js';
+import type { KernelFacts, Point } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
+import { closedIntegral } from './machine-core-calls.js';
 import { initializer } from './machine-facts.js';
 
 function view(n: Node) {
   return ['Map', 'Comprehension'].includes(operator(n));
+}
+
+// A whole name supplies its value. Compound syntax stays held, including
+// the special treatment of an evaluated collection view.
+function valueTarget(n: Node, facts: KernelFacts) {
+  if (symbol(n)) return n;
+  const input = facts.explicit(n);
+  if (input !== undefined && !view(input)) return input;
 }
 
 function attribute(n: Node, key: string) {
@@ -28,7 +38,7 @@ function attribute(n: Node, key: string) {
 // substitution. Ordinary numerical models keep their point kernels.
 export function rewritePlan(
   sites: ReadonlyMap<Node, Node>,
-  last: Node,
+  statements: Node[],
   facts: KernelFacts,
   scalar: ReadonlySet<Node>,
   engine: Expression['engine']
@@ -41,7 +51,7 @@ export function rewritePlan(
   const { id, op } = facts;
   let required = false;
   let fixedPoint = false;
-  const points = new Map<Node, readonly Node[]>();
+  const points = new Map<Node, Point>();
   // A stored rule, a computed key or a symbolic right hand side is
   // ordinary expression data. Only direct points need a slot order.
   const free = (x: Node): boolean =>
@@ -54,27 +64,113 @@ export function rewritePlan(
       op(pair) === 'Rule' &&
       operands(pair).length === 2 &&
       symbol(key) &&
+      facts.bindings[id(key)]?.kind === 'unresolved' &&
+      !(symbol(value) && facts.writeCount(id(value))) &&
       (typeof op(value) === 'number' || !free(value))
     );
   }
+  const last = statements.at(-1)!;
+  // A formula can emit a whole result or individual returned cells.
+  // A comprehension source, guard or binding can still have exact uses.
+  const outputs = new Set<Node>();
+  function output(n: Node) {
+    outputs.add(n);
+    const head = facts.op(n);
+    if (head === 'List' || head === 'Tuple') operands(n).forEach(output);
+    else if (head === 'Comprehension') output(operands(n)[0]);
+  }
+  output(last);
+
+  // Existing numerical models can still expose a value to a direct
+  // inspection. Follow immutable names and single-use arguments. This is
+  // only a veto on erasure, never permission to erase a new expression.
+  const inspected = (x: Node) => inspectUse(x, new Set<Node>());
+  function inspectUse(x: Node, visited: Set<Node>): boolean {
+    if (outputs.has(x) || visited.has(x)) return false;
+    visited.add(x);
+    const next = (n: Node) => inspectUse(n, visited);
+    let p = facts.parents.get(x);
+    if (!p) return false;
+    const head = op(p);
+    if (typeof head === 'number') {
+      const def = facts.definition(head);
+      if (!def || op(def) !== 'DefineFunction') return true;
+      const param = operands(operands(def)[1])[1 + operands(p).indexOf(x)];
+      if (!param) return false;
+      const name = op(param) === 'Typed' ? operands(param)[0] : param;
+      const uses = facts.completeUses(name);
+      return uses?.length === 1 && next(uses[0]);
+    }
+    switch (head) {
+      case 'Print':
+      case 'Same':
+      case 'Head':
+      case 'Tail':
+      case 'ReplaceAll':
+        return true;
+      case 'Element':
+        break;
+      case 'KeyValuePair': {
+        const dict = facts.parents.get(p);
+        p = dict && facts.parents.get(dict);
+        if (!p || op(p) !== 'Declare' || initializer(p) !== x) return false;
+        break;
+      }
+      case 'Function':
+        p = facts.parents.get(p);
+        if (!p || op(p) !== 'DefineFunction') return false;
+        break;
+      case 'Block':
+        return operands(p).at(-1) === x && next(p);
+      default:
+        return (
+          (['List', 'Tuple', 'Simplify', 'Re', 'Im'].includes(head) ||
+            symbolicArithmetic.has(head)) &&
+          next(p)
+        );
+    }
+    const name = operands(p)[0];
+    return facts.immutable(name) && !!facts.completeUses(name)?.some(next);
+  }
+  const exact = new Map<Node, Node>();
   const open = new Set<Node>();
   for (const [n, owner] of sites) {
     const args = operands(n);
     const h = op(n);
+    if (h === 'Integrate' && inspected(n)) {
+      const result = closedIntegral(n, facts);
+      if (result) {
+        exact.set(n, result.exact);
+        required = true;
+      }
+    }
     if (h === 'FixedPoint') fixedPoint = true;
     if (h === 'ReplaceAll') {
       const [target, rules, ...more] = args;
       if (!target || !rules || (op(rules) === 'List' && more.length))
         throw new UnsupportedProgram(n);
       const pairs = op(rules) === 'List' ? operands(rules) : [rules, ...more];
+      const input = valueTarget(target, facts);
       if (
-        op(target) === 'Evaluate' &&
-        operands(target).length === 1 &&
-        !view(operands(target)[0]) &&
-        ((!more.length && op(rules) === 'Comprehension') || pairs.every(direct))
+        input !== undefined &&
+        facts.bindings[id(input)]?.form === 'parameter' &&
+        !more.length &&
+        op(rules) === 'Comprehension'
       )
-        points.set(n, pairs);
-      else required = true;
+        points.set(n, { args: [input], order: [] });
+      else if (input !== undefined && pairs.length && pairs.every(direct)) {
+        const order = pairs.map((p) => id(operands(p)[0]));
+        // Repeated keys need Core's ordered matching.
+        if (new Set(order).size !== order.length) required = true;
+        else
+          points.set(n, {
+            args: [input, ...pairs.map((p) => operands(p)[1])],
+            order,
+          });
+        // A mutable name supplies its current value. It cannot be
+        // replaced by a kernel built from its initializer.
+        if (symbol(input) && facts.writeCount(id(input))) required = true;
+      } else required = true;
     }
     if ((h === 'Hold' || h === 'ReplaceAll') && args.length) {
       function collect(x: Node) {
@@ -144,7 +240,17 @@ export function rewritePlan(
       if (!parent || !points.has(parent) || args.length === 3) required = true;
     }
   }
-  if (!required && !(fixedPoint && points.size)) return { points };
+  const recurrences = recurrencePlans(statements, facts, points, outputs);
+  const exactPoints = new Set<Node>();
+  for (const call of points.keys())
+    if (
+      !recurrences.points.has(call) &&
+      !outputs.has(call) &&
+      (symbol(operands(call)[0]) || inspected(call))
+    ) {
+      exactPoints.add(call);
+      required = true;
+    }
   // A real annotation alone also admits an exact Core value. Use the
   // same boundary for a comparison and a numerical slice. Only direct
   // callers can establish the representation of a parameter.
@@ -164,6 +270,8 @@ export function rewritePlan(
       );
     return inputs.get(i)!;
   }
+  if (!required && !(fixedPoint && points.size))
+    return { points, native, outputs, recurrences };
   const comparison = (x: Node) => scalar.has(x) && operands(x).every(native);
   // Decline a directly returned quotation or an open release. Other
   // results cross the same checked boundary as propositions. An unrelated
@@ -200,7 +308,10 @@ export function rewritePlan(
     if (kind === 'library' && symbolicOperation(engine, name)) math.add(name);
   return {
     points,
-    rewrite: { held, syntax, inert, scoped, quoted, native, comparison, math },
+    native,
+    outputs,
+    recurrences,
+    rewrite: { held, syntax, inert, scoped, quoted, comparison, math, exact, exactPoints },
   };
 }
 
@@ -421,10 +532,10 @@ export function rewriteEmitter(
     }
     if (h === 'ReplaceAll') {
       const rules = args.slice(1).map(read);
-      if (symbol(a)) return run(h, read(a), ...rules);
-      if (op(a) === 'Evaluate' && !view(operands(a)[0]))
-        return run(h, data(a), ...rules);
-      return resolve(h, data(a), ...rules);
+      const target = valueTarget(a, facts);
+      return target === undefined
+        ? resolve(h, data(a), ...rules)
+        : run(h, read(target), ...rules);
     }
     if (h === 'IsSame' || h === 'Hold')
       return run(h, ...args.map((x) => data(x)));
@@ -433,6 +544,11 @@ export function rewriteEmitter(
     if (h === 'Assume') return run(h, data(a));
     if (h === 'Simplify' && args.length === 2)
       return run(h, data(a, 'rule'), data(b));
+    if (h === 'Integrate') {
+      // Import the prepared result into this execution's private store.
+      const value = plan.exact.get(n) ?? closedIntegral(n, facts)?.exact;
+      if (value !== undefined) return call('constant', quote(value));
+    }
     if (h === 'Solve') return run(h, data(a, 'rule'), read(b));
     // The tuple in NIntegrate(e, (t, a, b)) is a binding clause.
     // Keep the variable as syntax and read the bounds in the caller.

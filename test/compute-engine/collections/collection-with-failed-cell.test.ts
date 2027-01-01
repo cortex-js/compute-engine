@@ -126,16 +126,11 @@ describe('A VARIABLE THAT HOLDS A LIST WITH A FAILED CELL (HOST ROUTE)', () => {
     expect(ce.symbol('fs').evaluate().toString()).toBe(`[1,${ERR_TEXT}]`);
   });
 
-  test('a variable declared list<number> refuses the value', () => {
-    // The failed cell is not a number: `error` is not a subtype of
-    // `number`. The type of the value leaves the failed cell out
-    // (`vector<integer^2>`), so the declared-type check reads the cells
-    // (`failedElementRefusedBy`), and the message names the failed cell.
+  test('a variable declared list<number> keeps the failed cell', () => {
     const ce = new ComputeEngine();
     ce.declare('fs', 'list<number>');
-    expect(() => ce.assign('fs', ['List', 1, ERR])).toThrow(
-      /not compatible with the type `list<number>`[\s\S]*failed element `Error\("oops"\)`/
-    );
+    ce.assign('fs', ['List', 1, ERR]);
+    expect(ce.symbol('fs').evaluate().json).toEqual(['List', 1, ERR]);
   });
 });
 
@@ -257,11 +252,11 @@ describe('a tuple whose coordinate is a list with a failed cell', () => {
     expect(inner.isCanonical).toBe(true);
   });
 
-  test('a tuple with a failed coordinate stays frozen', () => {
+  test('a tuple with a failed coordinate keeps its other slots', () => {
     const ce = new ComputeEngine();
     const inner = ce.box(['List', ['Tuple', ['Error', { str: 'x' }], 2]] as any)
       .ops![0];
-    expect(inner.isCanonical).toBe(false);
+    expect(inner.at(2)?.toString()).toBe('2');
   });
 });
 
@@ -461,14 +456,11 @@ describe('a map over rows that hold an error (CE-4821)', () => {
       );
   });
 
-  // A tuple is one value (a point): a failed coordinate makes the whole
-  // tuple fail, so the function is not applied to it and the element is the
-  // error of the tuple (`docs/ERROR-MODEL.md` §3), never an absence marker.
-  test('a row that is a tuple gives its error for every body', () => {
-    for (const body of [['At', 'x', 2], 1, 'x'])
-      expect(map(body, POINTS).evaluate().at(1)?.toString()).toBe(
-        'Error("no")'
-      );
-    expect(map(['At', 'x', 2], POINTS).at(1)?.toString()).toBe('Error("no")');
+  test('a tuple is passed whole and only the requested coordinate is read', () => {
+    expect(map(['At', 'x', 2], POINTS).evaluate().toString()).toBe('[2,4]');
+    expect(map(['At', 'x', 1], POINTS).evaluate().toString()).toBe('[Error("no"),3]');
+    expect(map(1, POINTS).evaluate().toString()).toBe('[1,1]');
+    expect(map('x', POINTS).evaluate().at(1)?.toString()).toBe('(Error("no"), 2)');
+    expect(map(['At', 'x', 2], POINTS).at(1)?.toString()).toBe('2');
   });
 });

@@ -56,6 +56,8 @@ import {
 import { machineMath } from './machine-math.js';
 import {
   arrayCell,
+  cellPosition,
+  replace,
   assignAt,
   broadcast,
   IMMUTABLE_VALUE,
@@ -161,27 +163,38 @@ function equal(a: unknown, b: unknown): boolean {
   );
 }
 
-/** Whether two values are a set and a list, or two sets of different sizes. */
-function setsDiffer(a: unknown, b: unknown): boolean {
+/** A known difference in the kinds of two collections or tuples, or in the
+ * sizes of two sets, decides equality without reading their elements. */
+function collectionsDiffer(a: unknown, b: unknown): boolean {
+  if (isTuple(a)) return list(b) || isSet(b);
+  if (isTuple(b)) return list(a) || isSet(a);
   if (isSet(a)) return list(b) || (isSet(b) && a.length !== b.length);
   return list(a) && isSet(b);
 }
 
-/** Whether two lists have equal elements, or the first error met when no pair
- * of elements differs. */
-function compareLists(a: unknown[], b: unknown[]): boolean | Error {
+/** A tuple or list can occur in many positions of the same value. */
+type ComparedPairs = WeakMap<object, WeakMap<object, boolean | Error>>;
+
+/** Whether two sequences have equal elements, or the first error met when
+ * no pair of elements differs. */
+function compareLists(
+  a: unknown[],
+  b: unknown[],
+  pairs: ComparedPairs
+): boolean | Error {
   if (a.length !== b.length) return false;
+  const cached = pairs.get(a)?.get(b);
+  if (cached !== undefined) return cached;
   let error: Error | undefined;
   for (let i = 0; i < a.length; i++) {
-    const [x, y] = [a[i], b[i]];
-    if (setsDiffer(x, y)) return false;
-    const pair =
-      list(x) && list(y)
-        ? compareLists(x, y)
-        : (errorIn(x) ?? errorIn(y) ?? equal(x, y));
+    const pair = compareElements(a[i], b[i], pairs);
+    // A known difference ends the whole comparison at once.
     if (pair === false) return false;
     if (pair !== true) error ??= pair;
   }
+  const right = pairs.get(a) ?? new WeakMap<object, boolean | Error>();
+  right.set(b, error ?? true);
+  pairs.set(a, right);
   return error ?? true;
 }
 
@@ -190,11 +203,24 @@ function compareLists(a: unknown[], b: unknown[]): boolean | Error {
 function fieldsDiffer(a: object, b: object): boolean {
   const keys = Object.keys(a);
   if (kind(a) !== kind(b) || keys.length !== Object.keys(b).length) return true;
-  return keys.some((k) => {
-    const [x, y] = [Reflect.get(a, k), Reflect.get(b, k)];
-    if (isTuple(x) && isTuple(y)) return fieldsDiffer(x, y);
-    return !errorIn(x) && !errorIn(y) && !equal(x, y);
-  });
+  const pairs: ComparedPairs = new WeakMap();
+  return keys.some(
+    (k) => compareElements(Reflect.get(a, k), Reflect.get(b, k), pairs) === false
+  );
+}
+
+/** Compare one pair of list elements or tuple fields. A difference in their
+ * shape or in a successful nested element settles it before a failed cell. */
+function compareElements(
+  a: unknown,
+  b: unknown,
+  pairs: ComparedPairs
+): boolean | Error {
+  if (collectionsDiffer(a, b)) return false;
+  if (isTuple(a) && isTuple(b))
+    return kind(a) === kind(b) && compareLists(a, b, pairs);
+  if (list(a) && list(b)) return compareLists(a, b, pairs);
+  return errorIn(a) ?? errorIn(b) ?? equal(a, b);
 }
 
 /** The value of `a == b`. When it depends on the value of an error that a
@@ -202,13 +228,14 @@ function fieldsDiffer(a: object, b: object): boolean {
  * they are written. */
 function sameValue(a: unknown, b: unknown): boolean {
   if (typeof a !== 'object' && typeof b !== 'object') return equal(a, b);
-  if (list(a) && list(b)) return noError(compareLists(a, b));
+  if ((list(a) && list(b)) || (isTuple(a) && isTuple(b)))
+    return noError(compareElements(a, b, new WeakMap()));
   noError(a);
   noError(b);
-  if (setsDiffer(a, b)) return false;
+  if (collectionsDiffer(a, b)) return false;
   const result = equal(a, b);
   const isTagged = kind(a) !== undefined && kind(b) !== undefined;
-  if ((isTuple(a) && isTuple(b)) || isTagged) {
+  if (isTagged) {
     if (!result && !fieldsDiffer(a as object, b as object))
       noError(errorIn(a) ?? errorIn(b));
   } else if (
@@ -1325,6 +1352,7 @@ export function machineRuntime(
     named,
     tag: kind,
     store,
+    replace,
     /** The array and the index of the cell that an assignment changes, when
      * its target does not start with a variable (`b.xs[1] = 9`). */
     cell(base: unknown, ...positions: unknown[]) {
@@ -1333,6 +1361,7 @@ export function machineRuntime(
       return cell;
     },
     cellOf,
+    cellPosition,
     addToCell,
     increment(xs: unknown[], indices: number[], rhs: () => unknown) {
       const error = indices.find(isError);
@@ -1393,6 +1422,8 @@ export function machineRuntime(
     },
     property: (x: object, k: string, get: (x: object) => unknown) =>
       Object.hasOwn(x, k) ? Reflect.get(x, k) : get(x),
+    symbolicType: (x: unknown, type: string) => x instanceof MachineSymbolic ? x.matchesType(type) : undefined,
+    isDataValue: (x: unknown) => x != null && typeof x !== 'function' && !(x instanceof MachineSymbolic),
     isReal: (x: unknown) => typeof x === 'number',
     isList: list,
     isTuple: (x: unknown) => isTuple(x) && kind(x) === undefined,

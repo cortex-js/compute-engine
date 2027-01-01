@@ -73,7 +73,8 @@ export type CallbackIncompatibility =
  */
 export function callbackIncompatibility(
   supply: Readonly<FunctionSignature>,
-  operand: Readonly<Type>
+  operand: Readonly<Type>,
+  admitsArgument?: (supplied: Type, parameter: Type) => boolean
 ): CallbackIncompatibility | undefined {
   const f = operand as Type;
 
@@ -94,7 +95,7 @@ export function callbackIncompatibility(
   // only one).
   let firstProof: CallbackIncompatibility | undefined = undefined;
   for (const arm of arms) {
-    const proof = armIncompatibility(supply, arm);
+    const proof = armIncompatibility(supply, arm, admitsArgument);
     if (proof === undefined) return undefined;
     firstProof ??= proof;
   }
@@ -165,7 +166,8 @@ function collectSignatureArms(
 /** Rules 3–4 against one concrete arm. */
 function armIncompatibility(
   supply: Readonly<FunctionSignature>,
-  arm: FunctionSignature
+  arm: FunctionSignature,
+  admitsArgument?: (supplied: Type, parameter: Type) => boolean
 ): CallbackIncompatibility | undefined {
   // A type variable of a polymorphic arm stands for a type below its bound
   // (`(T) -> T where T: number` accepts only numbers), so its parameters are
@@ -202,7 +204,7 @@ function armIncompatibility(
       isSubtype(p, 'list')
     )
       maps = true;
-    if (provablyDisjoint(p, q))
+    if (provablyDisjoint(p, q) && !admitsArgument?.(p, q))
       return {
         rule: 'disjoint-parameter',
         position: i,

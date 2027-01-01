@@ -540,6 +540,9 @@ import {
 import {
   errorValue,
   literalErrorValue,
+  isInvalidNonCollection,
+  isFrozenArgument,
+  errorWhere,
 } from '../boxed-expression/error-value.js';
 import { walkInvariantApplicable } from '../boxed-expression/walk-invariant-values.js';
 import {
@@ -7144,9 +7147,15 @@ function bindTuplePattern(
       if (e) return e;
       continue;
     }
-    // A refused element write can be a `ReplaceAt` that holds the error.
+    // An expression slot returns its stored value. A list write returns the
+    // replaced list, which can contain a failed cell after a successful write.
     const written = place.write(value);
-    if (written !== undefined && !written.isValid) return written;
+    if (
+      written !== undefined &&
+      written !== value &&
+      isInvalidNonCollection(written)
+    )
+      return written;
   }
   return null;
 }
@@ -11736,6 +11745,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'current scope chain. When used inside a `Block`, the assignment is ' +
         'visible to subsequent statements in the block (sequential semantics).',
       lazy: true,
+      // An assignment stores an error as its value.
+      inspectsErrors: true,
       // Mutates a binding that outlives the application: the `scope` label,
       // assigned explicitly (the `pure: false` sugar it replaces would only
       // have said "unclassified impurity"). Impure, but owing the random
@@ -19514,6 +19525,7 @@ function* assignSteps(
   op2: Expression,
   numericApproximation: boolean | undefined
 ): OperandSteps<Expression | undefined> {
+  if (isFunction(op1, 'Error')) return op1;
   // Every name the assignment binds: the symbol target, each leaf of a
   // destructuring tuple (`(a, Missing) := t`), and the base of a
   // sequence definition (`Missing_0 := 1`).
@@ -19868,6 +19880,10 @@ function* assignSteps(
   // A rebinding of a list element, `xs := ReplaceAt(xs, i, v)`: its value is
   // evaluated once, as any other value, and a write that failed is not
   // stored (`elementRebindingFailure()`).
+  if (isFunction(op2, 'Function')) {
+    const failed = literalErrorValue(op2, { operator: 'Assign', index: 2 });
+    if (failed !== undefined) return failed;
+  }
   const rebinding = isElementRebinding(op2, symbolName);
   let selectionResult: Expression | undefined;
   // The element-write form `a = ReplaceAt(a, p…, v)` of a name that holds
@@ -19895,7 +19911,7 @@ function* assignSteps(
         false,
         op2.op1
       );
-      if (!result.isValid) return result;
+      if (isInvalidNonCollection(result)) return result;
       selectionResult = result;
     } else if (held !== undefined && isMutableArray(held))
       return yield* cellAssignSteps(
@@ -19994,7 +20010,11 @@ function* assignSteps(
 function isElementRebinding(value: Expression, name: string): boolean {
   let node: Expression = value;
   while (isFunction(node, 'ReplaceAt') && node.nops >= 3) {
-    if (sym(node.op1) === name) return true;
+    if (
+      sym(node.op1) === name ||
+      (isFunction(node.op1, 'Error') && sym(errorWhere(node.op1)) === name)
+    )
+      return true;
     node = node.op1;
   }
   return false;
@@ -20281,6 +20301,7 @@ function* placeSteps(
   const name = sym(root)!;
   const replaced = (list: Expression, v: Expression): Expression =>
     ce._fn('ReplaceAt', [list, ...cell.indexes, v]);
+  let prepared: { source: Expression; value: Expression } | undefined;
   return {
     place: {
       list: { name, depth: cell.indexes.length },
@@ -20301,11 +20322,32 @@ function* placeSteps(
         // length, so the position in `(l[1], l[5]) := v` is checked here.
         if ((written.get(name) ?? Infinity) < cell.indexes.length)
           return undefined;
-        // The `ReplaceAt` is not evaluated, so the list is not copied: its
-        // positions are checked. `ReplaceAt` adds a key to a dictionary, so
-        // a key has no bounds to check.
+        const replacement = replaced(list, v);
+        // For a materialized, declared list, check the type of the whole
+        // replacement before an earlier leaf can write. Views keep their
+        // normal single walk at the write.
+        if (
+          declaredTypeOfSymbol(ce, name) !== undefined &&
+          (isFunction(list, 'List') || isDictionary(list)) &&
+          cell.indexes.every((index) => isNumber(index) || isString(index)) &&
+          list.isPure &&
+          v.isPure
+        ) {
+          const candidate = replacement.evaluate({ numericApproximation });
+          const refused = elementRebindingFailure(ce, name, candidate);
+          if (refused !== undefined) return refused;
+          try {
+            assertAssignable(ce, name, candidate);
+            if (isFunction(candidate, 'List') || isDictionary(candidate))
+              prepared = { source: list, value: candidate };
+          } catch (e) {
+            if (isTypeCompatibilityError(e))
+              return typeCompatibilityErrorValue(ce, e);
+            throw e;
+          }
+        }
         if (isDictionary(list)) return undefined;
-        const refused = elementRebindingFailure(ce, name, replaced(list, v));
+        const refused = elementRebindingFailure(ce, name, replacement);
         if (refused !== undefined) return refused;
         // `l["a"]`, with `l` a list.
         const [index] = cell.indexes;
@@ -20314,10 +20356,17 @@ function* placeSteps(
           ? ce.typeError('integer', index.type, index)
           : undefined;
       },
-      write: (v) =>
-        runOperandSteps(
-          assignSteps(ce, root, replaced(root, v), numericApproximation)
-        ),
+      write: (v) => {
+        // An earlier leaf can have rebound this same list. Reuse the
+        // checked copy only while its source is still the current value.
+        const value =
+          prepared && root.evaluate() === prepared.source
+            ? prepared.value
+            : replaced(root, v);
+        return runOperandSteps(
+          assignSteps(ce, root, value, numericApproximation)
+        );
+      },
     },
   };
 }
@@ -20341,7 +20390,7 @@ function* propertyPlace(
   numericApproximation: boolean | undefined
 ): OperandSteps<ResolvedPlace> {
   const invalidValue = (v: Expression): Expression | undefined =>
-    v.isValid ? undefined : v;
+    isFrozenArgument(v) ? errorValue(v) ?? v : undefined;
 
   if (isFunction(target, 'ProtocolProperty')) {
     const parts = qualifiedWriteOperands(target);
@@ -20438,7 +20487,7 @@ function storeCell(
   index: Expression,
   v: Expression
 ): Expression {
-  return cellIndexRefusal(ce, base, index, v) ?? base._store(index.re, v) ?? v;
+  return cellIndexRefusal(ce, base, index) ?? base._store(index.re, v) ?? v;
 }
 
 /** The error that `storeCell()` gives for the same operands, or `undefined`
@@ -20450,19 +20499,16 @@ function cellStoreRefusal(
   v: Expression
 ): Expression | undefined {
   return (
-    cellIndexRefusal(ce, base, index, v) ?? base._storeRefusal(index.re, v)
+    cellIndexRefusal(ce, base, index) ?? base._storeRefusal(index.re, v)
   );
 }
 
-/** The error of a value that is an error, or of an index that is not a
- * real number. */
+/** The error of an index that is not a real number. */
 function cellIndexRefusal(
   ce: ComputeEngine,
   base: Expression & ArrayInterface,
-  index: Expression,
-  v: Expression
+  index: Expression
 ): Expression | undefined {
-  if (!v.isValid) return v;
   if (index.isCollection) return ce.typeError('integer', index.type, index);
   if (!isNumber(index) || index.im !== 0)
     return ce.error([

@@ -49,6 +49,7 @@ import {
   isDebugHookFailure,
   sourceOfOffsets,
 } from '../common/debug-hook.js';
+import { renamePatternCaptures } from './boxed-expression/pattern-utils.js';
 import type { EpsilDebugStatement } from './types-debug.js';
 import {
   isThenable,
@@ -354,7 +355,7 @@ import {
   TYPE_VARIABLE_INTRODUCTION_MESSAGE,
   isTypeCompatibilityError,
   typeCompatibilityErrorValue,
-  withoutFailedElementCheck,
+  partialValueFits,
 } from './boxed-expression/type-compatibility-error.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
 import {
@@ -504,19 +505,6 @@ const MAP_ELEMENT_CHECKS = {
 let _validateArguments: ValidateArgumentsFn | undefined;
 export function _setValidateArguments(fn: ValidateArgumentsFn): void {
   _validateArguments = fn;
-}
-
-/** `failedDictionaryCouldFit()` of `boxed-expression/validate.ts`, set the
- * same way. */
-type FailedDictionaryCouldFitFn = (
-  x: Expression & DictionaryInterface,
-  param: Type
-) => boolean;
-let _failedDictionaryCouldFit: FailedDictionaryCouldFitFn | undefined;
-export function _setFailedDictionaryCouldFit(
-  fn: FailedDictionaryCouldFitFn
-): void {
-  _failedDictionaryCouldFit = fn;
 }
 
 // Lazy reference to `declaredArgumentUndecided` (from
@@ -3314,17 +3302,21 @@ export type ErrorArgPolicy = 'bubble' | 'bind';
 
 /**
  * The arguments `args` with an `incompatible-type` error in place of each
- * dictionary that holds an error and whose valid entries do not fit the
- * parameter of `signature`. The validation of the arguments gives back an
- * invalid argument with no check of its type, and the body of a function
- * literal runs for such a dictionary (`isFrozenArgument()`).
+ * tuple, dictionary, list or set whose successful parts do not fit the declared
+ * parameter. Other argument checks leave invalid trees alone. An inferred
+ * parameter type describes the other rows and imposes no requirement.
  */
-function checkFailedDictionaries(
+function checkFailedArguments(
   ce: ComputeEngine,
   args: ReadonlyArray<Expression>,
-  signature: Type
+  signature: Type,
+  unannotated: readonly number[]
 ): ReadonlyArray<Expression> {
-  if (args.every((x) => x.isValid || !isDictionary(x))) return args;
+  const needsCheck = (x: Expression) =>
+    !x.isValid &&
+    (isDictionary(x) || isFunction(x, 'Tuple') ||
+      isFunction(x, 'List') || isFunction(x, 'Set'));
+  if (!args.some(needsCheck)) return args;
   const paramAt = (sig: Type, i: number): Type | undefined => {
     if (typeof sig === 'string' || sig.kind !== 'signature') return undefined;
     const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
@@ -3333,9 +3325,9 @@ function checkFailedDictionaries(
   };
   const ground = readTypeVariablesAsBounds(signature);
   return args.map((x, i) => {
-    if (x.isValid || !isDictionary(x)) return x;
+    if (!needsCheck(x) || unannotated.includes(i)) return x;
     const param = paramAt(ground, i);
-    if (param === undefined || _failedDictionaryCouldFit?.(x, param) !== false)
+    if (param === undefined || partialValueFits(x, param) !== false)
       return x;
     return ce.typeError(paramAt(signature, i) ?? param, x.type, x);
   });
@@ -5113,18 +5105,13 @@ function declareParameterActivation(
     return;
   }
   const pType = typedBinding(ce, param, value);
-  // A parameter binding does not refuse an argument that holds a failed
-  // element (`[1, Error(…)]` at a parameter declared `list<number>`): the
-  // body reads the failed element as a value. Only a declared variable
-  // refuses it (`withoutFailedElementCheck`). An argument can be a closure
-  // that writes outside itself, so the binding is marked as a local.
+  // An argument can be a closure that writes outside itself, so mark the
+  // binding as local.
   if (pType !== undefined)
-    withoutFailedElementCheck(() =>
-      ce.declare(
-        name,
-        markLocalBinding({ value, type: pType, inferred: false }),
-        freshScope
-      )
+    ce.declare(
+      name,
+      markLocalBinding({ value, type: pType, inferred: false }),
+      freshScope
     );
   else
     ce.declare(name, markLocalBinding({ value, inferred: true }), freshScope);
@@ -11414,16 +11401,10 @@ function renameBoundVariables(
   // returns before it calls this function.
   // A node that is not canonical (a held operand) has no scope either, and
   // binds by its syntax (`heldBoundNames`): it is renamed by name below.
-  // A `MatchCase` binds each capture through the wildcard `_k` of its
-  // pattern, which the rename by name does not reach, so its rename
-  // declines too: with a free `k`, `j ↦ Deferred(Match(3, MatchCase(_k, k + j)))`
-  // applied to `k` stays unevaluated.
-  if (
-    (!isLiteral &&
-      node.isCanonical &&
-      (holder === undefined || !isFunction(holder) || scope === undefined)) ||
-    node.operator === 'MatchCase'
-  )
+  // A match case binds by its pattern even when the node is canonical.
+  const match = matchCaseCaptureNames(node).length > 0;
+  if (!isLiteral && !match && node.isCanonical &&
+      (holder === undefined || !isFunction(holder) || scope === undefined))
     throw new UnavoidableCapture();
 
   // A name that `chosen` already maps keeps that fresh name, so that two
@@ -11442,7 +11423,8 @@ function renameBoundVariables(
     fresh.set(name, id);
   }
 
-  if (!isLiteral && scope === undefined) return renameHeldBinder(node, fresh);
+  if (match || (!isLiteral && scope === undefined))
+    return renameHeldBinder(node, fresh, match);
 
   if (holder === undefined || !isFunction(holder) || scope === undefined) {
     return rewriteWithBinders(
@@ -11843,7 +11825,8 @@ function heldBlockAssignTargets(node: Expression): Set<string> {
  */
 function renameHeldBinder(
   node: Expression,
-  fresh: ReadonlyMap<string, string>
+  fresh: ReadonlyMap<string, string>,
+  match = false
 ): Expression {
   if (!isFunction(node)) return node;
   const ce = node.engine;
@@ -11877,9 +11860,10 @@ function renameHeldBinder(
   const isBlock = node.operator === 'Block';
   const binders = isBlock ? undefined : declaredBinders(node, 'pre');
   const ops = node.ops.map((op, i) => {
+    if (match && i === 0) return renamePatternCaptures(op, fresh);
     const here = new Set(
       [...fresh.keys()].filter(
-        (name) => isBlock || binderBoundAt(binders, name, i)
+        (name) => match || isBlock || binderBoundAt(binders, name, i)
       )
     );
     const parts = outsidePartsAt(node, i, binders);
@@ -14808,7 +14792,11 @@ function capturedValueMismatchEntry(
       expected.isUnknown ||
       present.isUnknown ||
       present.matches(expected) ||
-      present.matches(stripNumericRanges(expected.type))
+      present.matches(stripNumericRanges(expected.type)) ||
+      (!value.isValid &&
+        (isDictionary(value) || isFunction(value, 'List') ||
+          isFunction(value, 'Tuple') || isFunction(value, 'Set')) &&
+        partialValueFits(value, expected.type) === true)
     )
       continue;
     if (derivedSignatureMatches(def, value, expected)) continue;
@@ -16090,9 +16078,7 @@ function makeLambda(
       // is a collection value (`isFrozenArgument()` is `false` for it): the
       // body runs with it, as a `Map` callback receives the inner list of
       // `[[1, "a" + 1], [3]]` and `(u) => 1` gives `1` for it. So is a
-      // `Dictionary` with a failed entry. Any other invalid argument (a
-      // `Tuple` with a failed coordinate) FREEZES the application
-      // (`docs/ERROR-MODEL.md` §3), so the body does not run for it.
+      // dictionary or a tuple with a failed part (`docs/ERROR-MODEL.md` §3).
       if (ce.strict && args.some((x) => isFrozenArgument(x))) return undefined;
     }
 
@@ -16218,7 +16204,9 @@ function makeLambda(
             // Any invalid operand: mismatch — return the inert application.
             // A `List` or `Set` with a failed cell, or a `Dictionary` with a
             // failed entry that fits its parameter, is a value (see step 2).
-            const checked = checkFailedDictionaries(ce, validated, prefixSig);
+            const checked = checkFailedArguments(
+              ce, validated, prefixSig, unannotatedParamIndexes
+            );
             if (checked.some((x) => isFrozenArgument(x)))
               return ce._fn('Apply', [fnExpr, ...checked]);
             // All valid: an operand was substituted (e.g. devolved); proceed
@@ -16441,7 +16429,9 @@ function makeLambda(
         // Any invalid operand: mismatch — return the inert application.
         // A `List` or `Set` with a failed cell, or a `Dictionary` with a
         // failed entry that fits its parameter, is a value (see step 2).
-        const checked = checkFailedDictionaries(ce, validated, signature);
+        const checked = checkFailedArguments(
+          ce, validated, signature, unannotatedParamIndexes
+        );
         if (checked.some((x) => isFrozenArgument(x)))
           return ce._fn('Apply', [fnExpr, ...checked]);
         // All valid: an operand was substituted (e.g. devolved); proceed with
@@ -16485,7 +16475,8 @@ function makeLambda(
       return relaxParamSlots(
         sig,
         params.flatMap((_, i) =>
-          oneRank.includes(i) && !unannotatedParamIndexes.includes(i) ? [] : [i]
+          (oneRank.includes(i) || evaluatedArgs[i]?.isValid === false) &&
+          !unannotatedParamIndexes.includes(i) ? [] : [i]
         )
       );
     };

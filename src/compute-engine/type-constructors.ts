@@ -33,13 +33,20 @@ import type {
   Scope,
 } from './global-types.js';
 
-import { isDictionary, isFunction } from './boxed-expression/type-guards.js';
+import {
+  isCharacter,
+  isDictionary,
+  isFunction,
+  isNumber,
+  isString,
+} from './boxed-expression/type-guards.js';
+import { isLibraryConstant, isLibraryOperator } from './library-shadowing.js';
 import {
   defIsCallableShaped,
   freeSymbolNames,
   updateDef,
 } from './boxed-expression/utils.js';
-import { isReplaceableOperatorShell } from './boxed-expression/definition-guards.js';
+import { isInertTagConstructor, isReplaceableOperatorShell } from './boxed-expression/definition-guards.js';
 import { noteTagConstructorReplaced } from './boxed-expression/tag-constructor-epoch.js';
 import { storedValue } from './boxed-expression/stored-value-hook.js';
 import { listedStoredValues } from './boxed-expression/listed-element.js';
@@ -83,7 +90,7 @@ interface MintedMarker {
   /** Of a user constructor function: its literal and the nominal type it
    * makes, which the compiler lowers as a user function (README of
    * `compilation/ir`, "Records"). */
-  _constructorFunction?: { literal: Expression; type: TypeReference };
+  _constructorFunction?: { literal: Expression; type: TypeReference; raw: FunctionSignature };
 }
 
 /** Does this scope's binding for `name` hold a constructor WE minted?
@@ -108,18 +115,54 @@ function isNominalTaggedValue(expr: Expression): boolean {
   return m === 'nominal' || m === 'constructor';
 }
 
-/** D9 equality — constructor injectivity, shared by the auto-minted nominal
- * constructor and user constructor functions (§4.5b).
- *
- * The general equality machinery correctly leaves `foo(1, 2) == bar(1, 2)`
- * symbolic for arbitrary operators (they might agree pointwise). What it
- * cannot know is that a minted constructor is INJECTIVE — the tagged value
- * *is* its tag plus its operands, with no evaluation in between. So:
- * different tags are different values, and equal tags compare operand-wise.
- * Fires ONLY when both sides are minted nominal applications and defers
- * (`undefined`) otherwise, so nothing else in the equality story changes. */
+/** A literal that cannot evaluate to a value with a nominal tag. */
+function isPlainConstructorOperand(x: Expression): boolean {
+  return (
+    isNumber(x) ||
+    isString(x) ||
+    isCharacter(x) ||
+    isLibraryConstant(x, 'True') ||
+    isLibraryConstant(x, 'False') ||
+    isLibraryConstant(x, 'Nothing') ||
+    (isDictionary(x) && x._valueDataLevel() > 0) ||
+    ((isFunction(x, 'List') || isFunction(x, 'Tuple')) && x._isValueData())
+  );
+}
+
+/** Test the payload without running a constructor body. A tag with another
+ * tag as a field is a value when each of its payloads is a value. */
+function isConstructedValue(root: Expression): boolean {
+  if (!isFunction(root) || !root.isValid || !isNominalTaggedValue(root))
+    return false;
+  const pending = [root as Expression];
+  const seen = new Set<Expression>();
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+    if (seen.has(node) || isPlainConstructorOperand(node)) continue;
+    seen.add(node);
+    if (isDictionary(node)) {
+      for (const value of node.values) pending.push(value);
+      continue;
+    }
+    if (!isFunction(node)) return false;
+    if (node._isValueData()) continue;
+    const def = node.operatorDefinition as MintedMarker | undefined;
+    if (def?._constructorFunction) {
+      if (rawArmMatch(node.ops, def._constructorFunction.raw) !== 'yes')
+        return false;
+    } else if (!isInertTagConstructor(node.operatorDefinition) &&
+               !isLibraryOperator(node, 'List') && !isLibraryOperator(node, 'Tuple'))
+      return false;
+    for (const op of node.ops) pending.push(op);
+  }
+  return true;
+}
+
+/** A constructed value differs from a plain value. Two constructed values
+ * compare by tag and then by payload. */
 function constructorEq(a: Expression, b: Expression): boolean | undefined {
-  if (!isNominalTaggedValue(b)) return undefined;
+  if (!isNominalTaggedValue(b))
+    return isPlainConstructorOperand(b) && isConstructedValue(a) ? false : undefined;
   if (b.operator !== a.operator) return false;
   if (!isFunction(a) || !isFunction(b)) return undefined;
   const aOps = a.ops;
@@ -1099,7 +1142,7 @@ export function installConstructorFunction(
   if (binding !== undefined && 'operator' in binding) {
     const marker = binding.operator as unknown as MintedMarker;
     marker[MINTED] = 'constructor';
-    marker._constructorFunction = { literal, type: ref };
+    marker._constructorFunction = { literal, type: ref, raw: rawCheck };
   }
 }
 

@@ -268,7 +268,7 @@ export function runPasses(
   // program since the passes started, measured before `inline` in each
   // round.
   const cap = options.inline ? INLINE_BUDGET[options.inline] : 0;
-  const total = () => p.functions.reduce((n, f) => n + size(f.body), 0);
+  const total = () => p.functions.reduce((n, f) => n + regionSize(f.body), 0);
   const start = total();
   const budget = { left: cap, grown: new Set<string>() };
   for (let round = 0; round < 8; round++) {
@@ -1373,8 +1373,8 @@ const shortList = (t: IRType, n: number): boolean =>
   n > 0 && t.shape.length > 0 && count(t) <= n;
 
 /** The number of instructions of `r`, nested regions included. */
-const size = (r: Region): number =>
-  r.body.reduce((n, i) => regionsOf(i).reduce((m, x) => m + size(x), n + 1), 0);
+export const regionSize = (r: Region): number =>
+  r.body.reduce((n, i) => regionsOf(i).reduce((m, x) => m + regionSize(x), n + 1), 0);
 
 /** The pass `inline` (README, "User functions", the rule): a call that
  *  `where` names is a copy of its callee's body. */
@@ -1432,7 +1432,7 @@ const inline = (
       return undefined;
     const g = byName.get(i.fn)!;
     const s = sites.get(i)!;
-    const n = size(g);
+    const n = regionSize(g);
     const m = new Map(g.params.map((q, k) => [q, i.args[k]]));
     const v = (x: V) => m.get(x) ?? x;
     if (
@@ -2291,7 +2291,7 @@ const conditionalReads: Pass = (p, rows) => {
 
 /** Copy a region, with its loops and nested builds, retaining its renaming
  *  so a later copy can use the same outer values. */
-function copyFlat(p: Program, r: Region, m: Map<V, V>) {
+export function copyFlat(p: Program, r: Region, m: Map<V, V>) {
   const v = (x: V) => m.get(x) ?? x;
   const out = (x: V) => m.set(x, fresh(p, mapLengths(p.types[x], v))).get(x)!;
   // The values of the nested regions first: a length that the type of a
@@ -2430,7 +2430,7 @@ function forwardViews(
     const prefix = g.body.slice(0, -1);
     const body = build.regions[0];
     const result = body.body.at(-1);
-    const cost = prefix.length + size(body) * reads.length;
+    const cost = prefix.length + regionSize(body) * reads.length;
     if (
       cost > Math.min(INLINE_SIZE, budget.left) ||
       !result ||

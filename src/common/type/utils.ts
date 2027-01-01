@@ -5027,3 +5027,17 @@ export function resolveTypeForCompiledLanes(t: Readonly<Type>): Type {
   if (scalar === undefined || !cannotHoldAList(scalar)) return r;
   return { kind: 'broadcastable', elements: scalar };
 }
+
+/**
+ * The arms of the type `t`: the arms of a union, with each transparent
+ * alias unfolded (`resolveTypeAlias`), also an alias that is an arm of a
+ * union. With `U = real | list<real>`, the arms of `U | string` are
+ * `real`, `list<real>` and `string`. A cycle of aliases stops at the
+ * alias it meets again, which is then one arm.
+ */
+export function unionArms(t: Type, seen: Set<Type> = new Set()): Type[] {
+  const r = resolveTypeAlias(t);
+  if (typeof r !== 'object' || r.kind !== 'union' || seen.has(r)) return [r];
+  seen.add(r);
+  return r.types.flatMap((arm) => unionArms(arm, seen));
+}

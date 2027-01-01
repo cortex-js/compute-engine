@@ -525,3 +525,94 @@ describe('SUBS RENAMES A BINDER THAT CAPTURES THE POINT OF A DERIVATIVE', () => 
     ]);
   });
 });
+
+describe('substitution and reads respect the scope of declarations and cases', () => {
+  test.each([true, false])('a match capture binds the guard and body, canonical=%s', (canonical) => {
+    const ce = new ComputeEngine();
+    const m = ce.box(['Match', 3, ['MatchCase', '_x', ['Greater', 'x', 0], ['Add', 'x', 'y']]], { canonical });
+    expect(m.subs({ x: 5, y: 2 }).evaluate().json).toBe(5);
+    expect(m.freeVariables).toEqual(['y']);
+  });
+
+  test('a pin reads the enclosing binding', () => {
+    const ce = new ComputeEngine();
+    const m = ce.expr(['Match', ['Tuple', 3, 4],
+      ['MatchCase', ['Tuple', '_x', ['Pin', 'x']], ['Add', 'x', 'y']]]);
+    expect(m.freeVariables).toEqual(['x', 'y']);
+    expect(m.subs({ x: 4, y: 2 }).evaluate().json).toBe(5);
+  });
+
+  test('a free replacement stays free under a match capture', () => {
+    const ce = new ComputeEngine();
+    const m = ce.expr(['Match', ['Tuple', 3, 4],
+      ['MatchCase', ['Tuple', '_x', ['Pin', 'p']], ['Greater', 'x', 0], ['Add', 'x', 'y']]]);
+    const substituted = m.subs({ y: 'x', p: 4 });
+    expect(substituted.freeVariables).toEqual(['x']);
+    expect(substituted.subs({ x: 7 }).evaluate().json).toBe(10);
+  });
+
+  test('freshening keeps wildcard heads, sequence kinds and pins distinct', () => {
+    const ce = new ComputeEngine();
+    const clause = ce.box(['MatchCase', ['_x', ['WildcardSequence', 'x'], '___x', ['Pin', 'x']],
+      ['Tuple', 'x', 'y', 'x_1']], { form: 'raw' });
+    expect(clause.subs({ y: 'x' }).json).toEqual([
+      'MatchCase', ['_x_2', ['WildcardSequence', 'x_2'], '___x_2', ['Pin', 'x']],
+      ['Tuple', 'x_2', 'x', 'x_1'],
+    ]);
+  });
+
+  test('substitution in a local initializer keeps its statement source range', () => {
+    const ce = new ComputeEngine();
+    const b = ce.box(['Block', {
+      fn: ['Declare', 'x', 'number', ['Add', 'x', 1]], sourceOffsets: [3, 17],
+    }, 'x'], { form: 'raw' });
+    const offsets = b.getSubexpressions('Declare')[0].sourceOffsets;
+    expect(offsets).toEqual([3, 17]);
+    expect(b.subs({ x: 5 }).getSubexpressions('Declare')[0].sourceOffsets).toBe(offsets);
+  });
+
+  test.each([true, false])('an eager initializer reads its own name from outside, canonical=%s', (canonical) => {
+    const ce = new ComputeEngine();
+    const b = ce.box(['Block', ['Declare', 'x', 'number', ['Add', 'x', 1]], ['Square', 'x']], { canonical });
+    expect(b.freeVariables).toEqual(['x']);
+    expect(b.subs({ x: 5 }).evaluate().json).toBe(36);
+    const local = ce.box(['Block', ['Declare', 'x', 'number', 4], ['Square', 'x']], { canonical });
+    expect(local.freeVariables).toEqual([]);
+    expect(local.subs({ x: 5 }).evaluate().json).toBe(16);
+  });
+
+  test('a replacement that reads a different local keeps its outer meaning', () => {
+    const ce = new ComputeEngine();
+    const b = ce.expr(['Block', ['Declare', 'y', 'number', 7],
+      ['Declare', 'x', 'number', ['Add', 'x', 1]], ['Add', 'x', 'y']]);
+    const substituted = b.subs({ x: 'y' });
+    expect(substituted.freeVariables).toEqual(['y']);
+    ce.assign('y', 3);
+    expect(substituted.evaluate().json).toBe(11);
+  });
+
+  test('a recursive function initializer reads the function it declares', () => {
+    const ce = new ComputeEngine();
+    const b = ce.expr(['Block', ['Declare', 'f', 'function',
+      ['Function', ['If', ['Greater', 'n', 0], ['f', ['Subtract', 'n', 1]], 'n'], 'n']], ['f', 2]]);
+    expect(b.freeVariables).toEqual([]);
+    expect(b.subs({ f: 5 }).evaluate().json).toBe(0);
+  });
+
+  test('an outer parameter cannot capture a replacement in a local initializer', () => {
+    const ce = new ComputeEngine();
+    const f = ce.expr(['Function', ['Block', ['Declare', 'x', 'number', ['Add', 'x', 1]],
+      ['Square', 'x']], 'y']).subs({ x: 'y' });
+    expect(f.freeVariables).toEqual(['y']);
+    ce.assign('y', 5);
+    expect(ce.function('Apply', [f, 2]).evaluate().json).toBe(36);
+  });
+
+  test('a function stored in a declaration reads the new local when called', () => {
+    const ce = new ComputeEngine();
+    const b = ce.expr(['Block', ['Declare', 't', "'unknown'", ['List', 1,
+      ['Function', ['At', 't', 1], 'n']]], ['Apply', ['At', 't', 2], 0]]);
+    expect(b.freeVariables).toEqual([]);
+    expect(b.subs({ t: ['List', 9] }).evaluate().json).toBe(1);
+  });
+});

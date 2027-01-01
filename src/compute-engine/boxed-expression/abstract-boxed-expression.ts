@@ -70,6 +70,7 @@ import {
 } from './type-guards.js';
 import {
   functionLiteralParameterNames,
+  mapPinOperands,
   optionalParameterDefault,
 } from './function-literal.js';
 import {
@@ -79,6 +80,7 @@ import {
 } from './binders.js';
 import {
   binderBoundAt,
+  matchCaseScope,
   bindsStatementTargets,
   declaredBinders,
   implicitFormulaVariables,
@@ -106,6 +108,7 @@ import {
   statementDeclaredNames,
   tuplePatternPlaces,
   typedStatement,
+  visitDeclarationValues,
 } from './tuple-pattern.js';
 import { isLibraryDefinition } from './implicit-variable-rule.js';
 import { isComparableKindValue, kindEqual, kindIs } from './kind-compare.js';
@@ -2375,6 +2378,21 @@ function collectReferences(
     }
   }
 
+  const captures = matchCaseScope(expr);
+  if (captures !== undefined) {
+    // Only a pin in the pattern evaluates an expression in the outer scope.
+    mapPinOperands(expr.op1, (pin) => {
+      getReferences(pin, freeVars, refFns, memo, mode);
+      return pin;
+    });
+    const names = new Set<string>();
+    const functions = new Set<string>();
+    for (const op of expr.ops.slice(1)) getReferences(op, names, functions, memo, mode);
+    for (const name of names) if (!captures.includes(name)) freeVars.add(name);
+    for (const name of functions) if (!captures.includes(name)) refFns.add(name);
+    return;
+  }
+
   // The operator head is an applied user function when it passes the same
   // predicate a free variable would. It is referenced at *this* level, so it
   // is added directly (an enclosing binder filters it via the inner-set
@@ -2540,10 +2558,6 @@ function collectReferences(
   // on the rules of `addBlockLocals()` for a program.
   else if (expr.operator === 'Program')
     addBlockLocals(expr.ops, undefined, localVars, memo, mode, true, true);
-  // A raw sequence may include a duplicate that canonicalization refuses.
-  const declared =
-    block && mode === 'references' ? new Set<string>() : undefined;
-
   const ops = expr.ops;
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
@@ -2553,7 +2567,7 @@ function collectReferences(
     // (`ownIndexClause()`, `binding-sites.ts`): with `k` free, `∫₀ᵏ k dk`
     // reads the free `k` in its upper bound.
     const parts = outsidePartsAt(expr, i, sites);
-    if (parts !== undefined) {
+    if (!block && parts !== undefined) {
       const here = new Set(
         [...indexVars].filter((s) => boundIn(s, i)).concat(...localVars)
       );
@@ -2597,30 +2611,31 @@ function collectReferences(
       for (const s of innerFree) freeVars.add(s);
       for (const s of innerRef) refFns.add(s);
     } else {
-      const statement = declared ? typedStatement(op) : undefined;
-      let outerNames: readonly string[] | undefined;
-      if (declared && isDeclarationStatement(statement)) {
-        const names = statementDeclaredNames(statement);
-        if (!names.some((name) => declared.has(name))) {
-          for (const name of names) declared.add(name);
-          if (declarationReadsOuterNames(statement.ops)) outerNames = names;
-          else {
-            const scope = expr.localScope;
-            if (scope !== undefined)
-              outerNames = names.filter(
-                (name) =>
-                  (innerFree.has(name) || innerRef.has(name)) &&
-                  readsEnclosingDefinition(statement.ops, scope, name)
-              );
+      // The enclosing scope supplies only eager reads of a first declaration.
+      // A previously boxed literal can also carry a binding from that scope.
+      if (block && parts !== undefined) {
+        const eager = new Set<string>();
+        const calls = new Set<string>();
+        someOperandPart(op, parts, undefined, new Set(parts.names), (part, bound) => {
+          if (!bound?.size) getReferences(part, eager, calls, memo, mode);
+          return false;
+        });
+        const scope = expr.localScope;
+        const statement = typedStatement(op);
+        for (const name of parts.names) {
+          if (eager.has(name)) freeVars.add(name);
+          if (calls.has(name)) refFns.add(name);
+          if (mode === 'references' && scope !== undefined &&
+              isFunction(statement) && !declarationReadsOuterNames(statement.ops) &&
+              (innerFree.has(name) || innerRef.has(name)) &&
+              readsEnclosingDefinition(statement.ops, scope, name)) {
+            if (innerFree.has(name)) freeVars.add(name);
+            if (innerRef.has(name)) refFns.add(name);
           }
         }
-      } else if (declared && isFunction(statement, 'DefineFunction')) {
-        for (const name of statementDeclaredNames(statement))
-          declared.add(name);
       }
       const bound = (name: string): boolean =>
-        (indexVars.has(name) && boundIn(name, i)) ||
-        (localVars.has(name) && !outerNames?.includes(name));
+        (indexVars.has(name) && boundIn(name, i)) || localVars.has(name);
       for (const s of innerFree) if (!bound(s)) freeVars.add(s);
       for (const s of innerRef) if (!bound(s)) refFns.add(s);
     }
@@ -2874,27 +2889,8 @@ function isDeclarationStatement(
  */
 function declarationOperands(expr: Expression): Expression[] | undefined {
   if (!isDeclarationStatement(expr)) return undefined;
-  const ops = expr.ops;
   const result: Expression[] = [];
-  for (let i = 1; i < ops.length; i++) {
-    const op = ops[i];
-    if (i === 1 && isSymbol(op)) continue;
-    if (i === ops.length - 1 && isDictionary(op)) {
-      for (const [key, value] of op.entries)
-        if (key !== 'type') result.push(value);
-    } else if (i === ops.length - 1 && isFunction(op, 'Dictionary')) {
-      for (const pair of op.ops) {
-        if (!isFunction(pair, 'KeyValuePair')) continue;
-        const key = pair.op1;
-        const name = isString(key)
-          ? key.string
-          : isSymbol(key)
-            ? key.symbol
-            : undefined;
-        if (name !== 'type') result.push(pair.op2);
-      }
-    } else result.push(op);
-  }
+  visitDeclarationValues(expr.ops, (value) => result.push(value));
   return result;
 }
 

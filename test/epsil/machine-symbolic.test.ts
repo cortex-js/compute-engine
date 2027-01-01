@@ -204,7 +204,6 @@ test.each([
   'coefficientList(sin(p),x)',
   'coefficientList(1/(p+1),x)',
   'let ps=[p,q]\nps[1]',
-  'let ps=[p,q]\nps[1]=q\nreplaceAll(evaluate(ps),Rule(x,1),Rule(y,2))',
 ])('rejects an open or unsupported symbolic operation %s', (body) => {
   const source = 'let p=polynomial([1,2],x)\nlet q=polynomial([2,3],y)\n' + body;
   expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
@@ -350,9 +349,20 @@ test.each([
   expect(compile(source).link().run()).toEqual(expected);
 });
 
-test('a prepared number cannot replace a stored exact integral', () => {
-  const source = 'let q=Hold(y)\nlet a=integrate(x,(x,0,1))\nhead(a)===Rational';
-  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+test.each(['', 'let q=Hold(y)\n'])('a stored integral preserves exact structure with %s', (prefix) => {
+  const source = prefix + 'let a=integrate(x,(x,0,1))\nprint(a)\nhead(a)===Rational';
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const lines: string[] = [];
+  ce.effects = {console:{log: line => void lines.push(line), readLine: () => undefined}};
+  const ref = executeEpsil(ce, source, {mode:'interpret'});
+  expect(lines).toEqual(['1/2']);
+  expect(ref.value.toString()).toBe('True');
+  const log = jest.fn();
+  const entry = compile(source).link({log});
+  expect(entry.run()).toBe(true);
+  expect(entry.run()).toBe(true);
+  expect(log.mock.calls).toEqual([['1/2'],['1/2']]);
 });
 
 test.each(['[sin(a),sin(a)]', '[sin(a) for k in 1..2]'])(
@@ -368,3 +378,124 @@ test.each(['[sin(a),sin(a)]', '[sin(a) for k in 1..2]'])(
     expect(compile(source).link().run()).toEqual(expected);
   }
 );
+
+test.each(['p', 'evaluate(p)'])('samples %s by value with or without a stored rule', (target) => {
+  for (const prefix of ['', 'let r=Rule(y,3)\n']) {
+    const program = compile(prefix + 'let p=sin(x/250)\n[replaceAll(' + target + ',Rule(x,k)) for k in 1..3]');
+    const site = program.selection?.entries.find(x => x.name === 'ReplaceAll');
+    expect(site?.route).toBe(prefix ? 'slice' : 'helper');
+    const entry = program.link();
+    for (const samples of [entry.run(),entry.run()])
+      expect(samples).toEqual([1,2,3].map(k => Math.sin(k/250)));
+  }
+});
+
+test.each(['p', 'evaluate(p)'])('preserves exact uses of a substitution into %s', (target) => {
+  const point = 'replaceAll(' + target + ',Rule(x,1))';
+  for (const body of ['print('+point+')\n1','let q='+point+'\nprint(q)\n1']) {
+    const log = jest.fn();
+    expect(compile('let p=x/3\n' + body).link({log}).run()).toBe(1);
+    expect(log).toHaveBeenCalledWith('1/3');
+  }
+  expect(compile('let p=x/3\nlet q='+point+'\nhead(q)===Rational').link().run()).toBe(true);
+  expect(compile('let p=x+1\nlet q=replaceAll('+target+',Rule(x,1/3))\nreplaceAll(q,Rule(y,3))').link().run()).toBe(4/3);
+  expect(compile('let p=x+y\nlet q='+point+'\nreplaceAll(q,Rule(y,3))').link().run()).toBe(4);
+});
+
+test('a second coordinate does not change the domain of an independent root',()=>{
+  expect(compile('[replaceAll(evaluate(sqrt(x)),Rule(x,4)),replaceAll(evaluate(y+1),Rule(y,3))]').link().run()).toEqual([2,4]);
+});
+
+test.each([
+  'f(t)=replaceAll(p,Rule(x,t))\nprint(f(1))',
+  'let q=replaceAll(evaluate(p),Rule(x,1))\nf(t)=print(t)\nf(q)',
+])('a function preserves an exact point for printing in %s', (body) => {
+  const log = jest.fn();
+  expect(compile('let p=x/3\n' + body + '\n1').link({log}).run()).toBe(1);
+  expect(log).toHaveBeenCalledWith('1/3');
+});
+
+test.each(['p', 'evaluate(p)'])('reads the current value of %s before substituting', (target) => {
+  const at = 'replaceAll('+target+',Rule(x,2))';
+  expect(compile('let p=3\n'+at).link().run()).toBe(3);
+  expect(compile('let p=x+1\np=x+2\n'+at).link().run()).toBe(4);
+  expect(compile('let p=x+1\nreplaceAll('+target+',Rule(x,1/3))').link().run()).toBe(4/3);
+  expect(compile('let p=sin(x/3)\n[head(p)===Sin,'+at+']').link().run()).toEqual([true,Math.sin(2/3)]);
+});
+
+test('structural observation of the model leaves sampling local', () => {
+  const program = compile('let p=sin(x/3)\n[head(p)===Sin,[replaceAll(p,Rule(x,k)) for k in 1..3]]');
+  expect(program.selection?.entries).toContainEqual(expect.objectContaining({name:'ReplaceAll',route:'slice'}));
+  expect(program.link().run()).toEqual([true,[1,2,3].map(k => Math.sin(k/3))]);
+});
+
+test.each(['p','evaluate(p)'])('applies ordered rules to %s', (target) => {
+  const prefix = 'let p=x+1\n';
+  expect(compile('replaceAll(evaluate(x), Rule(x,1), Rule(x,2))').link().run()).toBe(1);
+  expect(compile(prefix+'replaceAll('+target+',Rule(x,2),Rule(x,3))').link().run()).toBe(3);
+  expect(compile(prefix+'let n=2\nn+=3\nreplaceAll('+target+',Rule(x,n))').link().run()).toBe(6);
+});
+
+test.each([
+  ['f(t)=print([t])\nf(q)', '[1/3]'],
+  ['f(t)=t\nprint(f(q))', '1/3'],
+  ['function f(t) console {print(t)\nt+1}\nf(q)', '1/3'],
+] as const)('exact local arguments reach %s', (body,expected) => {
+  const log=jest.fn();
+  const entry=compile('let p=x/3\nlet q=replaceAll(p,Rule(x,1))\n'+body+'\n1').link({log});
+  expect(entry.run()).toBe(1);
+  expect(log.mock.calls).toEqual([[expected]]);
+});
+
+test.each([
+  'f(t)=t\nprint(f(q))\nprint(f(2))',
+  'function f(t) console {print(t)\nt+1}\nf(q)\nf(2)',
+])('different callers preserve exact local arguments for %s', body=>{
+  const log=jest.fn();
+  const entry=compile('let p=x/3\nlet q=replaceAll(p,Rule(x,1))\n'+body+'\n1').link({log});
+  expect(entry.run()).toBe(1);
+  expect(log.mock.calls).toEqual([['1/3'],['2']]);
+});
+
+test.each(['for v in [replaceAll(evaluate(f),Rule(x,1))] {print(v)}',
+'for v in [replaceAll(f,Rule(x,1))] {print(v)}',
+'let show=v=>print(v)\nshow(replaceAll(f,Rule(x,1)))'])('preserves exact values beyond a direct consumer in %s', body=>{
+  const log=jest.fn();
+  expect(compile('let f=x/3\n'+body+'\n1').link({log}).run()).toBe(1);
+  expect(log.mock.calls).toEqual([['1/3']]);
+});
+
+test('a prepared exact integral leaves independent integer digits intact',()=>{
+  const log=jest.fn();
+  expect(compile('print(integrate(x^2,(x,0,1)))\nprint(sum(integerDigits(100!)))\n1').link({log}).run()).toBe(1);
+  expect(log.mock.calls).toEqual([['1/3'],['648']]);
+});
+
+test.each(['f','evaluate(f)'])('a rule list outside a model helper applies to %s', target=>{
+  expect(compile('let f=x+y\nlet v=[x,y]\nlet p=[1,2]\nreplaceAll('+target+',[Rule(evaluate(v[i]),p[i]) for i in 1..length(v)])').link().run()).toBe(3);
+});
+
+test.each([
+  ['print(replaceAll(evaluate(D(evaluate(x^2/3),x)),Rule(x,1)))', '2/3'],
+  ['let fs=[x/3]\nprint(replaceAll(evaluate(fs[1]),Rule(x,1)))', '1/3'],
+  ['function at(e) {replaceAll(evaluate(e),Rule(x,1))}\nprint(at(x/3))', '1/3'],
+  ['let p=x/3\nlet ps=[1,2]\nprint(replaceAll(p,Rule(x,ps[1])))', '1/3'],
+])('model inputs cannot override an exact observation in %s', (body, expected) => {
+  const log=jest.fn();
+  expect(compile(body+'\n1').link({log}).run()).toBe(1);
+  expect(log.mock.calls).toEqual([[expected]]);
+});
+
+test.each(['p', 'evaluate(p)'])('an observed substitution into %s preserves a large integer', (target) => {
+  const log = jest.fn();
+  const source = 'let p=x^40\nlet q=replaceAll(' + target + ',Rule(x,3))\nprint(q)\n1';
+  expect(compile(source).link({ log }).run()).toBe(1);
+  expect(log).toHaveBeenCalledWith('12157665459056928801');
+});
+
+test('two substitutions delivered to the same printer both stay exact', () => {
+  const source = 'let p=x^40\nprint([replaceAll(evaluate(p),Rule(x,2)),replaceAll(evaluate(p),Rule(x,3))])\n1';
+  const log = jest.fn();
+  expect(compile(source).link({ log }).run()).toBe(1);
+  expect(log).toHaveBeenCalledWith('[1099511627776,12157665459056928801]');
+});

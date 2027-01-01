@@ -287,7 +287,7 @@ import {
 } from '../../common/type/primitive.js';
 import {
   admissionOf,
-  valueHasType,
+  slotStoreRefusal,
 } from '../boxed-expression/value-membership.js';
 import { isDisplayMaterialization } from '../boxed-expression/abstract-boxed-expression.js';
 import {
@@ -388,6 +388,7 @@ import { contextualSlotSignature } from '../boxed-expression/generic-instantiati
 import {
   broadcastAdmitsCollectionElement,
   broadcastCallbackResultType,
+  callbackAcceptsSupply,
   callbackMapsOperatorWide,
   cannotHoldATuple,
   signatureMapsEveryPositionToCells,
@@ -3527,7 +3528,7 @@ function callbackCompatibilityError(
   // `incompatible-type` error for each row while it was admitted and typed
   // `list<integer>`. A literal with bare parameters is not judged here
   // (`widenUnannotatedLiteralParams`).
-  if (callbackIncompatibility(supplyArrow, opType) !== undefined) {
+  if (!callbackAcceptsSupply(fn, opType, supplyArrow)) {
     if (
       (!callbackMapsOperatorWide(fn) ||
         !broadcastAdmitsCollectionElement(
@@ -10839,11 +10840,8 @@ type LevelShape = { dims: number[]; cells: Type[] };
  * intersection code, so the literal would be read as impossible, and an
  * index into it would be typed `never`. The error is still in the
  * expression, which is not valid
- * (`isValid` is false); only its type ignores it. A symbol with a declared
- * type still refuses the list unless the declared element type admits
- * `error`, because the declared-type check reads the
- * elements as well (`failedElementRefusedBy`,
- * `boxed-expression/type-compatibility-error.ts`). An element whose type is
+ * (`isValid` is false); only its type ignores it. A declared list type checks the
+ * successful elements and the shape. An element whose type is
  * a union with an `error` arm is not skipped: it is a cell like any other.
  *
  * `memo` holds the analysis of every nested list already visited, by
@@ -12197,10 +12195,7 @@ export function objectFieldRefusal(
   { declared }: ObjectFieldTarget,
   value: Expression
 ): Expression | undefined {
-  if (!value.isValid) return value;
-  return valueHasType(value, declared)
-    ? undefined
-    : ce.typeError(declared, value.type, value);
+  return slotStoreRefusal(value, declared);
 }
 
 /**
@@ -15778,6 +15773,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // A pure container: it STORES its operands, and no position ever invokes
     // a function-valued one (`List(randomF)` is pure to build). See the
     // `invokes` metadata in `docs/EFFECTS-MODEL.md`.
+    // A failed coordinate is data, so the other coordinates still evaluate.
+    inspectsErrors: true,
     invokes: false,
     complexity: 8200,
     signature: '(any*) -> tuple',
@@ -23816,6 +23813,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // read as a collection. Only the collection strips `missing`: an absent
     // index is refused, and an absent stored value is kept as one element of
     // the result.
+    // The replacement is a cell value, including when it is an error.
+    inspectsErrors: true,
     missingBehavior: 'propagate',
     missingStrip: [0],
     // The second arm is the form with more than one position:
@@ -27883,7 +27882,7 @@ function evaluateReplaceAtPath(
   const stored = ce
     .function('ReplaceAt', [element, ...ops.slice(2)])
     .evaluate({ numericApproximation });
-  if (!stored.isValid) return stored;
+  if (isInvalidNonCollection(stored)) return stored;
   if (isInertReplaceAt(stored)) return declined();
   return ce
     .function('ReplaceAt', [xs, ops[1], stored])
@@ -37737,6 +37736,10 @@ function* replaceAtSteps(
   numericApproximation: boolean | undefined
 ): OperandSteps<Expression | undefined> {
   const [xs, idx, value] = ops;
+  for (const [i, part] of ops.slice(0, -1).entries()) {
+    const failed = errorValue(part, { operator: 'ReplaceAt', index: i + 1 });
+    if (failed !== undefined) return failed;
+  }
   // A dictionary or record value with one key takes the key route only;
   // a key it cannot decide yet (a symbol) leaves the call unevaluated.
   if (ops.length === 3 && isDictionary(xs))

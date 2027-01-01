@@ -294,10 +294,8 @@ describe('an error made by an earlier statement', () => {
     expect(dependencies(src)).toEqual([['w2', `let w2: any = ${fn}(q)`]]);
   });
 
-  // The value of the statement holds the error of `x` in a tuple or a set:
-  // the sum did not fail, and records no frame. The frames
-  // `Ln argument 1, Add argument 2` recorded by the statement of `x` would
-  // select the `y` of `ln(y)`.
+  // A demanded tuple coordinate records its position. The frames from the
+  // earlier evaluation of `x` would otherwise select the unrelated `ln(y)`.
   // The statement depends on the failed statement of `x`, so it gives
   // `depends-on-failed`. Where the `runtime-error` it replaces underlined
   // the whole statement, it underlines the read of the name.
@@ -319,12 +317,9 @@ describe('an error made by an earlier statement', () => {
   // A statement that also makes an error of its own keeps the
   // `runtime-error` of that error.
   test.each([
-    // The error was made by `Ln(w)`, but the other tuple can hold an error
-    // made outside the statement.
-    [
-      'let v = Tuple(y, Ln(w)) + Tuple(x)',
-      'let v = Tuple(y, Ln(w)) + Tuple(x)',
-    ],
+    // The first failed coordinate was made here. Its frames identify the
+    // failing argument even when a later tuple holds an earlier error.
+    ['let v = Tuple(y, Ln(w)) + Tuple(x)', 'w'],
     // No other element can hold an error made outside the statement.
     ['let v = Tuple(Ln(w), 1) + Tuple(y, 2)', 'w'],
     // The error bubbled out of the statement, and the frames of the
