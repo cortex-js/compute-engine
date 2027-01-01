@@ -640,6 +640,17 @@ function arcoshDenominator(x: ExpressionInput): ExpressionInput {
   return ['Multiply', ['Sqrt', ['Subtract', x, 1]], ['Sqrt', ['Add', x, 1]]];
 }
 
+// Arcsec and Arccsc apply Arccos and Arcsin to 1/z. The chain rule gives
+// z² sqrt(1 − 1/z²) in the denominator. Pulling |z| out of the root is
+// valid only on the real axis. Arcsch uses Arsinh, with a plus sign.
+function reciprocalDenominator(op: 'Subtract' | 'Add'): ExpressionInput {
+  return [
+    'Multiply',
+    ['Square', '_'],
+    ['Sqrt', [op, 1, ['Divide', 1, ['Square', '_']]]],
+  ];
+}
+
 const DERIVATIVES_TABLE: Record<
   string,
   ExpressionInput | ((ce: Expression['engine']) => ExpressionInput)
@@ -656,21 +667,8 @@ const DERIVATIVES_TABLE: Record<
     ['Power', ['Subtract', 1, ['Power', '_', 2]], ['Negate', 'Half']],
   ],
   Arctan: ['Power', ['Add', 1, ['Power', '_', 2]], -1],
-  // d/dx arcsec(x) = 1 / (|x| * sqrt(x^2 - 1)), defined on |x| >= 1
-  Arcsec: [
-    'Divide',
-    1,
-    ['Multiply', ['Abs', '_'], ['Sqrt', ['Subtract', ['Power', '_', 2], 1]]],
-  ],
-  // d/dx arccsc(x) = -1 / (|x| * sqrt(x^2 - 1)), defined on |x| >= 1
-  Arccsc: [
-    'Negate',
-    [
-      'Divide',
-      1,
-      ['Multiply', ['Abs', '_'], ['Sqrt', ['Subtract', ['Power', '_', 2], 1]]],
-    ],
-  ],
+  Arcsec: ['Divide', 1, reciprocalDenominator('Subtract')],
+  Arccsc: ['Divide', -1, reciprocalDenominator('Subtract')],
   Arccot: ['Negate', ['Power', ['Add', 1, ['Power', '_', 2]], -1]],
   Sinh: ['Cosh', '_'],
   Cosh: ['Sinh', '_'],
@@ -689,15 +687,7 @@ const DERIVATIVES_TABLE: Record<
     -1,
     ['Multiply', ['Square', '_'], arcoshDenominator(['Divide', 1, '_'])],
   ],
-  // d/dx arcsch(x) = -1 / (|x| * sqrt(1 + x^2))
-  Arcsch: [
-    'Negate',
-    [
-      'Divide',
-      1,
-      ['Multiply', ['Abs', '_'], ['Sqrt', ['Add', 1, ['Power', '_', 2]]]],
-    ],
-  ],
+  Arcsch: ['Divide', -1, reciprocalDenominator('Add')],
   // d/dx arcoth(x) = 1 / (1 - x^2), same formula as Artanh on |x| > 1
   Arcoth: ['Power', ['Subtract', 1, ['Power', '_', 2]], -1],
   // Exp: ['Exp', '_'],   // Gets canonicalized to Power

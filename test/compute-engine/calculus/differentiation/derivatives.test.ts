@@ -335,10 +335,11 @@ describe('Inverse hyperbolic derivatives', () => {
     );
   });
 
-  it('d/dx arcsch(x) = -1/(|x|*sqrt(1+x^2))', () => {
-    expect(D('\\arcsch(x)', 'x').evaluate().toString()).toMatchInlineSnapshot(
-      `-1 / (|x| * sqrt(x^2 + 1))`
-    );
+  it('d/dx arcsch(x) applies the chain rule to arsinh(1/x)', () => {
+    const result = D('\\arcsch(x)', 'x').evaluate();
+    expect(result.toString()).toMatchInlineSnapshot(`-1 / (x^2 * sqrt(x^(-2) + 1))`);
+    for (const x of [-2, 2])
+      expect(result.subs({ x }).N().re).toBeCloseTo(-1 / (2 * Math.sqrt(5)), 8);
   });
 });
 
@@ -1496,27 +1497,24 @@ describe('ND', () => {
   });
 });
 
-// REVIEW.md E2: the Arcsec/Arccsc entries in the derivative table were wrong
-// (and identical to each other): both gave -x^2/sqrt(1-x^2), which is complex
-// on the actual domain |x| >= 1. The correct derivatives are
-// d/dx arcsec(x) =  1 / (|x| sqrt(x^2 - 1)) and
-// d/dx arccsc(x) = -1 / (|x| sqrt(x^2 - 1)).
-describe('Inverse secant/cosecant derivatives (E2)', () => {
-  it('d/dx arcsec(x) = 1 / (|x| sqrt(x^2 - 1))', () => {
+// On the real rays |x| > 1 the derivatives are ±1/(|x| sqrt(x² − 1)).
+describe('Inverse secant and cosecant derivatives', () => {
+  it('d/dx arcsec(x) applies the chain rule to arccos(1/x)', () => {
     const result = engine.expr(['D', ['Arcsec', 'x'], 'x']).evaluate();
     expect(result.toString()).toMatchInlineSnapshot(
-      `1 / (|x| * sqrt(x^2 - 1))`
+      `1 / (x^2 * sqrt(1 - x^(-2)))`
     );
-    // At x = 2 the derivative is real and ≈ 0.288675 (was NaN/complex before).
-    expect(result.subs({ x: 2 }).N().re).toBeCloseTo(0.28867513459, 8);
+    for (const x of [-2, 2])
+      expect(result.subs({ x }).N().re).toBeCloseTo(0.28867513459, 8);
   });
 
-  it('d/dx arccsc(x) = -1 / (|x| sqrt(x^2 - 1))', () => {
+  it('d/dx arccsc(x) applies the chain rule to arcsin(1/x)', () => {
     const result = engine.expr(['D', ['Arccsc', 'x'], 'x']).evaluate();
     expect(result.toString()).toMatchInlineSnapshot(
-      `-1 / (|x| * sqrt(x^2 - 1))`
+      `-1 / (x^2 * sqrt(1 - x^(-2)))`
     );
-    expect(result.subs({ x: 2 }).N().re).toBeCloseTo(-0.28867513459, 8);
+    for (const x of [-2, 2])
+      expect(result.subs({ x }).N().re).toBeCloseTo(-0.28867513459, 8);
   });
 });
 
