@@ -369,12 +369,12 @@ distinguish what to evaluate from whose names to use.
 
 | Report and delayed expression | On `main` | In the prototype | What remains |
 | --- | --- | --- | --- |
-| [CE-5221](../../issues/CE-5221.md) · `simplify(D(a*x^2,x))` with `a = 7` | `2a*x` | `14x` | The explicit `evaluate(b)` case also gave `28x` with `b = 2`. Keep both tests. |
-| [CE-5223](../../issues/CE-5223.md) · local `f(z) = 7z`, outer `f(z) = z^3` | Degree `3`, coefficients `[1,0,0,0]` | Degree `1`, coefficients `[7,0]` | Only these two of eight use the new rule. Without the outer `f`, the other six still kept an unresolved call. |
-| [CE-5249](../../issues/CE-5249.md) · forward a branch through another `k` | `9x` | `9x` | The argument must retain the caller's `7x`. |
-| [CE-5251](../../issues/CE-5251.md) · return a local alone or [mixed with an argument](#1-binding-and-delayed-evaluation) | `x`, `2x` | `x`, `2x` | Expect `7x`, `8x`. The separate rule target improved from `84` to `28`. |
-| [CE-5253](../../issues/CE-5253.md) · read a held argument | `2x` when forced, `7x` asynchronously | Same split | Use the caller at first demand. Keep the error for prohibited reads of caller locals. |
-| [CE-5255](../../issues/CE-5255.md) · pass a rule containing `D(k*x^2,x)` from `k = 2` to `k = 7` | `14x` | `4x` | Direct application still gives `2k*x` first and `4x` later. A replacement calling the creator's `k(1)` still errors instead of giving `11`. |
+| CE-5221 · `simplify(D(a*x^2,x))` with `a = 7` | `2a*x` | `14x` | The explicit `evaluate(b)` case also gave `28x` with `b = 2`. Keep both tests. |
+| CE-5223 · local `f(z) = 7z`, outer `f(z) = z^3` | Degree `3`, coefficients `[1,0,0,0]` | Degree `1`, coefficients `[7,0]` | Only these two of eight use the new rule. Without the outer `f`, the other six still kept an unresolved call. |
+| CE-5249 · forward a branch through another `k` | `9x` | `9x` | The argument must retain the caller's `7x`. |
+| CE-5251 · return a local alone or [mixed with an argument](#1-binding-and-delayed-evaluation) | `x`, `2x` | `x`, `2x` | Expect `7x`, `8x`. The separate rule target improved from `84` to `28`. |
+| CE-5253 · read a held argument | `2x` when forced, `7x` asynchronously | Same split | Use the caller at first demand. Keep the error for prohibited reads of caller locals. |
+| CE-5255 · pass a rule containing `D(k*x^2,x)` from `k = 2` to `k = 7` | `14x` | `4x` | Direct application still gives `2k*x` first and `4x` later. A replacement calling the creator's `k(1)` still errors instead of giving `11`. |
 
 The [return-only change](2026-12-26-binding-and-scoping.md#can-the-return-repair-stand-alone)
 fixed the local alone. For forwarding and return, track where each name
@@ -448,7 +448,7 @@ compared nine compiled functions. Complete both checks during migration.
 **Independent examples.** These gave the same results with the
 prototype on and off.
 
-- [CE-4092](../../issues/CE-4092.md). **`11` for one unknown, from R1.**
+- CE-4092. **`11` for one unknown, from R1.**
   Inline, `evaluateAt(e + 1, 3)` gives `4` in one cell and `n^2 + 2`
   across cells. Saving `let w = e + 1` and using `evaluateAt(w, 3)`
   gives `11` both ways. Under R1 the formula is evaluated first, so its
