@@ -174,8 +174,11 @@ export function renamePatternCaptures(
     const symbol = ce.symbol(next.replace(/^_+/, ''), { canonical: false });
     return ce.function(pattern.operator, [symbol], { form: 'raw' });
   }
-  if (!isFunction(pattern) || pattern.operator === 'Pin' ||
-      pattern._numericStore !== undefined)
+  if (
+    !isFunction(pattern) ||
+    pattern.operator === 'Pin' ||
+    pattern._numericStore !== undefined
+  )
     return pattern;
   const head = pattern.operator.startsWith('_')
     ? renameKey(pattern.operator)

@@ -205,7 +205,8 @@ function fieldsDiffer(a: object, b: object): boolean {
   if (kind(a) !== kind(b) || keys.length !== Object.keys(b).length) return true;
   const pairs: ComparedPairs = new WeakMap();
   return keys.some(
-    (k) => compareElements(Reflect.get(a, k), Reflect.get(b, k), pairs) === false
+    (k) =>
+      compareElements(Reflect.get(a, k), Reflect.get(b, k), pairs) === false
   );
 }
 
@@ -1422,8 +1423,10 @@ export function machineRuntime(
     },
     property: (x: object, k: string, get: (x: object) => unknown) =>
       Object.hasOwn(x, k) ? Reflect.get(x, k) : get(x),
-    symbolicType: (x: unknown, type: string) => x instanceof MachineSymbolic ? x.matchesType(type) : undefined,
-    isDataValue: (x: unknown) => x != null && typeof x !== 'function' && !(x instanceof MachineSymbolic),
+    symbolicType: (x: unknown, type: string) =>
+      x instanceof MachineSymbolic ? x.matchesType(type) : undefined,
+    isDataValue: (x: unknown) =>
+      x != null && typeof x !== 'function' && !(x instanceof MachineSymbolic),
     isReal: (x: unknown) => typeof x === 'number',
     isList: list,
     isTuple: (x: unknown) => isTuple(x) && kind(x) === undefined,

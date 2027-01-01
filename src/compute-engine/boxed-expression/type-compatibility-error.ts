@@ -6,11 +6,7 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import {
-  isDictionary,
-  isExpression,
-  isFunction,
-} from './type-guards.js';
+import { isDictionary, isExpression, isFunction } from './type-guards.js';
 import { errorValue } from './error-value.js';
 
 /**

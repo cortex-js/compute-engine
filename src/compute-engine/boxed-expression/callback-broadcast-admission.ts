@@ -62,15 +62,19 @@ export function callbackAcceptsSupply(
   type: Type,
   supply: FunctionSignature
 ): boolean {
-  return callbackIncompatibility(supply, type, (arg, param) => {
-    if (!unionArms(arg).some((arm) => acceptsAbsentOrNaNTypeAt(arm, param)))
-      return false;
-    if (isFunction(fn, 'Function')) return true;
-    const def = callbackSymbolDefinition(fn);
-    if (def === undefined) return false;
-    if ('operator' in def) return def.operator._lambdaLiteral !== undefined;
-    return !def.value._hasValueProvider && isFunction(def.value.value, 'Function');
-  }) === undefined;
+  return (
+    callbackIncompatibility(supply, type, (arg, param) => {
+      if (!unionArms(arg).some((arm) => acceptsAbsentOrNaNTypeAt(arm, param)))
+        return false;
+      if (isFunction(fn, 'Function')) return true;
+      const def = callbackSymbolDefinition(fn);
+      if (def === undefined) return false;
+      if ('operator' in def) return def.operator._lambdaLiteral !== undefined;
+      return (
+        !def.value._hasValueProvider && isFunction(def.value.value, 'Function')
+      );
+    }) === undefined
+  );
 }
 
 /**

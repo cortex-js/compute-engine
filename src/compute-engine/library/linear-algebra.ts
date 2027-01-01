@@ -737,10 +737,16 @@ function withRangeRowsListed(
       }
       // A point list on either side makes this a point-wise operation. List
       // the operands first so a lazy point list works in either position.
-      if (failedPointOperand !== undefined && !(listedOps ?? ops).some((op) =>
-        isFunction(op, 'List') && (isPointListValue(op) ||
-          (op.ops.some(isTuple) && op.ops.every(isPointCell)))
-      )) return failedCellError(failedPointOperand, true);
+      if (
+        failedPointOperand !== undefined &&
+        !(listedOps ?? ops).some(
+          (op) =>
+            isFunction(op, 'List') &&
+            (isPointListValue(op) ||
+              (op.ops.some(isTuple) && op.ops.every(isPointCell)))
+        )
+      )
+        return failedCellError(failedPointOperand, true);
       if (listedOps === undefined) return evaluate(ops, options);
       const result = evaluate(listedOps, options);
       // An application that stays unevaluated holds the operands as they
@@ -2506,7 +2512,8 @@ function pointCellsDotProduct(
   const sides: Array<ReadonlyArray<Expression> | undefined> = [];
   for (let i = 0; i < 2; i++) {
     if (cells[i] !== undefined) sides.push(cells[i]);
-    else if (isTuple(ops[i]) || isFunction(ops[i], 'Tuple')) sides.push(undefined);
+    else if (isTuple(ops[i]) || isFunction(ops[i], 'Tuple'))
+      sides.push(undefined);
     else if (isPointListValue(ops[i])) {
       const points = pointListPoints(ops[i]);
       if (points === undefined) return undefined;
@@ -2554,7 +2561,12 @@ function pointCellsDotProduct(
  * whose every branch is a point.
  */
 function isPointCell(x: Expression): boolean {
-  if (isAbsentSymbol(x) || isTuple(x) || isFunction(x, 'Tuple') || isFunction(x, 'Error'))
+  if (
+    isAbsentSymbol(x) ||
+    isTuple(x) ||
+    isFunction(x, 'Tuple') ||
+    isFunction(x, 'Error')
+  )
     return true;
   const restriction = restrictionParts(x);
   if (restriction !== undefined) return isTuple(restriction.value);
@@ -4982,430 +4994,446 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       },
     }),
 
-    Dot: withRangeRowsListed({
-      examples: ['Dot([1, 2, 3], [4, 5, 6])'],
-      description: 'Dot product (vector inner product) or matrix product.',
-      keywords: ['dot product', 'inner product', 'scalar product'],
-      complexity: 8300,
-      // Numeric tuples (points/vectors in ℝⁿ, incl. `PointList` with scalar
-      // components) are accepted alongside vectors: `Dot` is the explicit
-      // spelling of the point inner product — `tuple · tuple` has no implicit
-      // product and is rejected at canonicalization (Tycho item 158). The
-      // type language has no variadic tuple, so the bare `tuple` param does
-      // the admission (the `Norm` pattern) and the handlers narrow.
-      //
-      // `list<tuple>` — a LIST OF POINTS — is admitted for the same reason:
-      // `Dot` broadcasts over it, one inner product per point (user ruling of
-      // 2026-09-22). A list of points whose coordinates are not numbers is
-      // admitted at boxing by that param and then kept at the wide `value` by
-      // the handlers, which is what `tuple` already does for a point with a
-      // non-numeric component.
-      signature:
-        '(matrix|vector|tuple|list<tuple>, matrix|vector|tuple|list<tuple>) -> value',
-      parameters: [
-        {
-          description: 'The first vector, point or matrix.',
-          sample: '[1, 2, 3]',
-        },
-        {
-          description:
-            'The second vector, point or matrix, whose length matches the inner extent of the first.',
-          sample: '[4, 5, 6]',
-        },
-      ],
-      // An ABSENT operand is admitted, as it is for `Norm`: the value of a
-      // restricted point `P {c}`, or of a restricted list of points, is
-      // absent when the condition is false, and the product then answers the
-      // absence marker of its codomain (see the evaluate handler). The
-      // signature is not all-numeric, so the derived policy would be
-      // `pass-through`, which refused `Dot(Missing, (1, 1))` at boxing with
-      // an `incompatible-type` error. With `propagate`, the `missing` arm of
-      // an operand is stripped before the type handler reads it. The absent
-      // value of the product is `Missing`, and the marker is implicit in the
-      // type of a restricted operand: `Dot([(1, 2), (3, 4)] {0 < t}, (1, 1))`
-      // is typed `list<integer>`, and `Dot((1, 2) {0 < t}, (1, 1))` is typed
-      // `integer`. Both are `Missing` when the condition is false.
-      missingBehavior: 'propagate',
-      // A restricted operand `P {c}` whose condition is not decided moves
-      // out of the application: `Dot((1, 2) {0 < t}, (1, 1))` is `3 {0 < t}`
-      // (`threadsConditionals`, see `types-definitions.ts`).
-      threadsConditionals: true,
-      // A scalar has no elements. For tensor products, consult the operands
-      // even if the result type is only `value`. A broadcastable point product
-      // is undecided because tuple operands can yield an enumerable list.
-      canEnumerate: (expr) => {
-        if (!isFunction(expr)) return undefined;
-        const t = expr.type.type;
-        if (isSubtype(t, 'number')) return false;
-        if (expr.ops.every((op) => matrixProductOperand(op.type.type)))
+    Dot: withRangeRowsListed(
+      {
+        examples: ['Dot([1, 2, 3], [4, 5, 6])'],
+        description: 'Dot product (vector inner product) or matrix product.',
+        keywords: ['dot product', 'inner product', 'scalar product'],
+        complexity: 8300,
+        // Numeric tuples (points/vectors in ℝⁿ, incl. `PointList` with scalar
+        // components) are accepted alongside vectors: `Dot` is the explicit
+        // spelling of the point inner product — `tuple · tuple` has no implicit
+        // product and is rejected at canonicalization (Tycho item 158). The
+        // type language has no variadic tuple, so the bare `tuple` param does
+        // the admission (the `Norm` pattern) and the handlers narrow.
+        //
+        // `list<tuple>` — a LIST OF POINTS — is admitted for the same reason:
+        // `Dot` broadcasts over it, one inner product per point (user ruling of
+        // 2026-09-22). A list of points whose coordinates are not numbers is
+        // admitted at boxing by that param and then kept at the wide `value` by
+        // the handlers, which is what `tuple` already does for a point with a
+        // non-numeric component.
+        signature:
+          '(matrix|vector|tuple|list<tuple>, matrix|vector|tuple|list<tuple>) -> value',
+        parameters: [
+          {
+            description: 'The first vector, point or matrix.',
+            sample: '[1, 2, 3]',
+          },
+          {
+            description:
+              'The second vector, point or matrix, whose length matches the inner extent of the first.',
+            sample: '[4, 5, 6]',
+          },
+        ],
+        // An ABSENT operand is admitted, as it is for `Norm`: the value of a
+        // restricted point `P {c}`, or of a restricted list of points, is
+        // absent when the condition is false, and the product then answers the
+        // absence marker of its codomain (see the evaluate handler). The
+        // signature is not all-numeric, so the derived policy would be
+        // `pass-through`, which refused `Dot(Missing, (1, 1))` at boxing with
+        // an `incompatible-type` error. With `propagate`, the `missing` arm of
+        // an operand is stripped before the type handler reads it. The absent
+        // value of the product is `Missing`, and the marker is implicit in the
+        // type of a restricted operand: `Dot([(1, 2), (3, 4)] {0 < t}, (1, 1))`
+        // is typed `list<integer>`, and `Dot((1, 2) {0 < t}, (1, 1))` is typed
+        // `integer`. Both are `Missing` when the condition is false.
+        missingBehavior: 'propagate',
+        // A restricted operand `P {c}` whose condition is not decided moves
+        // out of the application: `Dot((1, 2) {0 < t}, (1, 1))` is `3 {0 < t}`
+        // (`threadsConditionals`, see `types-definitions.ts`).
+        threadsConditionals: true,
+        // A scalar has no elements. For tensor products, consult the operands
+        // even if the result type is only `value`. A broadcastable point product
+        // is undecided because tuple operands can yield an enumerable list.
+        canEnumerate: (expr) => {
+          if (!isFunction(expr)) return undefined;
+          const t = expr.type.type;
+          if (isSubtype(t, 'number')) return false;
+          if (expr.ops.every((op) => matrixProductOperand(op.type.type)))
+            return canEnumerateTensorOperands(expr);
+          if (isNumberOrNumericCollection(t)) return undefined;
           return canEnumerateTensorOperands(expr);
-        if (isNumberOrNumericCollection(t)) return undefined;
-        return canEnumerateTensorOperands(expr);
-      },
-      // Distinguish inner products, pointwise products and matrix products
-      // before falling back to an unknown rank. Matrices can satisfy the
-      // vector subtype check, so exclude them from the scalar case.
-      // Tuples with list coordinates broadcast, while lists of points
-      // produce one product per pair. Keep `value` when numeric components
-      // cannot be established and Dot may stay unevaluated.
-      type: ([a0, b0], { derive, engine }) => {
-        if (!a0 || !b0)
-          return BoxedType.forResult('value', engine._typeResolver);
-        // Ignore scalar number arms of a union. They give a type error
-        // and contribute no value to the product.
-        const a = withoutNumberArms(a0);
-        const b = withoutNumberArms(b0);
-        if (
-          [a, b].every(
-            (x) =>
-              isNumericTupleOperand(x) ||
-              (isSubtype(x.type, 'vector') && !isSubtype(x.type, 'matrix')) ||
-              isRankFreeNumericListOperand(x)
-          )
-        )
-          return BoxedType.forResult(
-            innerProductType(a, b, derive) ?? 'number',
-            engine._typeResolver
-          );
-        if (isBroadcastableTupleOperand(a) && isBroadcastableTupleOperand(b)) {
-          const t = broadcastableInnerProductType(a, b, derive);
-          if (t !== undefined)
-            return BoxedType.forResult(t, engine._typeResolver);
-        }
-        // A list of points against a point, or against another list of
-        // points. Each side contributes ONE point to the element product:
-        // the element type of a point list, and the operand itself
-        // otherwise. A mismatch in the number of points or in the width of
-        // the points is `incompatible-dimensions`, which the evaluate
-        // handler reports; the claim here stays `list<…>` either way.
-        const listOfPoints = [a, b].map((d) =>
-          isPointListNotPointOperand(d, engine)
-        );
-        if (listOfPoints[0] || listOfPoints[1]) {
-          const points = [a, b].map((d, i) =>
-            listOfPoints[i] ? pointListElementDescriptor(d) : d
-          );
+        },
+        // Distinguish inner products, pointwise products and matrix products
+        // before falling back to an unknown rank. Matrices can satisfy the
+        // vector subtype check, so exclude them from the scalar case.
+        // Tuples with list coordinates broadcast, while lists of points
+        // produce one product per pair. Keep `value` when numeric components
+        // cannot be established and Dot may stay unevaluated.
+        type: ([a0, b0], { derive, engine }) => {
+          if (!a0 || !b0)
+            return BoxedType.forResult('value', engine._typeResolver);
+          // Ignore scalar number arms of a union. They give a type error
+          // and contribute no value to the product.
+          const a = withoutNumberArms(a0);
+          const b = withoutNumberArms(b0);
           if (
-            points.every((d) => d !== undefined && isNumericTupleOperand(d))
-          ) {
-            const product =
-              innerProductType(points[0]!, points[1]!, derive) ?? 'number';
-            const list: Type = { kind: 'list', elements: product };
-            // If each list operand can also be one point, the result
-            // can also be a single number.
-            const mayBeOnePoint = [a, b].every(
-              (d, i) => !listOfPoints[i] || isBroadcastablePointType(d.type)
-            );
+            [a, b].every(
+              (x) =>
+                isNumericTupleOperand(x) ||
+                (isSubtype(x.type, 'vector') && !isSubtype(x.type, 'matrix')) ||
+                isRankFreeNumericListOperand(x)
+            )
+          )
             return BoxedType.forResult(
-              mayBeOnePoint
-                ? reduceType({ kind: 'union', types: [product, list] })
-                : list,
+              innerProductType(a, b, derive) ?? 'number',
               engine._typeResolver
             );
-          }
-        }
-        const product = matrixProductType(a, b);
-        if (product !== undefined)
-          return BoxedType.forResult(product, engine._typeResolver);
-        // Keep every possible numeric rank for a subsequent Dot.
-        if (
-          [a, b].some((x) => isUnknownRankType(x.type)) &&
-          [a, b].every(
-            (x) => isUnknownRankType(x.type) || isNumericDotOperand(x)
-          )
-        )
-          return BoxedType.forResult(
-            DOT_OF_UNKNOWN_RANK_TYPE,
-            engine._typeResolver
-          );
-        return BoxedType.forResult('value', engine._typeResolver);
-      },
-      // `Dot` is Mathematica's `.`: it reduces to the inner product for two
-      // vectors and to the matrix product otherwise — exactly what
-      // `MatrixMultiply` already computes.
-      evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
-        // Direct calls bypass the evaluator's absence check. Propagate
-        // Missing here too, even for the product of two points.
-        if (ops.some((op) => isAbsentSymbol(op)))
-          return absentScalarMarker(ce, expression);
-        // A `Nothing` cell or coordinate is not a number (`nothingCell()`):
-        // `Dot([1, Nothing], [1, 2])` and `Dot((1, Nothing), (1, 2))` are an
-        // `incompatible-type` error. The error wins over an absent cell, as
-        // it does for `Norm`.
-        for (const op of ops) {
-          const cell = nothingCell(op);
-          if (cell !== undefined)
-            return ce.typeError('number', cell.type, cell);
-        }
-        // A list of points that holds restricted or absent points
-        // (`pointCellsDotProduct`).
-        const cellwise = pointCellsDotProduct(ce, ops, numericApproximation);
-        if (cellwise !== undefined) return cellwise;
-        // Any other list that holds a restricted cell — a restricted VECTOR
-        // whose cells have different conditions — is undecided until its
-        // conditions are (`hasRestrictedCell`). `MatrixMultiply` below would
-        // answer an `incompatible-type` error for it, because its cells are
-        // not numbers.
-        if (hasRestrictedCell(ops)) return undefined;
-        // A vector with an ABSENT cell (`[1, Missing]`, the value of a
-        // restricted cell whose condition is false): the product is
-        // `Missing`, as `Norm((1, Missing))` and `Sum([1, Missing])` answer:
-        // an operator over `Missing` gives `Missing`. Such a list used to be refused at
-        // boxing, because its rank-free type `list<integer | missing>` did not
-        // match `vector`; the validation now reads its length from the value
-        // (`strippedMatchesParam`, `boxed-expression/validate.ts`) and admits
-        // it, and `MatrixMultiply` below would answer an `incompatible-type`
-        // error for a cell that is not a number. Unequal lengths are still
-        // `incompatible-dimensions`, as they are for present vectors.
-        //
-        // Against a matrix, the product is a vector, not a number: the
-        // absent cell is replaced by `NaN` and the matrix product is
-        // computed, so `[1, Missing] · [[1, 2], [3, 4]]` is `[NaN, NaN]`, as
-        // for the point `(1, Missing)` below. The matrix product also
-        // checks the contraction dimension, which is not the number of
-        // rows of a rectangular matrix.
-        const isFlat = (op: Expression) =>
-          isTuple(op) ||
-          (isFunction(op, 'List') &&
-            op.ops.every((x) => x.staticShape === undefined));
-        if (
-          ops.some(hasAbsentCell) &&
-          ops.every((op) => !hasAbsentCell(op) || isFlat(op)) &&
-          ops.some((op) => !isFlat(op))
-        )
-          return ce
-            .function(
-              'Dot',
-              ops.map((op) =>
-                isFunction(op, 'List') && hasAbsentCell(op)
-                  ? ce.function(
-                      'List',
-                      op.ops.map((x) => (isAbsentSymbol(x) ? ce.NaN : x))
-                    )
-                  : op
-              )
-            )
-            .evaluate({ numericApproximation });
-        if (ops.some(hasAbsentCell)) {
-          const counts = ops.map((op) => op.count);
-          if (counts[0] !== counts[1])
-            return ce.error(
-              'incompatible-dimensions',
-              `${counts[0]} vs ${counts[1]}`
-            );
-          return ce.Missing;
-        }
-
-        // Two empty lists. The values do not tell vectors from point lists,
-        // so only the declared types of the operands can decide. A result
-        // type that is not a number means two lists of points, whose product
-        // is the empty list. Two operands declared as lists of numbers (not
-        // the type `list<never>` of a written `[]`) are two vectors, whose
-        // inner product is the empty sum, `0`. Otherwise nothing decides, and
-        // the product stays symbolic. The tensor product below needs a shape
-        // with a positive extent, so it cannot answer this case (CE-220).
-        if (
-          expression !== undefined &&
-          ops.length === 2 &&
-          ops.every((op) => isFunction(op, 'List') && op.nops === 0)
-        ) {
-          if (!expression.type.matches('number'))
-            return ce.function('List', []);
           if (
-            isFunction(expression) &&
-            expression.ops.every(
-              (op) =>
-                op.type.matches('list<number>') &&
-                !op.type.matches('list<never>')
-            )
-          )
-            return ce.Zero;
-          return undefined;
-        }
-
-        // A point list written as a tuple of coordinate lists — `(1, L)` with
-        // `L` a list — has no tensor form `MatrixMultiply` accepts, so the
-        // inner product is written out instead and left to the broadcast in
-        // `Multiply` and `Add`. One inner product is produced per point.
-        const pairs = pointListInnerProductPairs(ops);
-        if (pairs !== undefined)
-          return ce
-            .function(
-              'Add',
-              pairs.map(([x, y]) => ce.function('Multiply', [x, y]))
-            )
-            .evaluate({ numericApproximation });
-
-        // A LIST OF POINTS — `PointList(1, L)` with `L` a list, or a literal
-        // `[(1, 2), (3, 4)]` — broadcasts: one inner product per point. A
-        // list of points is not a tensor, so `MatrixMultiply` below would
-        // either refuse it or read it as a matrix, whose product against a
-        // point is a different answer in the `Dot(q, P)` and `Dot(P, Q)`
-        // orders.
-        const broadcast = pointListDotProduct(ce, ops, numericApproximation);
-        if (broadcast !== undefined) return broadcast;
-        // A point list the broadcast could not walk — a valueless operand, a
-        // lazy one, or one whose coordinates are not numbers — stays
-        // symbolic. `MatrixMultiply` below reads a nested collection as a
-        // matrix, and a list of points is not one, so it would answer
-        // `incompatible-type` on an application that is merely undecided.
-        if (ops.some((op) => !isTuple(op) && isPointListValue(op)))
-          return undefined;
-
-        // A POINT with an ABSENT coordinate (`(1, Missing)`, the value of a
-        // restricted coordinate whose condition is false) against a point or
-        // a vector of the same width: the product is `Missing`, as
-        // `Norm((1, Missing))` and the vector
-        // `[1, Missing]` above answer. The lowering below requires a numeric
-        // tuple, so without this the product stayed unevaluated. The other
-        // operand must be a point or a flat list: against a matrix the
-        // product is a vector, not a number, and the lowering below
-        // substitutes `NaN` for the absent component.
-        if (
-          ops.some((op) =>
-            isTuple(op)
-              ? pointComponents(op)?.some((c) => isAbsentSymbol(c)) === true
-              : false
-          )
-        ) {
-          const widths = ops.map((op) =>
-            isTuple(op)
-              ? pointComponents(op)?.length
-              : isFunction(op, 'List') &&
-                  op.ops.every((x) => x.staticShape === undefined)
-                ? op.nops
-                : undefined
+            isBroadcastableTupleOperand(a) &&
+            isBroadcastableTupleOperand(b)
+          ) {
+            const t = broadcastableInnerProductType(a, b, derive);
+            if (t !== undefined)
+              return BoxedType.forResult(t, engine._typeResolver);
+          }
+          // A list of points against a point, or against another list of
+          // points. Each side contributes ONE point to the element product:
+          // the element type of a point list, and the operand itself
+          // otherwise. A mismatch in the number of points or in the width of
+          // the points is `incompatible-dimensions`, which the evaluate
+          // handler reports; the claim here stays `list<…>` either way.
+          const listOfPoints = [a, b].map((d) =>
+            isPointListNotPointOperand(d, engine)
           );
-          if (widths[0] !== undefined && widths[1] !== undefined) {
-            if (widths[0] !== widths[1])
+          if (listOfPoints[0] || listOfPoints[1]) {
+            const points = [a, b].map((d, i) =>
+              listOfPoints[i] ? pointListElementDescriptor(d) : d
+            );
+            if (
+              points.every((d) => d !== undefined && isNumericTupleOperand(d))
+            ) {
+              const product =
+                innerProductType(points[0]!, points[1]!, derive) ?? 'number';
+              const list: Type = { kind: 'list', elements: product };
+              // If each list operand can also be one point, the result
+              // can also be a single number.
+              const mayBeOnePoint = [a, b].every(
+                (d, i) => !listOfPoints[i] || isBroadcastablePointType(d.type)
+              );
+              return BoxedType.forResult(
+                mayBeOnePoint
+                  ? reduceType({ kind: 'union', types: [product, list] })
+                  : list,
+                engine._typeResolver
+              );
+            }
+          }
+          const product = matrixProductType(a, b);
+          if (product !== undefined)
+            return BoxedType.forResult(product, engine._typeResolver);
+          // Keep every possible numeric rank for a subsequent Dot.
+          if (
+            [a, b].some((x) => isUnknownRankType(x.type)) &&
+            [a, b].every(
+              (x) => isUnknownRankType(x.type) || isNumericDotOperand(x)
+            )
+          )
+            return BoxedType.forResult(
+              DOT_OF_UNKNOWN_RANK_TYPE,
+              engine._typeResolver
+            );
+          return BoxedType.forResult('value', engine._typeResolver);
+        },
+        // `Dot` is Mathematica's `.`: it reduces to the inner product for two
+        // vectors and to the matrix product otherwise — exactly what
+        // `MatrixMultiply` already computes.
+        evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
+          // Direct calls bypass the evaluator's absence check. Propagate
+          // Missing here too, even for the product of two points.
+          if (ops.some((op) => isAbsentSymbol(op)))
+            return absentScalarMarker(ce, expression);
+          // A `Nothing` cell or coordinate is not a number (`nothingCell()`):
+          // `Dot([1, Nothing], [1, 2])` and `Dot((1, Nothing), (1, 2))` are an
+          // `incompatible-type` error. The error wins over an absent cell, as
+          // it does for `Norm`.
+          for (const op of ops) {
+            const cell = nothingCell(op);
+            if (cell !== undefined)
+              return ce.typeError('number', cell.type, cell);
+          }
+          // A list of points that holds restricted or absent points
+          // (`pointCellsDotProduct`).
+          const cellwise = pointCellsDotProduct(ce, ops, numericApproximation);
+          if (cellwise !== undefined) return cellwise;
+          // Any other list that holds a restricted cell — a restricted VECTOR
+          // whose cells have different conditions — is undecided until its
+          // conditions are (`hasRestrictedCell`). `MatrixMultiply` below would
+          // answer an `incompatible-type` error for it, because its cells are
+          // not numbers.
+          if (hasRestrictedCell(ops)) return undefined;
+          // A vector with an ABSENT cell (`[1, Missing]`, the value of a
+          // restricted cell whose condition is false): the product is
+          // `Missing`, as `Norm((1, Missing))` and `Sum([1, Missing])` answer:
+          // an operator over `Missing` gives `Missing`. Such a list used to be refused at
+          // boxing, because its rank-free type `list<integer | missing>` did not
+          // match `vector`; the validation now reads its length from the value
+          // (`strippedMatchesParam`, `boxed-expression/validate.ts`) and admits
+          // it, and `MatrixMultiply` below would answer an `incompatible-type`
+          // error for a cell that is not a number. Unequal lengths are still
+          // `incompatible-dimensions`, as they are for present vectors.
+          //
+          // Against a matrix, the product is a vector, not a number: the
+          // absent cell is replaced by `NaN` and the matrix product is
+          // computed, so `[1, Missing] · [[1, 2], [3, 4]]` is `[NaN, NaN]`, as
+          // for the point `(1, Missing)` below. The matrix product also
+          // checks the contraction dimension, which is not the number of
+          // rows of a rectangular matrix.
+          const isFlat = (op: Expression) =>
+            isTuple(op) ||
+            (isFunction(op, 'List') &&
+              op.ops.every((x) => x.staticShape === undefined));
+          if (
+            ops.some(hasAbsentCell) &&
+            ops.every((op) => !hasAbsentCell(op) || isFlat(op)) &&
+            ops.some((op) => !isFlat(op))
+          )
+            return ce
+              .function(
+                'Dot',
+                ops.map((op) =>
+                  isFunction(op, 'List') && hasAbsentCell(op)
+                    ? ce.function(
+                        'List',
+                        op.ops.map((x) => (isAbsentSymbol(x) ? ce.NaN : x))
+                      )
+                    : op
+                )
+              )
+              .evaluate({ numericApproximation });
+          if (ops.some(hasAbsentCell)) {
+            const counts = ops.map((op) => op.count);
+            if (counts[0] !== counts[1])
               return ce.error(
                 'incompatible-dimensions',
-                `${widths[0]} vs ${widths[1]}`
+                `${counts[0]} vs ${counts[1]}`
               );
             return ce.Missing;
           }
-        }
 
-        // A symbol with no value whose type admits a point (`X: any`, a
-        // free `y`, `X: list<number> | tuple<real, real>`) is not yet a
-        // vector or a matrix: `MatrixMultiply([1, 2], X)` gave an
-        // `incompatible-type` error once `X := (3, 4)`, where a fresh
-        // `Dot([1, 2], X)` is `11`. The product stays a `Dot`
-        // (`mayHoldAPointLater()`).
-        if (ops.some((op) => mayHoldAPointLater(op, false))) return undefined;
+          // Two empty lists. The values do not tell vectors from point lists,
+          // so only the declared types of the operands can decide. A result
+          // type that is not a number means two lists of points, whose product
+          // is the empty list. Two operands declared as lists of numbers (not
+          // the type `list<never>` of a written `[]`) are two vectors, whose
+          // inner product is the empty sum, `0`. Otherwise nothing decides, and
+          // the product stays symbolic. The tensor product below needs a shape
+          // with a positive extent, so it cannot answer this case (CE-220).
+          if (
+            expression !== undefined &&
+            ops.length === 2 &&
+            ops.every((op) => isFunction(op, 'List') && op.nops === 0)
+          ) {
+            if (!expression.type.matches('number'))
+              return ce.function('List', []);
+            if (
+              isFunction(expression) &&
+              expression.ops.every(
+                (op) =>
+                  op.type.matches('list<number>') &&
+                  !op.type.matches('list<never>')
+              )
+            )
+              return ce.Zero;
+            return undefined;
+          }
 
-        // Lower each fixed numeric tuple operand to its component vector;
-        // `MatrixMultiply` does not accept tuples (and supplies the
-        // `incompatible-dimensions` check on unequal lengths). A tuple
-        // operand that is not (yet) a provable numeric tuple with accessible
-        // components — a symbolic point, or a point list like `(-6, n)` with
-        // `n` a list — stays a symbolic `Dot`.
-        const lowered: Expression[] = [];
-        for (const op of ops) {
-          if (isTuple(op)) {
-            if (!isFunction(op) || !hasAccessibleComponents(op))
-              return undefined;
-            // An absent component is `NaN` in the product (a point against
-            // a matrix gives a vector with `NaN` where that component
-            // reaches); the present components must be numbers.
-            if (op.ops.some((c) => isAbsentSymbol(c))) {
-              if (!op.ops.every((c) => isAbsentSymbol(c) || isNumber(c)))
-                return undefined;
-              lowered.push(
-                ce.function(
-                  'List',
-                  op.ops.map((c) => (isAbsentSymbol(c) ? ce.NaN : c))
-                )
-              );
-              continue;
+          // A point list written as a tuple of coordinate lists — `(1, L)` with
+          // `L` a list — has no tensor form `MatrixMultiply` accepts, so the
+          // inner product is written out instead and left to the broadcast in
+          // `Multiply` and `Add`. One inner product is produced per point.
+          const pairs = pointListInnerProductPairs(ops);
+          if (pairs !== undefined)
+            return ce
+              .function(
+                'Add',
+                pairs.map(([x, y]) => ce.function('Multiply', [x, y]))
+              )
+              .evaluate({ numericApproximation });
+
+          // A LIST OF POINTS — `PointList(1, L)` with `L` a list, or a literal
+          // `[(1, 2), (3, 4)]` — broadcasts: one inner product per point. A
+          // list of points is not a tensor, so `MatrixMultiply` below would
+          // either refuse it or read it as a matrix, whose product against a
+          // point is a different answer in the `Dot(q, P)` and `Dot(P, Q)`
+          // orders.
+          const broadcast = pointListDotProduct(ce, ops, numericApproximation);
+          if (broadcast !== undefined) return broadcast;
+          // A point list the broadcast could not walk — a valueless operand, a
+          // lazy one, or one whose coordinates are not numbers — stays
+          // symbolic. `MatrixMultiply` below reads a nested collection as a
+          // matrix, and a list of points is not one, so it would answer
+          // `incompatible-type` on an application that is merely undecided.
+          if (ops.some((op) => !isTuple(op) && isPointListValue(op)))
+            return undefined;
+
+          // A POINT with an ABSENT coordinate (`(1, Missing)`, the value of a
+          // restricted coordinate whose condition is false) against a point or
+          // a vector of the same width: the product is `Missing`, as
+          // `Norm((1, Missing))` and the vector
+          // `[1, Missing]` above answer. The lowering below requires a numeric
+          // tuple, so without this the product stayed unevaluated. The other
+          // operand must be a point or a flat list: against a matrix the
+          // product is a vector, not a number, and the lowering below
+          // substitutes `NaN` for the absent component.
+          if (
+            ops.some((op) =>
+              isTuple(op)
+                ? pointComponents(op)?.some((c) => isAbsentSymbol(c)) === true
+                : false
+            )
+          ) {
+            const widths = ops.map((op) =>
+              isTuple(op)
+                ? pointComponents(op)?.length
+                : isFunction(op, 'List') &&
+                    op.ops.every((x) => x.staticShape === undefined)
+                  ? op.nops
+                  : undefined
+            );
+            if (widths[0] !== undefined && widths[1] !== undefined) {
+              if (widths[0] !== widths[1])
+                return ce.error(
+                  'incompatible-dimensions',
+                  `${widths[0]} vs ${widths[1]}`
+                );
+              return ce.Missing;
             }
-            if (!isNumericTuple(op)) return undefined;
-            lowered.push(ce.function('List', op.ops));
-          } else lowered.push(op);
-        }
-        return ce.function('MatrixMultiply', lowered).evaluate();
-      },
-    }, 'points'),
+          }
 
-    HadamardProduct: withRangeRowsListed({
-      examples: ['HadamardProduct([[1, 2], [3, 4]], [[5, 6], [7, 8]])'],
-      description:
-        'Hadamard (element-wise) product of two vectors or matrices of the same shape.',
-      complexity: 8300,
-      signature: '(matrix|vector, matrix|vector) -> matrix|vector',
-      parameters: [
-        {
-          description: 'The first vector or matrix.',
-          sample: '[1, 2]',
+          // A symbol with no value whose type admits a point (`X: any`, a
+          // free `y`, `X: list<number> | tuple<real, real>`) is not yet a
+          // vector or a matrix: `MatrixMultiply([1, 2], X)` gave an
+          // `incompatible-type` error once `X := (3, 4)`, where a fresh
+          // `Dot([1, 2], X)` is `11`. The product stays a `Dot`
+          // (`mayHoldAPointLater()`).
+          if (ops.some((op) => mayHoldAPointLater(op, false))) return undefined;
+
+          // Lower each fixed numeric tuple operand to its component vector;
+          // `MatrixMultiply` does not accept tuples (and supplies the
+          // `incompatible-dimensions` check on unequal lengths). A tuple
+          // operand that is not (yet) a provable numeric tuple with accessible
+          // components — a symbolic point, or a point list like `(-6, n)` with
+          // `n` a list — stays a symbolic `Dot`.
+          const lowered: Expression[] = [];
+          for (const op of ops) {
+            if (isTuple(op)) {
+              if (!isFunction(op) || !hasAccessibleComponents(op))
+                return undefined;
+              // An absent component is `NaN` in the product (a point against
+              // a matrix gives a vector with `NaN` where that component
+              // reaches); the present components must be numbers.
+              if (op.ops.some((c) => isAbsentSymbol(c))) {
+                if (!op.ops.every((c) => isAbsentSymbol(c) || isNumber(c)))
+                  return undefined;
+                lowered.push(
+                  ce.function(
+                    'List',
+                    op.ops.map((c) => (isAbsentSymbol(c) ? ce.NaN : c))
+                  )
+                );
+                continue;
+              }
+              if (!isNumericTuple(op)) return undefined;
+              lowered.push(ce.function('List', op.ops));
+            } else lowered.push(op);
+          }
+          return ce.function('MatrixMultiply', lowered).evaluate();
         },
-        {
-          description:
-            'The second vector or matrix, of the same shape as the first.',
-          sample: '[3, 4]',
-        },
-      ],
-      // The product has the shape of its operands, and each cell is the
-      // product of two cells (`matrixResultCellType()`, `'ring'`). The
-      // handler declines when the ranks differ or two extents are known and
-      // not equal: the evaluate handler answers `incompatible-dimensions`.
-      type: ([a, b], context) => {
-        const A = matrixOperandShape(a);
-        const B = matrixOperandShape(b);
-        if (A === undefined || B === undefined) return undefined;
-        if (A.dims.length !== B.dims.length || A.dims.length > 2)
-          return undefined;
-        const dims: number[] = [];
-        for (let i = 0; i < A.dims.length; i++) {
-          const extent = commonExtent(A.dims[i], B.dims[i]);
-          if (extent === undefined) return undefined;
-          dims.push(extent);
-        }
-        return BoxedType.forResult(
-          tensorType(
-            matrixResultCellType(widerCellTier(A.tier, B.tier), 'ring'),
-            dims
-          ),
-          context.engine._typeResolver
-        );
       },
-      // Provable declines only (both operands must be tensor values); success
-      // is not cheaply decidable — see `canEnumerateTensorOperands`.
-      canEnumerate: canEnumerateTensorOperands,
-      evaluate: (ops, { engine: ce }): Expression | undefined => {
-        const A = ops[0];
-        const B = ops[1];
+      'points'
+    ),
 
-        // Both operands must be tensors of the same shape.
-        const pack = A.isValid && B.isValid ? packTensor : packStructural;
-        const aTensor = pack(ce, A);
-        const bTensor = pack(ce, B);
-        if (!aTensor || !bTensor) return undefined;
-
-        const shapeA = aTensor.shape;
-        const shapeB = bTensor.shape;
-        if (
-          shapeA.length !== shapeB.length ||
-          shapeA.some((d, i) => d !== shapeB[i])
-        )
-          return ce.error(
-            'incompatible-dimensions',
-            `${shapeA.join('x')} vs ${shapeB.join('x')}`
+    HadamardProduct: withRangeRowsListed(
+      {
+        examples: ['HadamardProduct([[1, 2], [3, 4]], [[5, 6], [7, 8]])'],
+        description:
+          'Hadamard (element-wise) product of two vectors or matrices of the same shape.',
+        complexity: 8300,
+        signature: '(matrix|vector, matrix|vector) -> matrix|vector',
+        parameters: [
+          {
+            description: 'The first vector or matrix.',
+            sample: '[1, 2]',
+          },
+          {
+            description:
+              'The second vector or matrix, of the same shape as the first.',
+            sample: '[3, 4]',
+          },
+        ],
+        // The product has the shape of its operands, and each cell is the
+        // product of two cells (`matrixResultCellType()`, `'ring'`). The
+        // handler declines when the ranks differ or two extents are known and
+        // not equal: the evaluate handler answers `incompatible-dimensions`.
+        type: ([a, b], context) => {
+          const A = matrixOperandShape(a);
+          const B = matrixOperandShape(b);
+          if (A === undefined || B === undefined) return undefined;
+          if (A.dims.length !== B.dims.length || A.dims.length > 2)
+            return undefined;
+          const dims: number[] = [];
+          for (let i = 0; i < A.dims.length; i++) {
+            const extent = commonExtent(A.dims[i], B.dims[i]);
+            if (extent === undefined) return undefined;
+            dims.push(extent);
+          }
+          return BoxedType.forResult(
+            tensorType(
+              matrixResultCellType(widerCellTier(A.tier, B.tier), 'ring'),
+              dims
+            ),
+            context.engine._typeResolver
           );
+        },
+        // Provable declines only (both operands must be tensor values); success
+        // is not cheaply decidable — see `canEnumerateTensorOperands`.
+        canEnumerate: canEnumerateTensorOperands,
+        evaluate: (ops, { engine: ce }): Expression | undefined => {
+          const A = ops[0];
+          const B = ops[1];
 
-        if (!A.isValid || !B.isValid) {
-          const products = aTensor.data.map((a, i) => {
-            const lhs = tensorCellExpression(ce, a, aTensor.holdsFloat);
-            const rhs = tensorCellExpression(ce, bTensor.data[i], bTensor.holdsFloat);
-            return failedCellError(lhs, true) ?? failedCellError(rhs, true) ??
-              ce.function('Multiply', [lhs, rhs]).evaluate();
-          });
-          return buildNestedList(ce, products, shapeA, 0);
-        }
+          // Both operands must be tensors of the same shape.
+          const pack = A.isValid && B.isValid ? packTensor : packStructural;
+          const aTensor = pack(ce, A);
+          const bTensor = pack(ce, B);
+          if (!aTensor || !bTensor) return undefined;
 
-        // Element-wise product (reuses the tensor field's broadcast multiply).
-        return aTensor.multiply(bTensor).expression;
+          const shapeA = aTensor.shape;
+          const shapeB = bTensor.shape;
+          if (
+            shapeA.length !== shapeB.length ||
+            shapeA.some((d, i) => d !== shapeB[i])
+          )
+            return ce.error(
+              'incompatible-dimensions',
+              `${shapeA.join('x')} vs ${shapeB.join('x')}`
+            );
+
+          if (!A.isValid || !B.isValid) {
+            const products = aTensor.data.map((a, i) => {
+              const lhs = tensorCellExpression(ce, a, aTensor.holdsFloat);
+              const rhs = tensorCellExpression(
+                ce,
+                bTensor.data[i],
+                bTensor.holdsFloat
+              );
+              return (
+                failedCellError(lhs, true) ??
+                failedCellError(rhs, true) ??
+                ce.function('Multiply', [lhs, rhs]).evaluate()
+              );
+            });
+            return buildNestedList(ce, products, shapeA, 0);
+          }
+
+          // Element-wise product (reuses the tensor field's broadcast multiply).
+          return aTensor.multiply(bTensor).expression;
+        },
       },
-    }, 'cells'),
+      'cells'
+    ),
 
     MatrixRank: withCallCells({
       examples: [
@@ -6612,692 +6640,754 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
     //   - Frobenius (default, and `"Frobenius"`): √(ΣΣ|aij|²)
     //   - order 2: the spectral norm, the largest singular value
     //   - order 1: max column sum; order ∞: max row sum
-    Norm: withRangeRowsListed({
-      examples: ['Norm([3, 4])', 'Norm([3, 4], 1)'],
-      description:
-        'Return the norm of a vector, a matrix or a point, or the absolute value of a number.',
-      complexity: 8200,
-      // The operand is a scalar, a numeric tensor (a vector or a matrix), a
-      // POINT (a tuple), or a LIST of points. A string, a boolean or a list
-      // with a non-numeric element has no norm, so it is an
-      // `incompatible-type` error at boxing rather than an inert
-      // application. The scalar arm is the whole of `number` — not
-      // `complex | infinity` — because the NaN policy below is `handle`:
-      // `NaN` rides in on the carrier and the handler answers `|NaN| = NaN`,
-      // the same arrangement `IsPrime` and `Hypot` use.
-      //
-      // The result is `real | +oo | nan`, the `Hypot` spelling: `+oo` is the
-      // only infinite value a norm takes (a norm is non-negative), and the
-      // `nan` arm is the codomain vocabulary the `handle` policy needs. The
-      // order is a positive real, `+oo`, or one of the strings
-      // `"Frobenius"` / `"Infinity"`; `requires` below decides that for a
-      // literal. Ruling recorded in the linear-algebra scalars record of
-      // `docs/plans/2026-08-30-error-model-implementation.md`.
-      signature:
-        '(number | tensor | tuple | list<tuple>, real | +oo | string?) -> real | +oo | nan',
-      parameters: [
-        {
-          description:
-            'The vector, matrix, point or number to measure; a list of points gives the norm of each point.',
-          sample: '[3, 4]',
-        },
-        {
-          description:
-            'The order p, by default 2 for a vector and `"Frobenius"` for a matrix: a positive real or `+oo` for a vector; 1, 2, `+oo` (or `"Infinity"`) or `"Frobenius"` for a matrix, and another order leaves a matrix norm unevaluated.',
-          sample: '1',
-        },
-      ],
-      // Explicit, because the derived policy for a carrier that ADMITS
-      // `nan` is `inert`, and the order slot must reject: a NaN order is an
-      // administrative slot with no meaning, so it is an `Error` at boxing,
-      // while a NaN operand is an ordinary numeric argument the handler
-      // answers for.
-      nanBehavior: ['handle', 'reject'],
-      // An ABSENT operand — the `Missing` symbol, such as the
-      // value of a restricted point `P{c}` whose condition is false — has no
-      // norm, and the answer is `Missing`, as it is for `Abs`: an operator
-      // over `Missing` gives `Missing`. Declared explicitly because the signature
-      // is not all-numeric (a tensor, a tuple), so the derived policy would
-      // be `pass-through`, which refused `Norm(Missing)` at boxing with an
-      // `incompatible-type` error. Only the operand slot strips `missing`:
-      // an absent ORDER is still refused.
-      missingBehavior: 'propagate',
-      missingStrip: [0],
-      // A restricted operand `P {c}` whose condition is not decided moves
-      // out of the application: `Norm((3, 4) {0 < t})` is `5 {0 < t}`
-      // (`threadsConditionals`, see `types-definitions.ts`). The order does
-      // not thread, as it does not strip `missing`.
-      threadsConditionals: [0],
-      requires: ([, p]) => {
-        // Decided for an IN-CARRIER literal only. An off-carrier order (a
-        // complex number, `-oo`, `~oo`) is refused by the carrier itself,
-        // and the dispatch conformance re-test answers that AFTER this
-        // gate — a `false` here would replace the `incompatible-type`
-        // error with the generic precondition message. A symbol or an
-        // absent order is undecidable and falls through to the handler.
-        if (p === undefined) return undefined;
-        if (isString(p))
-          return p.string === 'Frobenius' || p.string === 'Infinity';
-        if (isNumber(p) && p.type.matches('real | +oo')) return (p.re ?? 0) > 0;
-        return undefined;
-      },
-      // A point with a broadcasting collection component zips into one norm
-      // per element — the honest type is then `list<number>` (Tycho item 74).
-      // `isTuple` is type-based so tuple-typed symbols route too. A LIST of
-      // points broadcasts to one norm per point (Tycho item 138).
-      //
-      // Otherwise the norm is the real scalar `euclideanNormType` describes,
-      // read off the elements a literal vector exposes. Where there is
-      // nothing to read — a symbol, or a matrix, whose elements are rows —
-      // `euclideanNormType` answers the wide `number`; this handler DECLINES
-      // there instead, so the declared `real | +oo | nan` applies. A handler
-      // answer is never widened, so answering `number` would hide the sharp
-      // declared union.
-      type: ([x], { engine }) => {
-        if (x === undefined) return undefined;
-        // An operand typed `error` evaluates to an error, and so does its
-        // norm (`hasErrorTypedOperand`).
-        if (hasErrorTypedOperand([x]))
-          return BoxedType.forResult('error', engine._typeResolver);
-        if (isTupleOperand(x, engine))
-          return BoxedType.forResult(
-            declineWideNormType(pointNormTypeOf(x, engine)),
-            engine._typeResolver
-          );
-        // A `broadcastable<P>` of points is one point or a list of points:
-        // its norm is one number or one number per point. Typed
-        // `list<number>` alone, the norm of one point did not match its
-        // type. (A tensor of points of rank 2 or more is refused at
-        // evaluation, with an error.)
-        if (isPointListOperand(x, engine))
-          return BoxedType.forResult(
-            isBroadcastablePointType(x.type)
-              ? parseType('number | list<number>')
-              : { kind: 'list', elements: 'number' },
-            engine._typeResolver
-          );
-        // A collection of points whose rank the type does not fix at 1
-        // (`tensor<tuple<number, number>>`): a value of rank 1 has one norm
-        // per point, and a deeper value is refused at evaluation. Without
-        // this arm the declared `real | +oo | nan` stood, which the list of
-        // norms does not match.
-        if (isNestedPointCollectionType(x.type))
-          return BoxedType.forResult(
-            { kind: 'list', elements: 'number' },
-            engine._typeResolver
-          );
-        if (x.structureOf?.()?.kind === 'list-literal')
-          return BoxedType.forResult(
-            declineWideNormType(euclideanNormTypeOf(operandOperands(x) ?? [])),
-            engine._typeResolver
-          );
-        return undefined;
-      },
-      evaluate: (
-        ops,
-        { engine: ce, numericApproximation, expression }
-      ): Expression | undefined => {
-        // A `Range` row is a row of its integers (`listedLazyRows`).
-        const source = operandOfOneWalk(ops[0]);
-        const x = source && listedLazyRows(ce, source);
-        if (x === undefined) return undefined;
-        const normTypeExpr = ops.length > 1 ? ops[1] : undefined;
-
-        // Determine norm type. This runs BEFORE the scalar and empty-vector
-        // shortcuts below, because those answer without consulting the order
-        // at all: `‖5‖_p` used to be 5 and `‖[]‖_p` used to be 0 whatever
-        // `p` turned out to be, so an order that the operator has no value
-        // for — an unassigned symbol — was silently discarded, and a later
-        // `p = -1` never reached `Norm`'s precondition.
-        let normType: number | string = 2; // Default to L2/Frobenius
-        // Whether the order is an explicit NUMERIC 2. On a matrix that is the
-        // spectral norm, while the default and `"Frobenius"` are the
-        // Frobenius norm. On a vector the two readings are the same norm.
-        let explicitOrderTwo = false;
-        if (normTypeExpr) {
-          const normStr = isString(normTypeExpr)
-            ? normTypeExpr.string
-            : undefined;
-          const normSym = isSymbol(normTypeExpr)
-            ? normTypeExpr.symbol
-            : undefined;
-          let order: number | string | undefined = undefined;
-          if (
-            normStr === 'Infinity' ||
-            normSym === 'Infinity' ||
-            normTypeExpr.re === Infinity
-          ) {
-            order = 'infinity';
-          } else if (normStr === 'Frobenius') {
-            // The Frobenius norm IS the entry-wise L2 norm — `√(Σ|xᵢ|²)` at
-            // any rank — so it is the order `2` at every branch below, and
-            // naming it separately only made the vector branch treat it as
-            // an order it does not compute: `‖(3, 4)‖_Frobenius` stayed
-            // inert where `‖(3, 4)‖₂` is 5.
-            order = 2;
-          } else if (normTypeExpr.re !== undefined) {
-            order = normTypeExpr.re;
-          }
-          // An explicit order this handler cannot read — an unassigned
-          // symbol, an expression with no numeric value, a string other than
-          // the two named above — leaves the whole application inert, and so
-          // does an order outside the p-norms (`p > 0`) and the L∞ maximum.
-          // A non-positive LITERAL order is refused earlier still, by the
-          // `requires` precondition above.
-          if (
-            order === undefined ||
-            (typeof order === 'number' && !(order > 0))
-          )
-            return undefined;
-          normType = order;
-          explicitOrderTwo = order === 2 && normStr !== 'Frobenius';
-        }
-
-        // Scalar: |x| (absolute value)
-        if (x.isNumber) {
-          return ce.expr(['Abs', x]).evaluate({ numericApproximation });
-        }
-
-        // Compute a rank-1 (vector) norm from a list of element expressions.
-        // Shared by the tensor rank-1 branch and the Tuple branch.
-        const vectorNorm = (
-          elements: readonly Expression[]
-        ): Expression | undefined => {
-          // The norm of an empty vector is 0 for every norm type.
-          if (elements.length === 0) return ce.Zero;
-
-          // A norm order this handler does not compute has no value, whatever
-          // the elements are, so the order is decided BEFORE the infinity
-          // dominance below: otherwise `Norm([+oo], 0)` would answer `+oo`
-          // where `Norm([1], 0)` stays inert, and the data would be what makes
-          // an unsupported order supported. The orders below are the p-norms
-          // for `p > 0` and the L∞ maximum; every other one reaches the
-          // `undefined` at the end of this function, which is what returns
-          // early here.
-          const supportedOrder =
-            normType === 'infinity' ||
-            (typeof normType === 'number' && normType > 0);
-          if (!supportedOrder) return undefined;
-
-          // Every branch below reads each component as a number: it takes
-          // the component's `Abs` and then either folds it or compares it.
-          // A component that is provably NOT a number — a string, a boolean
-          // — therefore has no norm at all, and the answer is the
-          // `incompatible-type` error rather than an inert application. The
-          // test covers every order, because the L∞ branch below could not
-          // see such a component at all: `Abs` of a string has `re = NaN`,
-          // every comparison with NaN is false, and the component was
-          // silently DROPPED — `‖("a", 3)‖_∞` answered 3.
-          //
-          // A COLLECTION component is exempt: it is the broadcast case,
-          // where `‖([1, 2], 3)‖` is one norm per element (Tycho item 74),
-          // and the folds below zip it. Text has to be tested before that
-          // exemption, because a string IS a collection — of characters —
-          // and would otherwise slip through it.
-          // A collection component other than text (a string is a
-          // collection of characters, and has no norm).
-          // A tuple component is a nested point: it is not a collection
-          // (`docs/plans/2026-11-29-tuple-as-value.md`), but it has a norm.
-          const isCollectionComponent = (el: Expression): boolean =>
-            !isString(el) &&
-            !isCharacter(el) &&
-            (el.isCollection || tupleComponents(el) !== undefined);
-          // An ABSENT component — the `Missing` symbol — is not a wrong
-          // kind, and the norm is `Missing`, as `Sum`, `Max` and `Mean`
-          // answer for a list that holds one. The wrong-kind error still wins when the vector holds
-          // both.
-          let hasAbsent = false;
-          for (const el of elements) {
-            if (isCollectionComponent(el)) continue;
-            if (isAbsentSymbol(el)) {
-              hasAbsent = true;
-              continue;
-            }
-            if (admissionOf(el, 'number') === 'refute')
-              return ce.typeError('number', el.type, el);
-          }
-          if (hasAbsent) return ce.Missing;
-
-          // The broadcasting components zip element by element, so they must
-          // have one length, as the operands of `Add` and `Hypot` must: a
-          // different length is the `incompatible-dimensions` error. This
-          // test comes before the empty-component test below, because an
-          // EMPTY component against a non-empty one (`‖([1, 2, 3], [])‖`) is
-          // a mismatch too (3 vs 0), not a broadcast over zero points. It
-          // also comes before the folds, so that every order gives the same
-          // error: the L∞ branch below does not zip its components, and it
-          // left a mismatch inert.
-          const mismatch = broadcastLengthMismatch(ce, elements);
-          if (mismatch !== undefined) return mismatch;
-
-          // A broadcasting component that is EMPTY zips zero points, so the
-          // norm is the empty list — one norm per point, of no points — the
-          // answer an empty LIST of points gets below. Decided before the
-          // folds: `Abs([])` evaluates to `Nothing`, which is not a
-          // component norm, and `‖([], 3)‖` answered `√(1 + 9)`, the norm of
-          // a different point. A TUPLE
-          // component is a nested point, atomic, never a broadcast source:
-          // an empty one has norm 0 and takes the folds below.
-          for (const el of elements)
-            if (
-              el.isCollection &&
-              el.isFiniteCollection === true &&
-              el.count === 0
-            )
-              return ce.function('List', []);
-
-          // An infinite component makes the norm `+∞` for each of those orders
-          // (each of `Σ|xᵢ|`, `√(Σ|xᵢ|²)`, `(Σ|xᵢ|^p)^(1/p)` and `max |xᵢ|` is
-          // infinite as soon as one term is), so the test comes before any
-          // folding.
-          if (hasInfiniteMagnitudeComponent(elements))
-            return ce.PositiveInfinity;
-
-          if (normType === 1) {
-            // L1 norm: sum of absolute values (one n-ary `add()` — an
-            // incremental accumulator is quadratic in the element count)
-            const sum = addAll(
-              elements.map((el) => ce.expr(['Abs', el]).evaluate())
-            );
-            // Honor `.N()`: the exact form only under plain evaluate().
-            return sum.evaluate({ numericApproximation });
-          }
-
-          if (normType === 2) {
-            // L2 norm: sqrt of sum of squares
-            // Each square is a `Power`, not the product `absEl.mul(absEl)`:
-            // the product method distributes (`(π − 1)²` became
-            // `1 − 2π + π²`), and the square root of a sum of terms cannot
-            // take the square out, so `‖[1 − π]‖` was `√(1 − 2π + π²)`
-            // rather than `π − 1`.
-            //
-            // At machine precision, a square of a very small or very large
-            // component is below the normal doubles or overflows, so such a
-            // vector is scaled by a power of 2 first (`machineScaledNorm`).
-            // Every other vector keeps the computation below.
-            const scaled = machineScaledNorm(
-              ce,
-              elements,
-              2,
-              numericApproximation
-            );
-            if (scaled !== undefined) return scaled;
-            const sumSq = addAll(
-              elements.map((el) => {
-                const absEl = ce.expr(['Abs', el]).evaluate();
-                return ce.function('Power', [absEl, ce.number(2)]).evaluate();
-              })
-            );
-            // Honor `.N()`: `Norm((1,1)).N()` must numericize to 1.414…,
-            // not stay the exact √2 (the exactness contract).
-            return ce.expr(['Sqrt', sumSq]).evaluate({ numericApproximation });
-          }
-
-          if (normType === 'infinity') {
-            // L∞ norm: the largest magnitude.
-            //
-            // A point with a broadcasting component is one point per element
-            // of its list components: `([1, -5], 3)` is the points `(1, 3)`
-            // and `(-5, 3)`. Its norm is one maximum per point, so the
-            // components are zipped and each point takes this norm. The
-            // other orders get the same result from their folds, which zip
-            // the lists. The maximum does not zip, so this branch zips
-            // first. The lengths agree here, and an empty component has
-            // returned `[]`, both tested above. A nested TUPLE component is
-            // one coordinate of each point, not a source. A source whose
-            // elements cannot be read one by one (a length that is not
-            // known, or more than `MAX_POINT_LIST_NORM` elements) leaves the
-            // norm undecided.
-            const isSource = (el: Expression): boolean =>
-              isCollectionComponent(el) && !isTuple(el);
-            if (elements.some(isSource)) {
-              const columns: (Expression[] | undefined)[] = [];
-              let count = 0;
-              for (const el of elements) {
-                if (!isSource(el)) {
-                  columns.push(undefined);
-                  continue;
-                }
-                const n =
-                  el.isFiniteCollection === true &&
-                  el.isIndexedCollection === true
-                    ? el.count
-                    : undefined;
-                if (n === undefined || n > MAX_POINT_LIST_NORM)
-                  return undefined;
-                const column = [...el.each()];
-                if (column.length !== n) return undefined;
-                count = n;
-                columns.push(column);
-              }
-              const norms: Expression[] = [];
-              for (let i = 0; i < count; i++) {
-                const n = vectorNorm(
-                  elements.map((el, j) => {
-                    const column = columns[j];
-                    return column === undefined ? el : column[i];
-                  })
-                );
-                if (n === undefined) return undefined;
-                if (isFunction(n, 'Error')) return n;
-                norms.push(n);
-              }
-              return ce.function('List', norms);
-            }
-
-            // A NaN magnitude makes the norm NaN, the answer the matrix
-            // branches below give. A magnitude with no numeric value (`|x|`
-            // for an unassigned `x`) leaves the norm undecided, and so does
-            // a magnitude that is still a collection.
-            const magnitudes = elements.map((el) =>
-              ce.expr(['Abs', el]).evaluate()
-            );
-            if (magnitudes.some((m) => m.isCollection)) return undefined;
-            if (magnitudes.some((m) => isNumber(m) && m.isNaN === true))
-              return ce.NaN;
-            // The magnitudes are ordered by `exactOrder`, the order of `Max`:
-            // a constant such as `π` or `π − 1` takes part, and `10^20 + 1`
-            // is larger than `10^20`, which a machine comparison cannot
-            // see. When two magnitudes cannot be ordered, the norm is
-            // undecided.
-            let maxVal: Expression = ce.Zero;
-            for (const m of magnitudes) {
-              if (!isNumber(m) && !m.isConstant) return undefined;
-              const order = exactOrder(m, maxVal);
-              if (order === undefined) return undefined;
-              if (order > 0) maxVal = m;
-            }
-            return numericApproximation ? maxVal.N() : maxVal;
-          }
-
-          // General Lp norm: (Σ|xi|^p)^(1/p)
-          if (typeof normType === 'number' && normType > 0) {
-            const p = normType;
-            // The p-th powers overflow or are below the normal doubles for
-            // the same reason as the squares above, at other magnitudes
-            // (`pNormIsSafe()`, `numerics/linear-algebra.ts`). This branch
-            // always returns a float (`.N()` below), also for exact
-            // components, so the scaled float applies to them too.
-            const scaled = machineScaledNorm(ce, elements, p, true);
-            if (scaled !== undefined) return scaled;
-            const sumPow = addAll(
-              elements.map((el) => {
-                const absEl = ce.expr(['Abs', el]).evaluate();
-                return ce.expr(['Power', absEl, p]).evaluate();
-              })
-            );
-            // Use Root for integer p values, Power for non-integer
-            // Use .N() to get numeric result for non-perfect roots
-            if (Number.isInteger(p)) {
-              return ce.expr(['Root', sumPow, p]).N();
-            }
-            return ce.expr(['Power', sumPow, ce.expr(['Divide', 1, p])]).N();
-          }
-
-          return undefined;
-        };
-
-        // A point-like Tuple is treated as a rank-1 vector — but only inside
-        // Norm (no general Tuple→vector coercion is introduced elsewhere).
-        if (isFunction(x, 'Tuple')) return vectorNorm(x.ops);
-
-        // A LIST of points that holds absent or restricted points
-        // (`isPointCell`): one norm per cell. An absent point has no norm,
-        // and its cell is `Missing`. A restricted point is
-        // applied `Norm` again, and the conditional-value lift moves its
-        // condition to its norm (`threadsConditionals`). A list whose every
-        // cell has the same condition does not reach this: that condition
-        // was moved out of the application before this handler ran.
-        if (
-          isFunction(x, 'List') &&
-          x.nops <= MAX_POINT_LIST_NORM &&
-          x.ops.some((pt) => !isTuple(pt)) &&
-          x.ops.some((pt) => !isAbsentSymbol(pt) && !isFunction(pt, 'Error')) &&
-          x.ops.every(isPointCell)
-        ) {
-          const norms: Expression[] = [];
-          for (const pt of x.ops) {
-            const failed = failedCellError(pt, true);
-            if (failed !== undefined) {
-              norms.push(failed);
-              continue;
-            }
-            if (isAbsentSymbol(pt)) {
-              norms.push(ce.Missing);
-              continue;
-            }
-            const n = isFunction(pt, 'Tuple')
-              ? vectorNorm(pt.ops)
-              : ce
-                  .function('Norm', [pt, ...ops.slice(1)])
-                  .evaluate({ numericApproximation });
-            if (n === undefined) return undefined;
-            if (isFunction(n, 'Error')) return n;
-            norms.push(n);
-          }
-          return ce.function('List', norms);
-        }
-
-        // A LIST of points: one norm per point, matching the `Abs` broadcast
-        // (`Abs` of a point is its norm) and the compiled route — a list of
-        // points is not a tensor, so this used to stay inert (Tycho item 138).
-        // A list of numeric LISTS is a matrix: it falls through to the
-        // Frobenius/operator norms below.
-        if (isPointListValue(x)) {
-          // A symbolic (valueless) or unbounded operand stays symbolic: the
-          // point-list type alone is not a value to broadcast over.
-          const count = isWalkableFiniteCollection(x) ? x.count : undefined;
-          if (count === undefined || count > MAX_POINT_LIST_NORM)
-            return undefined;
-          const norms: Expression[] = [];
-          for (const pt of x.each()) {
-            if (!isFunction(pt, 'Tuple')) return undefined;
-            const n = failedCellError(pt, true) ?? vectorNorm(pt.ops);
-            if (n === undefined) return undefined;
-            norms.push(n);
-          }
-          return ce.function('List', norms);
-        }
-
-        // The norm of an EMPTY vector is 0, whatever the order: every one of
-        // `Σ|xᵢ|`, `√(Σ|xᵢ|²)`, `(Σ|xᵢ|^p)^(1/p)` and `max |xᵢ|` is the sum
-        // or maximum of no terms. `vectorNorm` says so, but the rank-1
-        // branch below never reaches it for `[]`: an empty list carries no
-        // shape, so `isTensorValue` refuses it and the application stayed
-        // inert on a question it can decide.
+    Norm: withRangeRowsListed(
+      {
+        examples: ['Norm([3, 4])', 'Norm([3, 4], 1)'],
+        description:
+          'Return the norm of a vector, a matrix or a point, or the absolute value of a number.',
+        complexity: 8200,
+        // The operand is a scalar, a numeric tensor (a vector or a matrix), a
+        // POINT (a tuple), or a LIST of points. A string, a boolean or a list
+        // with a non-numeric element has no norm, so it is an
+        // `incompatible-type` error at boxing rather than an inert
+        // application. The scalar arm is the whole of `number` — not
+        // `complex | infinity` — because the NaN policy below is `handle`:
+        // `NaN` rides in on the carrier and the handler answers `|NaN| = NaN`,
+        // the same arrangement `IsPrime` and `Hypot` use.
         //
-        // An empty LIST OF POINTS is different: its norm is one norm per
-        // point, of no points, so the empty list `[]`. `PointList(L, M)` with
-        // an empty `M` zips to the shortest component and evaluates to `[]`,
-        // which is the same value as an empty vector. Thus the test reads the
-        // operand BEFORE evaluation (`expression.ops`), with the same
-        // predicates the `type` handler above uses, so that the value and the
-        // type (`list<number>`) agree. These predicates include the test for
-        // a collection of points whose rank the type does not fix
-        // (`tensor<tuple<number, number>>`), which the type handler also
-        // types `list<number>`. When the operands of `expression` do
-        // not match the evaluated operands one for one, there is no such
-        // information and the empty vector reading applies.
-        if (x.isFiniteCollection === true && x.count === 0) {
-          const raw =
-            isFunction(expression) && expression.nops === ops.length
-              ? expression.ops[0]
-              : undefined;
-          if (raw !== undefined) {
-            const d = describe(raw);
-            if (
-              !isTupleOperand(d, ce) &&
-              (isPointListOperand(d, ce) || isNestedPointCollectionType(d.type))
-            )
-              return ce.function('List', []);
-          }
-          return ce.Zero;
-        }
-
-        // A matrix with a zero extent (`[[], []]`, typed
-        // `matrix<never^(2x0)>`) has no cell, and the tensor kernels decline
-        // it (`isTensorValue`). Every norm order that this handler computes
-        // is then the sum or the maximum of no terms, 0, as for `[]`.
-        const zeroShape = tensorShape(x);
-        if (
-          zeroShape !== null &&
-          zeroShape.length >= 2 &&
-          zeroShape.includes(0) &&
-          (normType === 'infinity' ||
-            (typeof normType === 'number' && normType > 0))
-        )
-          return ce.Zero;
-
-        // A finite collection that is not a tensor — a lazy `Map`, which is
-        // what a broadcast over more than a hundred elements answers, or a
-        // `Range` — is read element by element, as `Sum`, `Max` and `Mean`
-        // read it. Without this the answer depended on the size of the list:
-        // `Norm(Sin(L))` was a number for fifty elements and stayed
-        // unevaluated for a thousand. A flat collection of scalars is read as
-        // a vector. A collection whose elements are all collections is read
-        // as a matrix when they are rows that make one (a lazy `Map` over the
-        // rows of a matrix), as the eager broadcast of a short list gives a
-        // matrix.
-        if (!isTensorValue(x) && x.isFiniteCollection === true) {
-          if (x.count === undefined || x.count > MAX_LAZY_NORM_ELEMENTS)
-            return undefined;
-          const elements: Expression[] = [];
-          for (const el of x.each()) elements.push(el);
-          // A collection that declines to enumerate its elements
-          // (`Linspace(a, 1, 3)` for an unassigned `a`) yields fewer
-          // elements than its count. The norm is then undecided, not the
-          // norm of the elements read so far: an empty vector has the
-          // norm 0.
-          if (elements.length !== x.count) return undefined;
-          // Text is a collection of characters but a scalar CELL here, so a
-          // list that holds it is still a vector, and `vectorNorm` reports
-          // the wrong kind: `‖[3, "a", Missing]‖` is an `incompatible-type`
-          // error, not an inert application.
-          const isScalarCell = (el: Expression) =>
-            isString(el) || isCharacter(el) || !el.isCollection;
-          if (elements.every(isScalarCell)) return vectorNorm(elements);
-          if (!elements.every((el) => el.isCollection)) return undefined;
-          const matrix = ce.function(
-            'List',
-            elements.map((el) => el.evaluate())
-          );
-          if (!isTensorValue(matrix)) {
-            // A matrix with an ABSENT cell — the `Missing` symbol — has the
-            // norm `Missing`, as a vector with one has (see
-            // `vectorNorm` above). A `Missing` cell types its row
-            // `list<integer | missing>`, which is not a tensor type, so the
-            // matrix branch below never sees such a matrix. The same checks
-            // as that branch and as `vectorNorm` still apply first: the rows
-            // must make a matrix (lists of one length, with no collection
-            // cell other than text), the order must be one of the matrix
-            // norms, and a cell that is provably not a number — text
-            // included — is an `incompatible-type` error.
-            if (!isFunction(matrix)) return undefined;
-            const first = matrix.ops[0];
-            if (!isFunction(first, 'List')) return undefined;
-            const width = first.nops;
-            const cells: Expression[] = [];
-            for (const row of matrix.ops) {
-              if (
-                !isFunction(row, 'List') ||
-                row.nops !== width ||
-                !row.ops.every(isScalarCell)
-              )
-                return undefined;
-              cells.push(...row.ops);
-            }
-            if (!cells.some((cell) => isAbsentSymbol(cell))) return undefined;
-            if (normType !== 1 && normType !== 2 && normType !== 'infinity')
-              return undefined;
-            for (const cell of cells)
-              if (
-                !isAbsentSymbol(cell) &&
-                admissionOf(cell, 'number') === 'refute'
-              )
-                return ce.typeError('number', cell.type, cell);
-            return ce.Missing;
-          }
-          return ce
-            .function('Norm', [matrix, ...ops.slice(1)])
-            .evaluate({ numericApproximation });
-        }
-
-        if (!isTensorValue(x)) return undefined;
-        const xTensor = packTensor(ce, x);
-        if (!xTensor) return undefined;
-
-        const shape = x.shape;
-
-        // Vector norm (rank 1)
-        if (shape.length === 1) {
-          const elements: Expression[] = [];
-          const n = shape[0];
-          for (let i = 0; i < n; i++) {
-            const val = xTensor.at(i + 1);
-            elements.push(
-              val !== undefined
-                ? tensorCellExpression(ce, val, xTensor.holdsFloat)
-                : ce.Zero
+        // The result is `real | +oo | nan`, the `Hypot` spelling: `+oo` is the
+        // only infinite value a norm takes (a norm is non-negative), and the
+        // `nan` arm is the codomain vocabulary the `handle` policy needs. The
+        // order is a positive real, `+oo`, or one of the strings
+        // `"Frobenius"` / `"Infinity"`; `requires` below decides that for a
+        // literal. Ruling recorded in the linear-algebra scalars record of
+        // `docs/plans/2026-08-30-error-model-implementation.md`.
+        signature:
+          '(number | tensor | tuple | list<tuple>, real | +oo | string?) -> real | +oo | nan',
+        parameters: [
+          {
+            description:
+              'The vector, matrix, point or number to measure; a list of points gives the norm of each point.',
+            sample: '[3, 4]',
+          },
+          {
+            description:
+              'The order p, by default 2 for a vector and `"Frobenius"` for a matrix: a positive real or `+oo` for a vector; 1, 2, `+oo` (or `"Infinity"`) or `"Frobenius"` for a matrix, and another order leaves a matrix norm unevaluated.',
+            sample: '1',
+          },
+        ],
+        // Explicit, because the derived policy for a carrier that ADMITS
+        // `nan` is `inert`, and the order slot must reject: a NaN order is an
+        // administrative slot with no meaning, so it is an `Error` at boxing,
+        // while a NaN operand is an ordinary numeric argument the handler
+        // answers for.
+        nanBehavior: ['handle', 'reject'],
+        // An ABSENT operand — the `Missing` symbol, such as the
+        // value of a restricted point `P{c}` whose condition is false — has no
+        // norm, and the answer is `Missing`, as it is for `Abs`: an operator
+        // over `Missing` gives `Missing`. Declared explicitly because the signature
+        // is not all-numeric (a tensor, a tuple), so the derived policy would
+        // be `pass-through`, which refused `Norm(Missing)` at boxing with an
+        // `incompatible-type` error. Only the operand slot strips `missing`:
+        // an absent ORDER is still refused.
+        missingBehavior: 'propagate',
+        missingStrip: [0],
+        // A restricted operand `P {c}` whose condition is not decided moves
+        // out of the application: `Norm((3, 4) {0 < t})` is `5 {0 < t}`
+        // (`threadsConditionals`, see `types-definitions.ts`). The order does
+        // not thread, as it does not strip `missing`.
+        threadsConditionals: [0],
+        requires: ([, p]) => {
+          // Decided for an IN-CARRIER literal only. An off-carrier order (a
+          // complex number, `-oo`, `~oo`) is refused by the carrier itself,
+          // and the dispatch conformance re-test answers that AFTER this
+          // gate — a `false` here would replace the `incompatible-type`
+          // error with the generic precondition message. A symbol or an
+          // absent order is undecidable and falls through to the handler.
+          if (p === undefined) return undefined;
+          if (isString(p))
+            return p.string === 'Frobenius' || p.string === 'Infinity';
+          if (isNumber(p) && p.type.matches('real | +oo'))
+            return (p.re ?? 0) > 0;
+          return undefined;
+        },
+        // A point with a broadcasting collection component zips into one norm
+        // per element — the honest type is then `list<number>` (Tycho item 74).
+        // `isTuple` is type-based so tuple-typed symbols route too. A LIST of
+        // points broadcasts to one norm per point (Tycho item 138).
+        //
+        // Otherwise the norm is the real scalar `euclideanNormType` describes,
+        // read off the elements a literal vector exposes. Where there is
+        // nothing to read — a symbol, or a matrix, whose elements are rows —
+        // `euclideanNormType` answers the wide `number`; this handler DECLINES
+        // there instead, so the declared `real | +oo | nan` applies. A handler
+        // answer is never widened, so answering `number` would hide the sharp
+        // declared union.
+        type: ([x], { engine }) => {
+          if (x === undefined) return undefined;
+          // An operand typed `error` evaluates to an error, and so does its
+          // norm (`hasErrorTypedOperand`).
+          if (hasErrorTypedOperand([x]))
+            return BoxedType.forResult('error', engine._typeResolver);
+          if (isTupleOperand(x, engine))
+            return BoxedType.forResult(
+              declineWideNormType(pointNormTypeOf(x, engine)),
+              engine._typeResolver
             );
+          // A `broadcastable<P>` of points is one point or a list of points:
+          // its norm is one number or one number per point. Typed
+          // `list<number>` alone, the norm of one point did not match its
+          // type. (A tensor of points of rank 2 or more is refused at
+          // evaluation, with an error.)
+          if (isPointListOperand(x, engine))
+            return BoxedType.forResult(
+              isBroadcastablePointType(x.type)
+                ? parseType('number | list<number>')
+                : { kind: 'list', elements: 'number' },
+              engine._typeResolver
+            );
+          // A collection of points whose rank the type does not fix at 1
+          // (`tensor<tuple<number, number>>`): a value of rank 1 has one norm
+          // per point, and a deeper value is refused at evaluation. Without
+          // this arm the declared `real | +oo | nan` stood, which the list of
+          // norms does not match.
+          if (isNestedPointCollectionType(x.type))
+            return BoxedType.forResult(
+              { kind: 'list', elements: 'number' },
+              engine._typeResolver
+            );
+          if (x.structureOf?.()?.kind === 'list-literal')
+            return BoxedType.forResult(
+              declineWideNormType(
+                euclideanNormTypeOf(operandOperands(x) ?? [])
+              ),
+              engine._typeResolver
+            );
+          return undefined;
+        },
+        evaluate: (
+          ops,
+          { engine: ce, numericApproximation, expression }
+        ): Expression | undefined => {
+          // A `Range` row is a row of its integers (`listedLazyRows`).
+          const source = operandOfOneWalk(ops[0]);
+          const x = source && listedLazyRows(ce, source);
+          if (x === undefined) return undefined;
+          const normTypeExpr = ops.length > 1 ? ops[1] : undefined;
+
+          // Determine norm type. This runs BEFORE the scalar and empty-vector
+          // shortcuts below, because those answer without consulting the order
+          // at all: `‖5‖_p` used to be 5 and `‖[]‖_p` used to be 0 whatever
+          // `p` turned out to be, so an order that the operator has no value
+          // for — an unassigned symbol — was silently discarded, and a later
+          // `p = -1` never reached `Norm`'s precondition.
+          let normType: number | string = 2; // Default to L2/Frobenius
+          // Whether the order is an explicit NUMERIC 2. On a matrix that is the
+          // spectral norm, while the default and `"Frobenius"` are the
+          // Frobenius norm. On a vector the two readings are the same norm.
+          let explicitOrderTwo = false;
+          if (normTypeExpr) {
+            const normStr = isString(normTypeExpr)
+              ? normTypeExpr.string
+              : undefined;
+            const normSym = isSymbol(normTypeExpr)
+              ? normTypeExpr.symbol
+              : undefined;
+            let order: number | string | undefined = undefined;
+            if (
+              normStr === 'Infinity' ||
+              normSym === 'Infinity' ||
+              normTypeExpr.re === Infinity
+            ) {
+              order = 'infinity';
+            } else if (normStr === 'Frobenius') {
+              // The Frobenius norm IS the entry-wise L2 norm — `√(Σ|xᵢ|²)` at
+              // any rank — so it is the order `2` at every branch below, and
+              // naming it separately only made the vector branch treat it as
+              // an order it does not compute: `‖(3, 4)‖_Frobenius` stayed
+              // inert where `‖(3, 4)‖₂` is 5.
+              order = 2;
+            } else if (normTypeExpr.re !== undefined) {
+              order = normTypeExpr.re;
+            }
+            // An explicit order this handler cannot read — an unassigned
+            // symbol, an expression with no numeric value, a string other than
+            // the two named above — leaves the whole application inert, and so
+            // does an order outside the p-norms (`p > 0`) and the L∞ maximum.
+            // A non-positive LITERAL order is refused earlier still, by the
+            // `requires` precondition above.
+            if (
+              order === undefined ||
+              (typeof order === 'number' && !(order > 0))
+            )
+              return undefined;
+            normType = order;
+            explicitOrderTwo = order === 2 && normStr !== 'Frobenius';
           }
-          return vectorNorm(elements);
-        }
 
-        // Matrix norm (rank 2)
-        if (shape.length === 2) {
-          const [m, n] = shape;
+          // Scalar: |x| (absolute value)
+          if (x.isNumber) {
+            return ce.expr(['Abs', x]).evaluate({ numericApproximation });
+          }
 
-          // A matrix norm order this handler does not compute — anything but
-          // the Frobenius norm (the default, and `"Frobenius"`), the spectral
-          // norm (`p = 2`), the max column sum
-          // (`p = 1`) and the max row sum (`p = ∞`) — has no value, whatever
-          // the entries are, so the order is decided first: otherwise
-          // `Norm([[+oo]], 3)` would answer `+oo` where `Norm([[1]], 3)` stays
-          // inert, and the data would be what makes an unsupported order
-          // supported.
-          if (normType !== 1 && normType !== 2 && normType !== 'infinity')
+          // Compute a rank-1 (vector) norm from a list of element expressions.
+          // Shared by the tensor rank-1 branch and the Tuple branch.
+          const vectorNorm = (
+            elements: readonly Expression[]
+          ): Expression | undefined => {
+            // The norm of an empty vector is 0 for every norm type.
+            if (elements.length === 0) return ce.Zero;
+
+            // A norm order this handler does not compute has no value, whatever
+            // the elements are, so the order is decided BEFORE the infinity
+            // dominance below: otherwise `Norm([+oo], 0)` would answer `+oo`
+            // where `Norm([1], 0)` stays inert, and the data would be what makes
+            // an unsupported order supported. The orders below are the p-norms
+            // for `p > 0` and the L∞ maximum; every other one reaches the
+            // `undefined` at the end of this function, which is what returns
+            // early here.
+            const supportedOrder =
+              normType === 'infinity' ||
+              (typeof normType === 'number' && normType > 0);
+            if (!supportedOrder) return undefined;
+
+            // Every branch below reads each component as a number: it takes
+            // the component's `Abs` and then either folds it or compares it.
+            // A component that is provably NOT a number — a string, a boolean
+            // — therefore has no norm at all, and the answer is the
+            // `incompatible-type` error rather than an inert application. The
+            // test covers every order, because the L∞ branch below could not
+            // see such a component at all: `Abs` of a string has `re = NaN`,
+            // every comparison with NaN is false, and the component was
+            // silently DROPPED — `‖("a", 3)‖_∞` answered 3.
+            //
+            // A COLLECTION component is exempt: it is the broadcast case,
+            // where `‖([1, 2], 3)‖` is one norm per element (Tycho item 74),
+            // and the folds below zip it. Text has to be tested before that
+            // exemption, because a string IS a collection — of characters —
+            // and would otherwise slip through it.
+            // A collection component other than text (a string is a
+            // collection of characters, and has no norm).
+            // A tuple component is a nested point: it is not a collection
+            // (`docs/plans/2026-11-29-tuple-as-value.md`), but it has a norm.
+            const isCollectionComponent = (el: Expression): boolean =>
+              !isString(el) &&
+              !isCharacter(el) &&
+              (el.isCollection || tupleComponents(el) !== undefined);
+            // An ABSENT component — the `Missing` symbol — is not a wrong
+            // kind, and the norm is `Missing`, as `Sum`, `Max` and `Mean`
+            // answer for a list that holds one. The wrong-kind error still wins when the vector holds
+            // both.
+            let hasAbsent = false;
+            for (const el of elements) {
+              if (isCollectionComponent(el)) continue;
+              if (isAbsentSymbol(el)) {
+                hasAbsent = true;
+                continue;
+              }
+              if (admissionOf(el, 'number') === 'refute')
+                return ce.typeError('number', el.type, el);
+            }
+            if (hasAbsent) return ce.Missing;
+
+            // The broadcasting components zip element by element, so they must
+            // have one length, as the operands of `Add` and `Hypot` must: a
+            // different length is the `incompatible-dimensions` error. This
+            // test comes before the empty-component test below, because an
+            // EMPTY component against a non-empty one (`‖([1, 2, 3], [])‖`) is
+            // a mismatch too (3 vs 0), not a broadcast over zero points. It
+            // also comes before the folds, so that every order gives the same
+            // error: the L∞ branch below does not zip its components, and it
+            // left a mismatch inert.
+            const mismatch = broadcastLengthMismatch(ce, elements);
+            if (mismatch !== undefined) return mismatch;
+
+            // A broadcasting component that is EMPTY zips zero points, so the
+            // norm is the empty list — one norm per point, of no points — the
+            // answer an empty LIST of points gets below. Decided before the
+            // folds: `Abs([])` evaluates to `Nothing`, which is not a
+            // component norm, and `‖([], 3)‖` answered `√(1 + 9)`, the norm of
+            // a different point. A TUPLE
+            // component is a nested point, atomic, never a broadcast source:
+            // an empty one has norm 0 and takes the folds below.
+            for (const el of elements)
+              if (
+                el.isCollection &&
+                el.isFiniteCollection === true &&
+                el.count === 0
+              )
+                return ce.function('List', []);
+
+            // An infinite component makes the norm `+∞` for each of those orders
+            // (each of `Σ|xᵢ|`, `√(Σ|xᵢ|²)`, `(Σ|xᵢ|^p)^(1/p)` and `max |xᵢ|` is
+            // infinite as soon as one term is), so the test comes before any
+            // folding.
+            if (hasInfiniteMagnitudeComponent(elements))
+              return ce.PositiveInfinity;
+
+            if (normType === 1) {
+              // L1 norm: sum of absolute values (one n-ary `add()` — an
+              // incremental accumulator is quadratic in the element count)
+              const sum = addAll(
+                elements.map((el) => ce.expr(['Abs', el]).evaluate())
+              );
+              // Honor `.N()`: the exact form only under plain evaluate().
+              return sum.evaluate({ numericApproximation });
+            }
+
+            if (normType === 2) {
+              // L2 norm: sqrt of sum of squares
+              // Each square is a `Power`, not the product `absEl.mul(absEl)`:
+              // the product method distributes (`(π − 1)²` became
+              // `1 − 2π + π²`), and the square root of a sum of terms cannot
+              // take the square out, so `‖[1 − π]‖` was `√(1 − 2π + π²)`
+              // rather than `π − 1`.
+              //
+              // At machine precision, a square of a very small or very large
+              // component is below the normal doubles or overflows, so such a
+              // vector is scaled by a power of 2 first (`machineScaledNorm`).
+              // Every other vector keeps the computation below.
+              const scaled = machineScaledNorm(
+                ce,
+                elements,
+                2,
+                numericApproximation
+              );
+              if (scaled !== undefined) return scaled;
+              const sumSq = addAll(
+                elements.map((el) => {
+                  const absEl = ce.expr(['Abs', el]).evaluate();
+                  return ce.function('Power', [absEl, ce.number(2)]).evaluate();
+                })
+              );
+              // Honor `.N()`: `Norm((1,1)).N()` must numericize to 1.414…,
+              // not stay the exact √2 (the exactness contract).
+              return ce
+                .expr(['Sqrt', sumSq])
+                .evaluate({ numericApproximation });
+            }
+
+            if (normType === 'infinity') {
+              // L∞ norm: the largest magnitude.
+              //
+              // A point with a broadcasting component is one point per element
+              // of its list components: `([1, -5], 3)` is the points `(1, 3)`
+              // and `(-5, 3)`. Its norm is one maximum per point, so the
+              // components are zipped and each point takes this norm. The
+              // other orders get the same result from their folds, which zip
+              // the lists. The maximum does not zip, so this branch zips
+              // first. The lengths agree here, and an empty component has
+              // returned `[]`, both tested above. A nested TUPLE component is
+              // one coordinate of each point, not a source. A source whose
+              // elements cannot be read one by one (a length that is not
+              // known, or more than `MAX_POINT_LIST_NORM` elements) leaves the
+              // norm undecided.
+              const isSource = (el: Expression): boolean =>
+                isCollectionComponent(el) && !isTuple(el);
+              if (elements.some(isSource)) {
+                const columns: (Expression[] | undefined)[] = [];
+                let count = 0;
+                for (const el of elements) {
+                  if (!isSource(el)) {
+                    columns.push(undefined);
+                    continue;
+                  }
+                  const n =
+                    el.isFiniteCollection === true &&
+                    el.isIndexedCollection === true
+                      ? el.count
+                      : undefined;
+                  if (n === undefined || n > MAX_POINT_LIST_NORM)
+                    return undefined;
+                  const column = [...el.each()];
+                  if (column.length !== n) return undefined;
+                  count = n;
+                  columns.push(column);
+                }
+                const norms: Expression[] = [];
+                for (let i = 0; i < count; i++) {
+                  const n = vectorNorm(
+                    elements.map((el, j) => {
+                      const column = columns[j];
+                      return column === undefined ? el : column[i];
+                    })
+                  );
+                  if (n === undefined) return undefined;
+                  if (isFunction(n, 'Error')) return n;
+                  norms.push(n);
+                }
+                return ce.function('List', norms);
+              }
+
+              // A NaN magnitude makes the norm NaN, the answer the matrix
+              // branches below give. A magnitude with no numeric value (`|x|`
+              // for an unassigned `x`) leaves the norm undecided, and so does
+              // a magnitude that is still a collection.
+              const magnitudes = elements.map((el) =>
+                ce.expr(['Abs', el]).evaluate()
+              );
+              if (magnitudes.some((m) => m.isCollection)) return undefined;
+              if (magnitudes.some((m) => isNumber(m) && m.isNaN === true))
+                return ce.NaN;
+              // The magnitudes are ordered by `exactOrder`, the order of `Max`:
+              // a constant such as `π` or `π − 1` takes part, and `10^20 + 1`
+              // is larger than `10^20`, which a machine comparison cannot
+              // see. When two magnitudes cannot be ordered, the norm is
+              // undecided.
+              let maxVal: Expression = ce.Zero;
+              for (const m of magnitudes) {
+                if (!isNumber(m) && !m.isConstant) return undefined;
+                const order = exactOrder(m, maxVal);
+                if (order === undefined) return undefined;
+                if (order > 0) maxVal = m;
+              }
+              return numericApproximation ? maxVal.N() : maxVal;
+            }
+
+            // General Lp norm: (Σ|xi|^p)^(1/p)
+            if (typeof normType === 'number' && normType > 0) {
+              const p = normType;
+              // The p-th powers overflow or are below the normal doubles for
+              // the same reason as the squares above, at other magnitudes
+              // (`pNormIsSafe()`, `numerics/linear-algebra.ts`). This branch
+              // always returns a float (`.N()` below), also for exact
+              // components, so the scaled float applies to them too.
+              const scaled = machineScaledNorm(ce, elements, p, true);
+              if (scaled !== undefined) return scaled;
+              const sumPow = addAll(
+                elements.map((el) => {
+                  const absEl = ce.expr(['Abs', el]).evaluate();
+                  return ce.expr(['Power', absEl, p]).evaluate();
+                })
+              );
+              // Use Root for integer p values, Power for non-integer
+              // Use .N() to get numeric result for non-perfect roots
+              if (Number.isInteger(p)) {
+                return ce.expr(['Root', sumPow, p]).N();
+              }
+              return ce.expr(['Power', sumPow, ce.expr(['Divide', 1, p])]).N();
+            }
+
             return undefined;
+          };
 
-          // The entries, row-major: `entries[i * n + j]` is the entry at row
-          // `i`, column `j`. They are read once here because all three norms
-          // below walk the whole matrix, and reading a cell through the tensor
-          // re-wraps it.
-          const entries: Expression[] = [];
-          for (let i = 0; i < m; i++)
-            for (let j = 0; j < n; j++) {
-              const val = xTensor.at(i + 1, j + 1);
-              entries.push(
+          // A point-like Tuple is treated as a rank-1 vector — but only inside
+          // Norm (no general Tuple→vector coercion is introduced elsewhere).
+          if (isFunction(x, 'Tuple')) return vectorNorm(x.ops);
+
+          // A LIST of points that holds absent or restricted points
+          // (`isPointCell`): one norm per cell. An absent point has no norm,
+          // and its cell is `Missing`. A restricted point is
+          // applied `Norm` again, and the conditional-value lift moves its
+          // condition to its norm (`threadsConditionals`). A list whose every
+          // cell has the same condition does not reach this: that condition
+          // was moved out of the application before this handler ran.
+          if (
+            isFunction(x, 'List') &&
+            x.nops <= MAX_POINT_LIST_NORM &&
+            x.ops.some((pt) => !isTuple(pt)) &&
+            x.ops.some(
+              (pt) => !isAbsentSymbol(pt) && !isFunction(pt, 'Error')
+            ) &&
+            x.ops.every(isPointCell)
+          ) {
+            const norms: Expression[] = [];
+            for (const pt of x.ops) {
+              const failed = failedCellError(pt, true);
+              if (failed !== undefined) {
+                norms.push(failed);
+                continue;
+              }
+              if (isAbsentSymbol(pt)) {
+                norms.push(ce.Missing);
+                continue;
+              }
+              const n = isFunction(pt, 'Tuple')
+                ? vectorNorm(pt.ops)
+                : ce
+                    .function('Norm', [pt, ...ops.slice(1)])
+                    .evaluate({ numericApproximation });
+              if (n === undefined) return undefined;
+              if (isFunction(n, 'Error')) return n;
+              norms.push(n);
+            }
+            return ce.function('List', norms);
+          }
+
+          // A LIST of points: one norm per point, matching the `Abs` broadcast
+          // (`Abs` of a point is its norm) and the compiled route — a list of
+          // points is not a tensor, so this used to stay inert (Tycho item 138).
+          // A list of numeric LISTS is a matrix: it falls through to the
+          // Frobenius/operator norms below.
+          if (isPointListValue(x)) {
+            // A symbolic (valueless) or unbounded operand stays symbolic: the
+            // point-list type alone is not a value to broadcast over.
+            const count = isWalkableFiniteCollection(x) ? x.count : undefined;
+            if (count === undefined || count > MAX_POINT_LIST_NORM)
+              return undefined;
+            const norms: Expression[] = [];
+            for (const pt of x.each()) {
+              if (!isFunction(pt, 'Tuple')) return undefined;
+              const n = failedCellError(pt, true) ?? vectorNorm(pt.ops);
+              if (n === undefined) return undefined;
+              norms.push(n);
+            }
+            return ce.function('List', norms);
+          }
+
+          // The norm of an EMPTY vector is 0, whatever the order: every one of
+          // `Σ|xᵢ|`, `√(Σ|xᵢ|²)`, `(Σ|xᵢ|^p)^(1/p)` and `max |xᵢ|` is the sum
+          // or maximum of no terms. `vectorNorm` says so, but the rank-1
+          // branch below never reaches it for `[]`: an empty list carries no
+          // shape, so `isTensorValue` refuses it and the application stayed
+          // inert on a question it can decide.
+          //
+          // An empty LIST OF POINTS is different: its norm is one norm per
+          // point, of no points, so the empty list `[]`. `PointList(L, M)` with
+          // an empty `M` zips to the shortest component and evaluates to `[]`,
+          // which is the same value as an empty vector. Thus the test reads the
+          // operand BEFORE evaluation (`expression.ops`), with the same
+          // predicates the `type` handler above uses, so that the value and the
+          // type (`list<number>`) agree. These predicates include the test for
+          // a collection of points whose rank the type does not fix
+          // (`tensor<tuple<number, number>>`), which the type handler also
+          // types `list<number>`. When the operands of `expression` do
+          // not match the evaluated operands one for one, there is no such
+          // information and the empty vector reading applies.
+          if (x.isFiniteCollection === true && x.count === 0) {
+            const raw =
+              isFunction(expression) && expression.nops === ops.length
+                ? expression.ops[0]
+                : undefined;
+            if (raw !== undefined) {
+              const d = describe(raw);
+              if (
+                !isTupleOperand(d, ce) &&
+                (isPointListOperand(d, ce) ||
+                  isNestedPointCollectionType(d.type))
+              )
+                return ce.function('List', []);
+            }
+            return ce.Zero;
+          }
+
+          // A matrix with a zero extent (`[[], []]`, typed
+          // `matrix<never^(2x0)>`) has no cell, and the tensor kernels decline
+          // it (`isTensorValue`). Every norm order that this handler computes
+          // is then the sum or the maximum of no terms, 0, as for `[]`.
+          const zeroShape = tensorShape(x);
+          if (
+            zeroShape !== null &&
+            zeroShape.length >= 2 &&
+            zeroShape.includes(0) &&
+            (normType === 'infinity' ||
+              (typeof normType === 'number' && normType > 0))
+          )
+            return ce.Zero;
+
+          // A finite collection that is not a tensor — a lazy `Map`, which is
+          // what a broadcast over more than a hundred elements answers, or a
+          // `Range` — is read element by element, as `Sum`, `Max` and `Mean`
+          // read it. Without this the answer depended on the size of the list:
+          // `Norm(Sin(L))` was a number for fifty elements and stayed
+          // unevaluated for a thousand. A flat collection of scalars is read as
+          // a vector. A collection whose elements are all collections is read
+          // as a matrix when they are rows that make one (a lazy `Map` over the
+          // rows of a matrix), as the eager broadcast of a short list gives a
+          // matrix.
+          if (!isTensorValue(x) && x.isFiniteCollection === true) {
+            if (x.count === undefined || x.count > MAX_LAZY_NORM_ELEMENTS)
+              return undefined;
+            const elements: Expression[] = [];
+            for (const el of x.each()) elements.push(el);
+            // A collection that declines to enumerate its elements
+            // (`Linspace(a, 1, 3)` for an unassigned `a`) yields fewer
+            // elements than its count. The norm is then undecided, not the
+            // norm of the elements read so far: an empty vector has the
+            // norm 0.
+            if (elements.length !== x.count) return undefined;
+            // Text is a collection of characters but a scalar CELL here, so a
+            // list that holds it is still a vector, and `vectorNorm` reports
+            // the wrong kind: `‖[3, "a", Missing]‖` is an `incompatible-type`
+            // error, not an inert application.
+            const isScalarCell = (el: Expression) =>
+              isString(el) || isCharacter(el) || !el.isCollection;
+            if (elements.every(isScalarCell)) return vectorNorm(elements);
+            if (!elements.every((el) => el.isCollection)) return undefined;
+            const matrix = ce.function(
+              'List',
+              elements.map((el) => el.evaluate())
+            );
+            if (!isTensorValue(matrix)) {
+              // A matrix with an ABSENT cell — the `Missing` symbol — has the
+              // norm `Missing`, as a vector with one has (see
+              // `vectorNorm` above). A `Missing` cell types its row
+              // `list<integer | missing>`, which is not a tensor type, so the
+              // matrix branch below never sees such a matrix. The same checks
+              // as that branch and as `vectorNorm` still apply first: the rows
+              // must make a matrix (lists of one length, with no collection
+              // cell other than text), the order must be one of the matrix
+              // norms, and a cell that is provably not a number — text
+              // included — is an `incompatible-type` error.
+              if (!isFunction(matrix)) return undefined;
+              const first = matrix.ops[0];
+              if (!isFunction(first, 'List')) return undefined;
+              const width = first.nops;
+              const cells: Expression[] = [];
+              for (const row of matrix.ops) {
+                if (
+                  !isFunction(row, 'List') ||
+                  row.nops !== width ||
+                  !row.ops.every(isScalarCell)
+                )
+                  return undefined;
+                cells.push(...row.ops);
+              }
+              if (!cells.some((cell) => isAbsentSymbol(cell))) return undefined;
+              if (normType !== 1 && normType !== 2 && normType !== 'infinity')
+                return undefined;
+              for (const cell of cells)
+                if (
+                  !isAbsentSymbol(cell) &&
+                  admissionOf(cell, 'number') === 'refute'
+                )
+                  return ce.typeError('number', cell.type, cell);
+              return ce.Missing;
+            }
+            return ce
+              .function('Norm', [matrix, ...ops.slice(1)])
+              .evaluate({ numericApproximation });
+          }
+
+          if (!isTensorValue(x)) return undefined;
+          const xTensor = packTensor(ce, x);
+          if (!xTensor) return undefined;
+
+          const shape = x.shape;
+
+          // Vector norm (rank 1)
+          if (shape.length === 1) {
+            const elements: Expression[] = [];
+            const n = shape[0];
+            for (let i = 0; i < n; i++) {
+              const val = xTensor.at(i + 1);
+              elements.push(
                 val !== undefined
                   ? tensorCellExpression(ce, val, xTensor.holdsFloat)
                   : ce.Zero
               );
             }
+            return vectorNorm(elements);
+          }
 
-          // Every matrix norm below is dominated by an infinite entry: the
-          // Frobenius sum of squares, a column sum and a row sum are all
-          // infinite as soon as one term is. The scan runs over the WHOLE
-          // matrix, so that the answer does not depend on which column or row
-          // carries the infinity and which carries a NaN — an infinite entry
-          // dominates a NaN entry, the same rule the vector norms follow
-          // above.
-          if (hasInfiniteMagnitudeComponent(entries))
-            return ce.PositiveInfinity;
+          // Matrix norm (rank 2)
+          if (shape.length === 2) {
+            const [m, n] = shape;
 
-          // The spectral norm (`p = 2`): the largest singular value.
-          if (normType === 2 && explicitOrderTwo)
-            return spectralMatrixNorm(
-              ce,
-              entries,
-              m,
-              n,
-              vectorNorm,
-              numericApproximation
-            );
+            // A matrix norm order this handler does not compute — anything but
+            // the Frobenius norm (the default, and `"Frobenius"`), the spectral
+            // norm (`p = 2`), the max column sum
+            // (`p = 1`) and the max row sum (`p = ∞`) — has no value, whatever
+            // the entries are, so the order is decided first: otherwise
+            // `Norm([[+oo]], 3)` would answer `+oo` where `Norm([[1]], 3)` stays
+            // inert, and the data would be what makes an unsupported order
+            // supported.
+            if (normType !== 1 && normType !== 2 && normType !== 'infinity')
+              return undefined;
 
-          // Frobenius norm (default for matrices): √(ΣΣ|aij|²)
+            // The entries, row-major: `entries[i * n + j]` is the entry at row
+            // `i`, column `j`. They are read once here because all three norms
+            // below walk the whole matrix, and reading a cell through the tensor
+            // re-wraps it.
+            const entries: Expression[] = [];
+            for (let i = 0; i < m; i++)
+              for (let j = 0; j < n; j++) {
+                const val = xTensor.at(i + 1, j + 1);
+                entries.push(
+                  val !== undefined
+                    ? tensorCellExpression(ce, val, xTensor.holdsFloat)
+                    : ce.Zero
+                );
+              }
+
+            // Every matrix norm below is dominated by an infinite entry: the
+            // Frobenius sum of squares, a column sum and a row sum are all
+            // infinite as soon as one term is. The scan runs over the WHOLE
+            // matrix, so that the answer does not depend on which column or row
+            // carries the infinity and which carries a NaN — an infinite entry
+            // dominates a NaN entry, the same rule the vector norms follow
+            // above.
+            if (hasInfiniteMagnitudeComponent(entries))
+              return ce.PositiveInfinity;
+
+            // The spectral norm (`p = 2`): the largest singular value.
+            if (normType === 2 && explicitOrderTwo)
+              return spectralMatrixNorm(
+                ce,
+                entries,
+                m,
+                n,
+                vectorNorm,
+                numericApproximation
+              );
+
+            // Frobenius norm (default for matrices): √(ΣΣ|aij|²)
+            if (normType === 2) {
+              // Scaled at machine precision when a square would overflow or
+              // be below the normal doubles, as for a vector above.
+              const scaled = machineScaledNorm(
+                ce,
+                entries,
+                2,
+                numericApproximation
+              );
+              if (scaled !== undefined) return scaled;
+              let sumSq: Expression = ce.Zero;
+              for (const el of entries) {
+                const absEl = ce.expr(['Abs', el]).evaluate();
+                sumSq = sumSq.add(absEl.mul(absEl));
+              }
+              return ce
+                .expr(['Sqrt', sumSq])
+                .evaluate({ numericApproximation });
+            }
+
+            // L1 (max column sum of absolute values) and L∞ (max row sum of
+            // absolute values). Each line is a column (order 1) or a row
+            // (order ∞), given as the indices of its entries in `entries`.
+            const lines: number[][] = [];
+            if (normType === 1)
+              for (let j = 0; j < n; j++)
+                lines.push(Array.from({ length: m }, (_, i) => i * n + j));
+            else
+              for (let i = 0; i < m; i++)
+                lines.push(Array.from({ length: n }, (_, j) => i * n + j));
+            return maxAbsoluteLineSum(ce, entries, lines, numericApproximation);
+          }
+
+          // Higher-rank tensors (rank ≥ 3). The Frobenius norm — the default and
+          // the `"Frobenius"` spelling, and also the order 2 at this rank (the
+          // spectral reading of the order 2 is a matrix norm only) — is the
+          // ENTRY-WISE L2 norm `√(Σ|xᵢ|²)`, and that definition does not
+          // mention the rank: it is the same sum over every cell of the
+          // tensor, read in whatever order. So it is computed here from the
+          // flattened cells. The other orders are operator norms defined
+          // through a matrix acting on vectors; they have no rank-≥3 reading
+          // in this handler and stay inert.
           if (normType === 2) {
-            // Scaled at machine precision when a square would overflow or
-            // be below the normal doubles, as for a vector above.
+            const entries = xTensor
+              .flatten()
+              .map((v) =>
+                v !== undefined
+                  ? tensorCellExpression(ce, v, xTensor.holdsFloat)
+                  : ce.Zero
+              );
+            // An infinite entry dominates the sum of squares, exactly as it
+            // does at rank 1 and rank 2, so the scan runs before any folding.
+            if (hasInfiniteMagnitudeComponent(entries))
+              return ce.PositiveInfinity;
+            // Scaled at machine precision when a square would overflow or be
+            // below the normal doubles, as for a vector and a matrix above.
             const scaled = machineScaledNorm(
               ce,
               entries,
@@ -7313,60 +7403,11 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             return ce.expr(['Sqrt', sumSq]).evaluate({ numericApproximation });
           }
 
-          // L1 (max column sum of absolute values) and L∞ (max row sum of
-          // absolute values). Each line is a column (order 1) or a row
-          // (order ∞), given as the indices of its entries in `entries`.
-          const lines: number[][] = [];
-          if (normType === 1)
-            for (let j = 0; j < n; j++)
-              lines.push(Array.from({ length: m }, (_, i) => i * n + j));
-          else
-            for (let i = 0; i < m; i++)
-              lines.push(Array.from({ length: n }, (_, j) => i * n + j));
-          return maxAbsoluteLineSum(ce, entries, lines, numericApproximation);
-        }
-
-        // Higher-rank tensors (rank ≥ 3). The Frobenius norm — the default and
-        // the `"Frobenius"` spelling, and also the order 2 at this rank (the
-        // spectral reading of the order 2 is a matrix norm only) — is the
-        // ENTRY-WISE L2 norm `√(Σ|xᵢ|²)`, and that definition does not
-        // mention the rank: it is the same sum over every cell of the
-        // tensor, read in whatever order. So it is computed here from the
-        // flattened cells. The other orders are operator norms defined
-        // through a matrix acting on vectors; they have no rank-≥3 reading
-        // in this handler and stay inert.
-        if (normType === 2) {
-          const entries = xTensor
-            .flatten()
-            .map((v) =>
-              v !== undefined
-                ? tensorCellExpression(ce, v, xTensor.holdsFloat)
-                : ce.Zero
-            );
-          // An infinite entry dominates the sum of squares, exactly as it
-          // does at rank 1 and rank 2, so the scan runs before any folding.
-          if (hasInfiniteMagnitudeComponent(entries))
-            return ce.PositiveInfinity;
-          // Scaled at machine precision when a square would overflow or be
-          // below the normal doubles, as for a vector and a matrix above.
-          const scaled = machineScaledNorm(
-            ce,
-            entries,
-            2,
-            numericApproximation
-          );
-          if (scaled !== undefined) return scaled;
-          let sumSq: Expression = ce.Zero;
-          for (const el of entries) {
-            const absEl = ce.expr(['Abs', el]).evaluate();
-            sumSq = sumSq.add(absEl.mul(absEl));
-          }
-          return ce.expr(['Sqrt', sumSq]).evaluate({ numericApproximation });
-        }
-
-        return undefined;
+          return undefined;
+        },
       },
-    }, 'points'),
+      'points'
+    ),
 
     // Compute the eigenvalues of a square matrix
     // For 2×2 matrices: uses characteristic polynomial (symbolic)

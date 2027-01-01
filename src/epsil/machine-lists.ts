@@ -621,8 +621,12 @@ function collections(elements: (value: unknown) => unknown[]) {
       Object.defineProperties(elements(xs).slice(), {
         _array: { value: true },
         _expressionCells: {
-          value: expressionCells ?? (type === undefined && isMutableArray(xs) &&
-            '_expressionCells' in xs && xs._expressionCells),
+          value:
+            expressionCells ??
+            (type === undefined &&
+              isMutableArray(xs) &&
+              '_expressionCells' in xs &&
+              xs._expressionCells),
         },
         _cellType: {
           // A copy of an array of any type keeps the type of its cells.

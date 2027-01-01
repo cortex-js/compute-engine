@@ -2961,8 +2961,11 @@ function walkBudget(ce: ComputeEngine): WalkBudget {
 /** True when `x` is a collection or tuple with a failed part. */
 function holdsFailedCell(x: Expression): boolean {
   // Dictionary equality compares keys and fields in the dictionary handler.
-  return !x.isValid && !isDictionary(x) &&
-    (isFunction(x, 'Tuple') || !isInvalidNonCollection(x));
+  return (
+    !x.isValid &&
+    !isDictionary(x) &&
+    (isFunction(x, 'Tuple') || !isInvalidNonCollection(x))
+  );
 }
 
 /**
@@ -3009,8 +3012,11 @@ function failedCellEquality(
     return ta.length === tb.length && failedElementPairs(ta, tb, budget, error);
   if (ta || tb) {
     const other = ta ? b : a;
-    if ((other.isValid || holdsFailedCell(other)) &&
-        other.type.isDisjointFrom('tuple')) return false;
+    if (
+      (other.isValid || holdsFailedCell(other)) &&
+      other.type.isDisjointFrom('tuple')
+    )
+      return false;
     return error;
   }
   if (!a.isCollection || !b.isCollection) return error;

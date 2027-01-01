@@ -983,7 +983,9 @@ export function matchCaseCaptureNames(expr: Expression): readonly string[] {
 }
 
 /** Captures in a match case, including an empty list for a literal pattern. */
-export function matchCaseScope(expr: Expression): readonly string[] | undefined {
+export function matchCaseScope(
+  expr: Expression
+): readonly string[] | undefined {
   if (!isFunction(expr, 'MatchCase') || (expr.nops !== 2 && expr.nops !== 3))
     return undefined;
   if (!isLibraryOperator(expr, 'MatchCase')) return undefined;
@@ -1897,7 +1899,10 @@ export type OutsideParts = {
  * cached. The scope of a container still depends on its binding. */
 const firstDeclarations = new WeakMap<Expression, Map<number, string[]>>();
 
-function firstDeclarationNames(block: Expression & FunctionInterface, i: number) {
+function firstDeclarationNames(
+  block: Expression & FunctionInterface,
+  i: number
+) {
   let known = firstDeclarations.get(block);
   if (known) return known.get(i);
   known = new Map();
@@ -1906,7 +1911,9 @@ function firstDeclarationNames(block: Expression & FunctionInterface, i: number)
     const stmt = typedStatement(block.ops[j]);
     if (!isFunction(stmt, 'Declare') && !isFunction(stmt, 'DefineFunction'))
       continue;
-    const first = statementDeclaredNames(stmt).filter((name) => !declared.has(name));
+    const first = statementDeclaredNames(stmt).filter(
+      (name) => !declared.has(name)
+    );
     for (const name of first) declared.add(name);
     if (first.length) known.set(j, first);
   }
@@ -1929,8 +1936,10 @@ function declarationOutsideParts(
   const prefix = stmt === op ? [] : [0];
   const paths: number[][] = [];
   const eager = (value: Expression, path: number[]): void => {
-    if (isFunction(value) &&
-        (value._numericStore !== undefined || value._isLiteralData())) {
+    if (
+      isFunction(value) &&
+      (value._numericStore !== undefined || value._isLiteralData())
+    ) {
       paths.push(path);
       return;
     }
@@ -1942,14 +1951,17 @@ function declarationOutsideParts(
         if (isFunction(entry, 'KeyValuePair') && entry.nops === 2)
           eager(entry.op2, [...path, j, 1]);
       });
-    } else if (isFunction(value) &&
+    } else if (
+      isFunction(value) &&
       (value.operator === 'List' || value.operator === 'Tuple') &&
       isLibraryOperator(value)
     ) {
       const start = paths.length;
       value.ops.forEach((v, j) => eager(v, [...path, j]));
-      if (paths.length - start === value.nops &&
-          paths.slice(start).every((p) => p.length === path.length + 1))
+      if (
+        paths.length - start === value.nops &&
+        paths.slice(start).every((p) => p.length === path.length + 1)
+      )
         paths.splice(start, value.nops, path);
     } else paths.push(path);
   };
@@ -2004,10 +2016,16 @@ export function outsideShadow(
 /** The paths below each child of a wide operand. A collection may store a
  * literal alongside thousands of eager values. Partition their paths once
  * when visiting the children, so substitution is linear in their number. */
-const childPaths = new WeakMap<OutsideParts['paths'], Map<number, number[][]>>();
+const childPaths = new WeakMap<
+  OutsideParts['paths'],
+  Map<number, number[][]>
+>();
 
 /** The parts of an operand below its child `j`. */
-export function partsBelow(paths: OutsideParts['paths'], j: number): number[][] {
+export function partsBelow(
+  paths: OutsideParts['paths'],
+  j: number
+): number[][] {
   if (paths.length < 8)
     return paths.filter((path) => path[0] === j).map((path) => path.slice(1));
   let byIndex = childPaths.get(paths);
@@ -2046,14 +2064,19 @@ export function mapOperandParts(
       const values = entries.map(([, v], j) => map(v, partsBelow(paths, j)));
       if (values.every((v, j) => v === entries[j][1])) return x;
       const ce = x.engine;
-      return ce.function('Dictionary', entries.map(([k], j) =>
-        ce._fn('KeyValuePair', [ce.string(k), values[j]])));
+      return ce.function(
+        'Dictionary',
+        entries.map(([k], j) =>
+          ce._fn('KeyValuePair', [ce.string(k), values[j]])
+        )
+      );
     }
     if (paths.length === 0 || !isFunction(x)) return f(x, inner);
     const next = x.ops.map((o, j) => map(o, partsBelow(paths, j)));
     if (next.every((o, j) => o === x.ops[j])) return x;
     const metadata = x.sourceOffsets && { sourceOffsets: x.sourceOffsets };
-    if (!raw && x.isCanonical) return x.engine._fn(x.operator, next, { metadata });
+    if (!raw && x.isCanonical)
+      return x.engine._fn(x.operator, next, { metadata });
     return x.engine.function(x.operator, next, {
       form: !raw && x.isStructural ? 'structural' : 'raw',
       metadata,

@@ -1074,8 +1074,11 @@ export function listLowering(
         : lo;
       const v = accumulate(e, r, init, first, hi, term, listTerm);
       if (
-        e.operator === 'Sum' && cx.can.fullRuntime && a === 1 &&
-        type(v).shape.length === 0 && isSubLane(type(v).lane, 'real')
+        e.operator === 'Sum' &&
+        cx.can.fullRuntime &&
+        a === 1 &&
+        type(v).shape.length === 0 &&
+        isSubLane(type(v).lane, 'real')
       )
         sumLoops.set(v, v);
       const n = type(v).shape[0];
@@ -1590,7 +1593,11 @@ export function listLowering(
     const effects = b.changes();
     return (column: V, out: V) => {
       const build = b.producers.get(out);
-      if (build?.k === 'region' && build.op === 'build' && b.changes() === effects)
+      if (
+        build?.k === 'region' &&
+        build.op === 'build' &&
+        b.changes() === effects
+      )
         prefixes.set(build, { column, fixed, zero });
     };
   };

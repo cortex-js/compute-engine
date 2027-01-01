@@ -10605,7 +10605,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         if (nonNumeric !== undefined) return nonNumeric;
         // A tuple with a list coordinate is data, not a point: arithmetic
         // over it is an error (see `arithmeticTupleOperandError`).
-        const listTuple = arithmeticTupleOperandError(engine!, 'Divide', [num, den]);
+        const listTuple = arithmeticTupleOperandError(engine!, 'Divide', [
+          num,
+          den,
+        ]);
         if (listTuple !== undefined) return listTuple;
         const evalNum = num;
         const evalDen = den;
@@ -15442,7 +15445,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           if (nonNumeric !== undefined) return nonNumeric;
           // A tuple with a list coordinate is data, not a point: arithmetic
           // over it is an error (see `arithmeticTupleOperandError`).
-          const listTuple = arithmeticTupleOperandError(engine!, 'Power', [x, n]);
+          const listTuple = arithmeticTupleOperandError(engine!, 'Power', [
+            x,
+            n,
+          ]);
           if (listTuple !== undefined) return listTuple;
           // The exponent carrier, enforced at the evaluate seam (see the
           // comment on the signature above): a `~oo` exponent — infinite

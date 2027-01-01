@@ -149,7 +149,11 @@ export function dataLowering(
    *  reading the probability (a scalar or a list). */
   const quantileAt = (e: Fn): ((q: V) => V) => {
     const source = e.ops[0];
-    if (isFunction(source, 'StudentTDistribution') && source.nops === 1 && cx.isLibrary(source)) {
+    if (
+      isFunction(source, 'StudentTDistribution') &&
+      source.nops === 1 &&
+      cx.isLibrary(source)
+    ) {
       const degrees = cx.scalar(source.op1);
       return (q) => cx.apply(e, op('studenttquantile'), [degrees, q]);
     }

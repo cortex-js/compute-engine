@@ -2387,9 +2387,11 @@ function collectReferences(
     });
     const names = new Set<string>();
     const functions = new Set<string>();
-    for (const op of expr.ops.slice(1)) getReferences(op, names, functions, memo, mode);
+    for (const op of expr.ops.slice(1))
+      getReferences(op, names, functions, memo, mode);
     for (const name of names) if (!captures.includes(name)) freeVars.add(name);
-    for (const name of functions) if (!captures.includes(name)) refFns.add(name);
+    for (const name of functions)
+      if (!captures.includes(name)) refFns.add(name);
     return;
   }
 
@@ -2616,19 +2618,29 @@ function collectReferences(
       if (block && parts !== undefined) {
         const eager = new Set<string>();
         const calls = new Set<string>();
-        someOperandPart(op, parts, undefined, new Set(parts.names), (part, bound) => {
-          if (!bound?.size) getReferences(part, eager, calls, memo, mode);
-          return false;
-        });
+        someOperandPart(
+          op,
+          parts,
+          undefined,
+          new Set(parts.names),
+          (part, bound) => {
+            if (!bound?.size) getReferences(part, eager, calls, memo, mode);
+            return false;
+          }
+        );
         const scope = expr.localScope;
         const statement = typedStatement(op);
         for (const name of parts.names) {
           if (eager.has(name)) freeVars.add(name);
           if (calls.has(name)) refFns.add(name);
-          if (mode === 'references' && scope !== undefined &&
-              isFunction(statement) && !declarationReadsOuterNames(statement.ops) &&
-              (innerFree.has(name) || innerRef.has(name)) &&
-              readsEnclosingDefinition(statement.ops, scope, name)) {
+          if (
+            mode === 'references' &&
+            scope !== undefined &&
+            isFunction(statement) &&
+            !declarationReadsOuterNames(statement.ops) &&
+            (innerFree.has(name) || innerRef.has(name)) &&
+            readsEnclosingDefinition(statement.ops, scope, name)
+          ) {
             if (innerFree.has(name)) freeVars.add(name);
             if (innerRef.has(name)) refFns.add(name);
           }

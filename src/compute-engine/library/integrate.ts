@@ -4309,7 +4309,8 @@ function quadratureOverLimit(
     const scaled = shield(() =>
       integralOfInfiniteMultiple(ce, formula, variable, lowerValue, upperValue)
     );
-    if (scaled !== undefined) return scaled === 'unevaluated' ? undefined : scaled;
+    if (scaled !== undefined)
+      return scaled === 'unevaluated' ? undefined : scaled;
   }
 
   // A nested double integral whose integrand is singular at one
@@ -4582,7 +4583,13 @@ function integralKnownFromLimit(limit: DefiniteLimit): Expression | undefined {
     const sign = orientation();
     return sign === 1 ? infinite : sign === -1 ? infinite.neg() : inert();
   }
-  const scaled = integralOfInfiniteMultiple(ce, infinite, variable, lower, upper);
+  const scaled = integralOfInfiniteMultiple(
+    ce,
+    infinite,
+    variable,
+    lower,
+    upper
+  );
   if (scaled !== undefined) return scaled === 'unevaluated' ? inert() : scaled;
   // A limit that names no variable, for an integrand with no parameter for it:
   // the integrand does not depend on the variable, and the integral is
@@ -4617,8 +4624,10 @@ function integralOfInfiniteMultiple(
     integrand.ops.filter((x) => !isInfiniteNumber(x))
   );
   if (!factor.has(variable)) return undefined;
-  if (!isTransitivelyPure(factor) ||
-      infinite.some((x) => x.isPositive !== true && x.isNegative !== true))
+  if (
+    !isTransitivelyPure(factor) ||
+    infinite.some((x) => x.isPositive !== true && x.isNegative !== true)
+  )
     return 'unevaluated';
   const direction = decidedSign(ce.function('Subtract', [upper, lower]));
   if (direction === undefined) return 'unevaluated';
@@ -4633,7 +4642,13 @@ function integralOfInfiniteMultiple(
   const pos = part(factor);
   const neg = part(factor.neg());
   if (pos === 1 && neg === 1) return ce.NaN;
-  if (pos === undefined || neg === undefined || pos === neg || pos < 0 || neg < 0)
+  if (
+    pos === undefined ||
+    neg === undefined ||
+    pos === neg ||
+    pos < 0 ||
+    neg < 0
+  )
     return 'unevaluated';
   const sign = direction * (pos - neg);
   return ce.function('Multiply', [...infinite, ce.number(sign)]).evaluate();
@@ -5066,10 +5081,20 @@ function antiderivativeAtBounds(
   // can check the sign of the original coefficient, also for negative y.
   if (isFunction(raw, 'Add') && raw.ops.some(isInfiniteNumber)) {
     const split = splitConstantFactor(ce, integrand, variable);
-    if (split && !split.factor.isSame(1) && split.factor.unknowns.length > 0 &&
-        isTransitivelyPure(integrand)) {
-      const integral = unevaluatedIntegral(split.rest, variable, lower, upper).evaluate();
-      if (isInfiniteNumber(integral)) raw = ce.function('Multiply', [integral, split.factor]);
+    if (
+      split &&
+      !split.factor.isSame(1) &&
+      split.factor.unknowns.length > 0 &&
+      isTransitivelyPure(integrand)
+    ) {
+      const integral = unevaluatedIntegral(
+        split.rest,
+        variable,
+        lower,
+        upper
+      ).evaluate();
+      if (isInfiniteNumber(integral))
+        raw = ce.function('Multiply', [integral, split.factor]);
     }
   }
   // An antiderivative with no value at a bound can evaluate to an error rather

@@ -46,7 +46,10 @@ import {
   freeSymbolNames,
   updateDef,
 } from './boxed-expression/utils.js';
-import { isInertTagConstructor, isReplaceableOperatorShell } from './boxed-expression/definition-guards.js';
+import {
+  isInertTagConstructor,
+  isReplaceableOperatorShell,
+} from './boxed-expression/definition-guards.js';
 import { noteTagConstructorReplaced } from './boxed-expression/tag-constructor-epoch.js';
 import { storedValue } from './boxed-expression/stored-value-hook.js';
 import { listedStoredValues } from './boxed-expression/listed-element.js';
@@ -90,7 +93,11 @@ interface MintedMarker {
   /** Of a user constructor function: its literal and the nominal type it
    * makes, which the compiler lowers as a user function (README of
    * `compilation/ir`, "Records"). */
-  _constructorFunction?: { literal: Expression; type: TypeReference; raw: FunctionSignature };
+  _constructorFunction?: {
+    literal: Expression;
+    type: TypeReference;
+    raw: FunctionSignature;
+  };
 }
 
 /** Does this scope's binding for `name` hold a constructor WE minted?
@@ -150,8 +157,11 @@ function isConstructedValue(root: Expression): boolean {
     if (def?._constructorFunction) {
       if (rawArmMatch(node.ops, def._constructorFunction.raw) !== 'yes')
         return false;
-    } else if (!isInertTagConstructor(node.operatorDefinition) &&
-               !isLibraryOperator(node, 'List') && !isLibraryOperator(node, 'Tuple'))
+    } else if (
+      !isInertTagConstructor(node.operatorDefinition) &&
+      !isLibraryOperator(node, 'List') &&
+      !isLibraryOperator(node, 'Tuple')
+    )
       return false;
     for (const op of node.ops) pending.push(op);
   }
@@ -162,7 +172,9 @@ function isConstructedValue(root: Expression): boolean {
  * compare by tag and then by payload. */
 function constructorEq(a: Expression, b: Expression): boolean | undefined {
   if (!isNominalTaggedValue(b))
-    return isPlainConstructorOperand(b) && isConstructedValue(a) ? false : undefined;
+    return isPlainConstructorOperand(b) && isConstructedValue(a)
+      ? false
+      : undefined;
   if (b.operator !== a.operator) return false;
   if (!isFunction(a) || !isFunction(b)) return undefined;
   const aOps = a.ops;

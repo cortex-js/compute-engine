@@ -340,7 +340,10 @@ export function* selectionWrite(
     // write. Report the selected sums without making an unrelated cell or
     // a single failed element an error of the whole loop body.
     return contributions.some((entry) => !entry.sum.isValid)
-      ? ce._fn('List', contributions.map((entry) => entry.sum))
+      ? ce._fn(
+          'List',
+          contributions.map((entry) => entry.sum)
+        )
       : ce.Nothing;
   }
   if (unchanged && !unchanged())

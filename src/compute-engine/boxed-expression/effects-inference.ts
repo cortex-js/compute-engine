@@ -758,7 +758,9 @@ export function storeAdmission(
   /** The symbol being declared/assigned, for the diagnostic. */
   symbol?: string
 ): 'match' | 'overlap' | 'refuse' {
-  if (matchesOrAbsent(ce, value.type, declared, effectsDeclared, value, symbol)) {
+  if (
+    matchesOrAbsent(ce, value.type, declared, effectsDeclared, value, symbol)
+  ) {
     // A successful part of a stored expression may acquire its value later.
     // Read it against the declaration when its free variables have values.
     if (!value.isValid && !isFunction(value, 'Error') && hasVariable(ce, value))

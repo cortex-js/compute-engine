@@ -2,8 +2,15 @@
 // of additions, the initial zero, row boundaries and each sum's budget.
 
 import {
-  argsOf, outsOf, regionsOf, scalarType,
-  type Builder, type Instr, type Program, type Region, type V,
+  argsOf,
+  outsOf,
+  regionsOf,
+  scalarType,
+  type Builder,
+  type Instr,
+  type Program,
+  type Region,
+  type V,
 } from './ir.js';
 import { copyFlat, INLINE_BUDGET, INLINE_SIZE, regionSize } from './passes.js';
 
@@ -55,11 +62,18 @@ export function carryPrefixSums(
   const functions = new Map(p.functions.map((f) => [f.name, f.body]));
   let copyBudget: number = INLINE_BUDGET.loop;
 
-  const carry = (build: Instr & { k: 'region' }, candidate: PrefixCandidate) => {
+  const carry = (
+    build: Instr & { k: 'region' },
+    candidate: PrefixCandidate
+  ) => {
     const row = build.regions[0];
     const last = row.body.at(-1);
-    const call = last?.k === 'call' && last.outs.length === 1 &&
-      last.outs[0] === row.yields[0] ? last : undefined;
+    const call =
+      last?.k === 'call' &&
+      last.outs.length === 1 &&
+      last.outs[0] === row.yields[0]
+        ? last
+        : undefined;
     const helper = call && functions.get(call.fn);
     const source = helper ?? row;
     const result = source.yields[0];
@@ -78,7 +92,8 @@ export function carryPrefixSums(
     if (
       b.constants.get(loop.lo) !== 1 ||
       (params.get(loop.hi) ?? loop.hi) !== candidate.column
-    ) return;
+    )
+      return;
     if (readsColumn(row, source, arm, loop.body, params, candidate)) return;
 
     if (helper) {
@@ -111,7 +126,8 @@ export function carryPrefixSums(
           candidate.column,
           // A guarded integer sum has the real lane because the over-budget
           // arm yields NaN. A successful k > 1 follows a successful k − 1.
-          b.typeOf(init).lane === 'integer' && b.typeOf(previous).lane === 'real'
+          b.typeOf(init).lane === 'integer' &&
+          b.typeOf(previous).lane === 'real'
             ? b.op('floor', [previous], scalarType('integer'))
             : previous,
         ]),

@@ -113,7 +113,10 @@ export function valueHasType(v: Expression, t: Type): boolean {
 }
 
 /** The refusal of a store into a typed slot that holds expressions. */
-export function slotStoreRefusal(v: Expression, t: Type): Expression | undefined {
+export function slotStoreRefusal(
+  v: Expression,
+  t: Type
+): Expression | undefined {
   const fits = partialValueFits(v, t, true, valueHasType) ?? valueHasType(v, t);
   return fits ? undefined : v.engine.typeError(t, v.type, v);
 }

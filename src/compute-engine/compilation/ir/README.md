@@ -553,13 +553,13 @@ block then writes, and every pattern in the interval mode. On GLSL a point is a
 `vecN`, so the declaration of a point compiles.
 
 JavaScript records these facts by value in `cx.tupleProofs`. A record gets the
-marker `record` only from a tuple. A numeric point records the original lane
-of each coordinate widened to real or complex. Destructuring and constant
-indexing recover that lane with `cre` for a real coordinate stored as complex
-and `tuple.int` for a proved integer. A completed nonrecursive helper forwards
-these proofs from its result. A conditional record result keeps the tuple
-marker when both arms have it. A control flow join drops the coordinate
-proofs, and dynamic indexing reads the common lane.
+marker `record` only from a tuple. A numeric point records the original lane of
+each coordinate widened to real or complex. Destructuring and constant indexing
+recover that lane with `cre` for a real coordinate stored as complex and
+`tuple.int` for a proved integer. A completed nonrecursive helper forwards these
+proofs from its result. A conditional record result keeps the tuple marker when
+both arms have it. A control flow join drops the coordinate proofs, and dynamic
+indexing reads the common lane.
 
 `lower-objects.ts` gives a local JavaScript object its own scalar lane. Its
 layout includes the scoped type key and the fields proved at the constructor.
@@ -3222,8 +3222,8 @@ discard either coordinate when its body does not read `_`. Other dependent
 sources decline. A rectangular product could visit indices outside the range or
 skip elements of a longer row.
 
-On JavaScript, `prefix-sums.ts` turns a build of consecutive scalar
-sums into an `iterate`. In
+On JavaScript, `prefix-sums.ts` turns a build of consecutive scalar sums into an
+`iterate`. In
 `Comprehension(Sum(t(p), Limits(p, 1, k)), Element(k, Range(1, n)))`, the term
 must read no `k`, including in a nested loop or a conditional. For `k > 1` the
 loop starts at `k` with the previous sum, so the terms are still added in order.
@@ -3231,10 +3231,10 @@ Each row starts at `k = 1` with zero. If the range descends, the remaining sums
 are empty. The last clause can also use an explicit step of one. With a finite
 `iterationBudget`, the guard checks the entire sum before its last pass.
 
-A call of a small user function that returns the sum can use the same carry.
-The check follows the actual parameters and captures of the compiled function.
-Only this call is copied, under the inlining size and growth limits. Other
-steps, a filter, and the interval and bigint modes keep the ordinary lowering.
+A call of a small user function that returns the sum can use the same carry. The
+check follows the actual parameters and captures of the compiled function. Only
+this call is copied, under the inlining size and growth limits. Other steps, a
+filter, and the interval and bigint modes keep the ordinary lowering.
 
 `ListJoin(L1, …, Ln)` of lists and scalars (a scalar is an element) is a build
 over the sum of the lengths, whose element at `k` is read from the first list
@@ -5488,36 +5488,35 @@ tuple body for a list result or the reverse, and complex elements
 elements are declared `number` (`list<number>`, `list<tuple<number, number>>`)
 is first taken as a list of reals. When that lowering declines, `define()`
 throws `SettleResult` and the program is lowered again with the elements on the
-complex lane, against which the body is checked (CE-5504). An inferred point
-or list of points can take the complex lane of its body in this mode. The
-inferred dimensions still apply, and no recursive call can have assumed a
-different lane (CE-5540). A declared positional numeric tuple can take the
-complex lane on JavaScript when each coordinate fits its declared type.
-`tupleProofs` supplies the original real or integer type of a widened
-coordinate. Without that proof the check uses `complex`.
+complex lane, against which the body is checked (CE-5504). An inferred point or
+list of points can take the complex lane of its body in this mode. The inferred
+dimensions still apply, and no recursive call can have assumed a different lane
+(CE-5540). A declared positional numeric tuple can take the complex lane on
+JavaScript when each coordinate fits its declared type. `tupleProofs` supplies
+the original real or integer type of a widened coordinate. Without that proof
+the check uses `complex`.
 
 A run-time length of the result is a value of the body: the call has two
-results, the length and then
-the list, and the JavaScript code reads the length of the returned array
-(`.length`); the function returns one value, as any other. The verifier checks
-that the type of the list result names the length result of the same call.
-During JavaScript lowering, `forwardedLengths` records a separate equality when
-the completed body returns the length of a parameter. At each call the source is
-the actual length argument or its already established source. A nested call can
-also establish a constant. Only the fixed dimensions in the function result
-check use this evidence. The IR still names the call's own length output. A
-result that can be a parameter (`same(L) := L`) is the parameter. A recursive
-call (made while the body is lowered, also through another function on a cycle
-of calls) of a function with such a result has the type of the signature, which
-settles its shape (R1): the stated lane and length, a tuple mark for a point or
-a list of points, and for a run-time length a length result, as any call; the
-body is then checked against the signature as above, and the result of the
-function is on the stated lane (an integer body of `list<real>`). Where the
-signature states no length and the body has a constant one, at least 1,
-`define()` throws `SettleResult` and `lowerWide()` lowers the program again with
-that length as the stated one (`SettledResults`, by binding and `laneKey()`;
-CE-3054): the check of the body against it proves the length by induction on the
-calls. With `p: (number) -> list<real>`,
+results, the length and then the list, and the JavaScript code reads the length
+of the returned array (`.length`); the function returns one value, as any other.
+The verifier checks that the type of the list result names the length result of
+the same call. During JavaScript lowering, `forwardedLengths` records a separate
+equality when the completed body returns the length of a parameter. At each call
+the source is the actual length argument or its already established source. A
+nested call can also establish a constant. Only the fixed dimensions in the
+function result check use this evidence. The IR still names the call's own
+length output. A result that can be a parameter (`same(L) := L`) is the
+parameter. A recursive call (made while the body is lowered, also through
+another function on a cycle of calls) of a function with such a result has the
+type of the signature, which settles its shape (R1): the stated lane and length,
+a tuple mark for a point or a list of points, and for a run-time length a length
+result, as any call; the body is then checked against the signature as above,
+and the result of the function is on the stated lane (an integer body of
+`list<real>`). Where the signature states no length and the body has a constant
+one, at least 1, `define()` throws `SettleResult` and `lowerWide()` lowers the
+program again with that length as the stated one (`SettledResults`, by binding
+and `laneKey()`; CE-3054): the check of the body against it proves the length by
+induction on the calls. With `p: (number) -> list<real>`,
 `p(n) := Which(n = 0, [1, 2], True, [p(n − 1)[2], p(n − 1)[1]])` is a function
 of a result of length 2. The constant length 0, and a program past 16 such
 lowerings, decline ("a body of F of a constant length, where its recursive call

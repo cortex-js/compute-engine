@@ -174,7 +174,8 @@ export function machineErrors(
     const head = operator(n);
     if (typeTests.has(head)) return false;
     const id = references.get(n);
-    const yes = errorSources.has(head || (symbol(n) ?? '')) ||
+    const yes =
+      errorSources.has(head || (symbol(n) ?? '')) ||
       (id !== undefined && (slots.has(id) || mutated.has(id))) ||
       operands(n).some(canHold);
     if (yes) tainted.add(n);
@@ -192,8 +193,12 @@ export function machineErrors(
     if (id !== undefined && isUser(id)) mutated.add(id);
     if (['At', 'Field', 'ReplaceAt'].includes(operator(n)))
       markReceiver(operands(n)[0]);
-    else if ((id !== undefined && isUser(id)) ||
-      ['List', 'Tuple', 'Dictionary', 'KeyValuePair', 'NamedArgument'].includes(operator(n)))
+    else if (
+      (id !== undefined && isUser(id)) ||
+      ['List', 'Tuple', 'Dictionary', 'KeyValuePair', 'NamedArgument'].includes(
+        operator(n)
+      )
+    )
       operands(n).forEach(markReceiver);
   }
   const formals = new Map([...defined].map(([fn, index]) => [index, fn]));
@@ -224,7 +229,8 @@ export function machineErrors(
         case 'Assign':
           if (canHold(rhs)) {
             mark(target);
-            if (['Field', 'At'].includes(operator(target))) markReceiver(target);
+            if (['Field', 'At'].includes(operator(target)))
+              markReceiver(target);
             if (operator(rhs) === 'ReplaceAt' && canHold(operands(rhs).at(-1)!))
               markReceiver(target);
           }
@@ -234,14 +240,19 @@ export function machineErrors(
           const fn = index === undefined ? undefined : formals.get(index);
           if (fn) {
             const params = operands(fn).slice(1);
-            if (params.some((p) => operator(p) === 'Spread') ||
-                args.some((a) => ['Spread', 'NamedArgument'].includes(operator(a))))
+            if (
+              params.some((p) => operator(p) === 'Spread') ||
+              args.some((a) =>
+                ['Spread', 'NamedArgument'].includes(operator(a))
+              )
+            )
               markParameters(fn);
-            else args.forEach((a, i) => {
-              const name = params[i] && parameterName(params[i]);
-              if (name && canHold(a)) mark(name);
-              if (name && mutated.has(references.get(name)!)) markReceiver(a);
-            });
+            else
+              args.forEach((a, i) => {
+                const name = params[i] && parameterName(params[i]);
+                if (name && canHold(a)) mark(name);
+                if (name && mutated.has(references.get(name)!)) markReceiver(a);
+              });
           }
           if (!args.some(canHold)) break;
           // A higher-order call can pass a failed part to its callback.

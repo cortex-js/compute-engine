@@ -2558,8 +2558,10 @@ export function arithmeticTupleOperandError(
   operator: string,
   ops: ReadonlyArray<Expression>
 ): Expression | undefined {
-  if (ops.some((x) => isFunction(x, 'Tuple') && !x.isValid) &&
-      !ops.some((x) => x.isCollection)) {
+  if (
+    ops.some((x) => isFunction(x, 'Tuple') && !x.isValid) &&
+    !ops.some((x) => x.isCollection)
+  ) {
     for (const [i, x] of ops.entries()) {
       if (!isFunction(x, 'Tuple')) continue;
       for (const [j, part] of x.ops.entries()) {
@@ -3232,8 +3234,13 @@ function partialPartsFit(
   }
   // Passing a failed part does not use it. A pending branch might still
   // succeed with a value outside the annotated type.
-  if (!isDictionary(x)) return !settled || param === 'any' || param === 'unknown' ||
-    failedCellError(x, true) !== undefined;
+  if (!isDictionary(x))
+    return (
+      !settled ||
+      param === 'any' ||
+      param === 'unknown' ||
+      failedCellError(x, true) !== undefined
+    );
   return paramArms(param).some((arm) => {
     if (typeof arm !== 'string' && arm.kind === 'record')
       return (
@@ -4406,13 +4413,19 @@ function raggedPartialTensor(value: Expression): boolean {
 }
 
 /** Whether the length or the row lengths of a list contradict its shape. */
-function listShapeRefuted(v: Expression & FunctionInterface, r: ListType): boolean {
+function listShapeRefuted(
+  v: Expression & FunctionInterface,
+  r: ListType
+): boolean {
   if (!r.dimensions) return false;
   if (otherLength(v.nops, r.dimensions[0])) return true;
   if (r.dimensions.length <= 1) return false;
   const row = v.ops[0];
-  return row === undefined || (isFunction(row, 'List') &&
-    v.ops.some((x) => isFunction(x, 'List') && x.nops !== row.nops));
+  return (
+    row === undefined ||
+    (isFunction(row, 'List') &&
+      v.ops.some((x) => isFunction(x, 'List') && x.nops !== row.nops))
+  );
 }
 
 /** One checkable parameter position: its (instantiated, ground) type, plus

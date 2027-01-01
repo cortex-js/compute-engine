@@ -1374,7 +1374,10 @@ const shortList = (t: IRType, n: number): boolean =>
 
 /** The number of instructions of `r`, nested regions included. */
 export const regionSize = (r: Region): number =>
-  r.body.reduce((n, i) => regionsOf(i).reduce((m, x) => m + regionSize(x), n + 1), 0);
+  r.body.reduce(
+    (n, i) => regionsOf(i).reduce((m, x) => m + regionSize(x), n + 1),
+    0
+  );
 
 /** The pass `inline` (README, "User functions", the rule): a call that
  *  `where` names is a copy of its callee's body. */

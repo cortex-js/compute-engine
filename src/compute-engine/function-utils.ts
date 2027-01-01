@@ -3314,8 +3314,10 @@ function checkFailedArguments(
 ): ReadonlyArray<Expression> {
   const needsCheck = (x: Expression) =>
     !x.isValid &&
-    (isDictionary(x) || isFunction(x, 'Tuple') ||
-      isFunction(x, 'List') || isFunction(x, 'Set'));
+    (isDictionary(x) ||
+      isFunction(x, 'Tuple') ||
+      isFunction(x, 'List') ||
+      isFunction(x, 'Set'));
   if (!args.some(needsCheck)) return args;
   const paramAt = (sig: Type, i: number): Type | undefined => {
     if (typeof sig === 'string' || sig.kind !== 'signature') return undefined;
@@ -3327,8 +3329,7 @@ function checkFailedArguments(
   return args.map((x, i) => {
     if (!needsCheck(x) || unannotated.includes(i)) return x;
     const param = paramAt(ground, i);
-    if (param === undefined || partialValueFits(x, param) !== false)
-      return x;
+    if (param === undefined || partialValueFits(x, param) !== false) return x;
     return ce.typeError(paramAt(signature, i) ?? param, x.type, x);
   });
 }
@@ -11403,8 +11404,12 @@ function renameBoundVariables(
   // binds by its syntax (`heldBoundNames`): it is renamed by name below.
   // A match case binds by its pattern even when the node is canonical.
   const match = matchCaseCaptureNames(node).length > 0;
-  if (!isLiteral && !match && node.isCanonical &&
-      (holder === undefined || !isFunction(holder) || scope === undefined))
+  if (
+    !isLiteral &&
+    !match &&
+    node.isCanonical &&
+    (holder === undefined || !isFunction(holder) || scope === undefined)
+  )
     throw new UnavoidableCapture();
 
   // A name that `chosen` already maps keeps that fresh name, so that two
@@ -14794,8 +14799,10 @@ function capturedValueMismatchEntry(
       present.matches(expected) ||
       present.matches(stripNumericRanges(expected.type)) ||
       (!value.isValid &&
-        (isDictionary(value) || isFunction(value, 'List') ||
-          isFunction(value, 'Tuple') || isFunction(value, 'Set')) &&
+        (isDictionary(value) ||
+          isFunction(value, 'List') ||
+          isFunction(value, 'Tuple') ||
+          isFunction(value, 'Set')) &&
         partialValueFits(value, expected.type) === true)
     )
       continue;
@@ -16205,7 +16212,10 @@ function makeLambda(
             // A `List` or `Set` with a failed cell, or a `Dictionary` with a
             // failed entry that fits its parameter, is a value (see step 2).
             const checked = checkFailedArguments(
-              ce, validated, prefixSig, unannotatedParamIndexes
+              ce,
+              validated,
+              prefixSig,
+              unannotatedParamIndexes
             );
             if (checked.some((x) => isFrozenArgument(x)))
               return ce._fn('Apply', [fnExpr, ...checked]);
@@ -16430,7 +16440,10 @@ function makeLambda(
         // A `List` or `Set` with a failed cell, or a `Dictionary` with a
         // failed entry that fits its parameter, is a value (see step 2).
         const checked = checkFailedArguments(
-          ce, validated, signature, unannotatedParamIndexes
+          ce,
+          validated,
+          signature,
+          unannotatedParamIndexes
         );
         if (checked.some((x) => isFrozenArgument(x)))
           return ce._fn('Apply', [fnExpr, ...checked]);
@@ -16476,7 +16489,9 @@ function makeLambda(
         sig,
         params.flatMap((_, i) =>
           (oneRank.includes(i) || evaluatedArgs[i]?.isValid === false) &&
-          !unannotatedParamIndexes.includes(i) ? [] : [i]
+          !unannotatedParamIndexes.includes(i)
+            ? []
+            : [i]
         )
       );
     };

@@ -20390,7 +20390,7 @@ function* propertyPlace(
   numericApproximation: boolean | undefined
 ): OperandSteps<ResolvedPlace> {
   const invalidValue = (v: Expression): Expression | undefined =>
-    isFrozenArgument(v) ? errorValue(v) ?? v : undefined;
+    isFrozenArgument(v) ? (errorValue(v) ?? v) : undefined;
 
   if (isFunction(target, 'ProtocolProperty')) {
     const parts = qualifiedWriteOperands(target);
@@ -20498,9 +20498,7 @@ function cellStoreRefusal(
   index: Expression,
   v: Expression
 ): Expression | undefined {
-  return (
-    cellIndexRefusal(ce, base, index) ?? base._storeRefusal(index.re, v)
-  );
+  return cellIndexRefusal(ce, base, index) ?? base._storeRefusal(index.re, v);
 }
 
 /** The error of an index that is not a real number. */

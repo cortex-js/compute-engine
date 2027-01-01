@@ -98,7 +98,15 @@ export function formatValue(
 /** The functions that the value mode writes as a call, not in the notation of
  * the engine's textual form. */
 const CALL_FORM_FUNCTIONS = [
-  'Abs', 'Norm', 'Root', 'Sum', 'Product', 'Integrate', 'Limit', 'Module', 'Apply',
+  'Abs',
+  'Norm',
+  'Root',
+  'Sum',
+  'Product',
+  'Integrate',
+  'Limit',
+  'Module',
+  'Apply',
 ] as const;
 
 /**

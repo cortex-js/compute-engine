@@ -21489,12 +21489,19 @@ function declaredArgumentUndecidedAt(
 ): boolean {
   if (!op.isValid) {
     const p = signatureParamAt(declared, i);
-    return p !== undefined && !unwitnessedParam(p) &&
-      (isFunction(op, 'Tuple') || isFunction(op, 'List') ||
-        isFunction(op, 'Set') || isDictionary(op)) &&
-      failedArgumentCouldFit(op, p) && !failedArgumentCouldFit(op, p, true);
+    return (
+      p !== undefined &&
+      !unwitnessedParam(p) &&
+      (isFunction(op, 'Tuple') ||
+        isFunction(op, 'List') ||
+        isFunction(op, 'Set') ||
+        isDictionary(op)) &&
+      failedArgumentCouldFit(op, p) &&
+      !failedArgumentCouldFit(op, p, true)
+    );
   }
-  if (isAbsentScalarSymbol(op) || concreteValueOf(op) !== undefined) return false;
+  if (isAbsentScalarSymbol(op) || concreteValueOf(op) !== undefined)
+    return false;
   if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
   const p = signatureParamAt(declared, i);
   // A parameter that holds only collection kinds is checked too: the call
@@ -32262,7 +32269,9 @@ function capturedNames(
       undefined,
       new Set(here),
       (o, s) =>
-        s?.has(name) === true && !s.has(key) && freeNamesForSubs(o, false).has(key)
+        s?.has(name) === true &&
+        !s.has(key) &&
+        freeNamesForSubs(o, false).has(key)
     );
   };
   // The replacement of a name of `view.outerAssigned()` goes in a first

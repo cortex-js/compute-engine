@@ -103,7 +103,8 @@ export function isFrozenArgument(arg: Expression): boolean {
     isDictionary(arg) ||
     isFunction(arg, 'Dictionary') ||
     isFunction(arg, 'Tuple')
-  ) return false;
+  )
+    return false;
   return isInvalidNonCollection(arg);
 }
 
@@ -205,7 +206,8 @@ export function isBoundWithFailedCells(expr: Expression): boolean {
   if (isFunction(expr) && !expr.isCanonical) {
     const def = expr.engine.lookupDefinition(expr.operator);
     if (
-      def && 'operator' in def &&
+      def &&
+      'operator' in def &&
       (def.operator.selectsOperands || def.operator.inspectsErrors)
     )
       return true;

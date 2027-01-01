@@ -817,7 +817,9 @@ function* namedVariableSteps(
       (written.has('Integrate') &&
         (!numericApproximation ||
           (isFunction(formula, 'Multiply') &&
-            formula.ops.some((op) => isNumber(op) && op.isInfinity === true)))) ||
+            formula.ops.some(
+              (op) => isNumber(op) && op.isInfinity === true
+            )))) ||
       (!formula.has(['If', 'Which', 'When']) &&
         !losesFunction(written, formula, names))
     )

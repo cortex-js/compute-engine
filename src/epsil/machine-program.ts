@@ -16,7 +16,10 @@ import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
-import { arrayCellType, arrayStorageKind } from '../common/type/array-storage.js';
+import {
+  arrayCellType,
+  arrayStorageKind,
+} from '../common/type/array-storage.js';
 import { machineStores } from './machine-stores.js';
 import { typeToString } from '../common/type/serialize.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
@@ -115,11 +118,17 @@ export function lowerMachineProgram(
   const writesText = plan.logSites.size > 0 || needsRangeText;
   const unknownCells = (node: Node) => {
     if (plan.errors.storesErrors)
-      fail(node, 'Cannot determine whether the array can store an error. Supply its cell type.');
-    return writesText && fail(
-      node,
-      'Cannot tell the type of the cells, which the text of an array shows. ' +
-        'Write it as the second argument: `arrayFrom(_, "number")`.'
+      fail(
+        node,
+        'Cannot determine whether the array can store an error. Supply its cell type.'
+      );
+    return (
+      writesText &&
+      fail(
+        node,
+        'Cannot tell the type of the cells, which the text of an array shows. ' +
+          'Write it as the second argument: `arrayFrom(_, "number")`.'
+      )
     );
   };
   const prelude: string[] = [];
@@ -1376,7 +1385,11 @@ export function lowerMachineProgram(
         const values = cells
           ? [read(a), quote(typeToString(cells))]
           : args.map(argument);
-        if (cells && plan.errors.storesErrors && arrayStorageKind(cells).storage === 'expression')
+        if (
+          cells &&
+          plan.errors.storesErrors &&
+          arrayStorageKind(cells).storage === 'expression'
+        )
           values.push('true');
         return resolve(node, head, env) + '(' + values.join(',') + ')';
       }
@@ -2031,17 +2044,31 @@ export function lowerMachineProgram(
         if (store) selection?.record(b, 'helper', { helper: 'store' });
         const replacement = store ? operands(b).at(-1)! : undefined;
         const checkedStore = sites.checked.get(b);
-        const many = !!store && operands(b).slice(1, -1).some((i, pos) => {
-          if (machineValue(i) !== null || stringValue(i) !== null ||
-              plan.kernels.integerExpression(i)) return false;
-          if (isFunction(checkedStore, 'ReplaceAt') &&
-              checkedStore.ops[pos + 1]?.type.matches('number | string | character')) return false;
-          return true;
-        });
+        const many =
+          !!store &&
+          operands(b)
+            .slice(1, -1)
+            .some((i, pos) => {
+              if (
+                machineValue(i) !== null ||
+                stringValue(i) !== null ||
+                plan.kernels.integerExpression(i)
+              )
+                return false;
+              if (
+                isFunction(checkedStore, 'ReplaceAt') &&
+                checkedStore.ops[pos + 1]?.type.matches(
+                  'number | string | character'
+                )
+              )
+                return false;
+              return true;
+            });
         const targetType = store ? stores.slot(a) : undefined;
         const fits = targetType && checkedStore?.type.matches(targetType);
         const cells =
-          replacement !== undefined && (many || (!fits && canHoldError(replacement)))
+          replacement !== undefined &&
+          (many || (!fits && canHoldError(replacement)))
             ? stores.listCell(a, b, many)
             : undefined;
         if (
