@@ -164,6 +164,8 @@ export function simplifyHyperbolic(x: Expression): RuleStep | undefined {
     const composed = inverseCompositionValue(op, arg);
     if (composed)
       return { value: composed, because: `${op}(${arg.operator}(x)) -> x` };
+    // sinh(i·x) = i·sin(x) only when sin reads radians.
+    if (ce.angularUnit !== 'rad') return undefined;
     const imaginary = imaginaryArgumentValue(op, arg);
     if (imaginary)
       return {

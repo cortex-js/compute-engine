@@ -391,6 +391,9 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
         because: `${op}(${arg.operator}(x)) -> algebraic`,
         purpose: 'transform',
       };
+    // The remaining identities read the argument in radians. In other
+    // units π is not a half turn and sin(i·x) needs a scale inside sinh.
+    if (ce.angularUnit !== 'rad') return undefined;
     const imaginary = imaginaryArgumentValue(op, arg);
     if (imaginary)
       return {

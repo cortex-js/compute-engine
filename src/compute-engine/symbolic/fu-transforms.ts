@@ -1612,6 +1612,8 @@ function extractPiFraction(arg: Expression): [number, number] | undefined {
 export function TR12i(expr: Expression): Expression | undefined {
   const ce = expr.engine;
 
+  // The table of tangent values and the sum A + B + C = π use radians.
+  if (ce.angularUnit !== 'rad') return undefined;
   if (expr.operator !== 'Add') return undefined;
   if (!isFunction(expr)) return undefined;
 
@@ -2159,7 +2161,7 @@ export function TRmorrie(expr: Expression): Expression | undefined {
   // and the result simplifies to 1/2^n
   //
   // This happens when minCoeff * (2^n + 1) = 1, i.e., minMult = 1/(2^n + 1)
-  if (isSymbol(baseArg, 'Pi')) {
+  if (ce.angularUnit === 'rad' && isSymbol(baseArg, 'Pi')) {
     const targetCoeff = 1 / (powerOf2n + 1);
     if (Math.abs(minMult - targetCoeff) < 1e-10) {
       // The sines cancel, result is just 1/2^n
