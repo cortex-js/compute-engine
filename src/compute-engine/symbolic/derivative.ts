@@ -8407,7 +8407,9 @@ export function blockValue(
       outerReads.size === 0
         ? result
         : e.subs(
-            Object.fromEntries(Object.keys(values).map((name) => [name, ce.Zero])),
+            Object.fromEntries(
+              Object.keys(values).map((name) => [name, ce.Zero])
+            ),
             { canonical: false }
           );
     for (const name of locals)
