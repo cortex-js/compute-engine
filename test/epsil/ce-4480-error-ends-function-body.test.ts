@@ -49,18 +49,8 @@ describe('a statement with an error value ends the body', () => {
     'a destructuring declaration':
       'let (a, b) = if s == "bad" { RuntimeError("k") } else { (1, 2) }\nprint("after")\na',
     'an assignment': 'let y = 1\ny = numberFrom(s)\nprint("after")\ny',
-    'a destructuring assignment':
-      'let a = 1\nlet b = 2\n(a, b) := (3, numberFrom(s))\nprint("after")\nb',
-    'an assignment to a variable and an element':
-      'let a = 1\nlet xs = [5, 6]\n(a, xs[1]) := (3, numberFrom(s))\nprint("after")\nxs[1]',
-    'a nested destructuring assignment':
-      'let a = 1\nlet b = 2\nlet c = 3\n((a, b), c) := ((1, numberFrom(s)), 3)\nprint("after")\nb',
-    'a range of a list':
-      'let xs = [1, 2, 3]\nxs[1..2] = numberFrom(s)\nprint("after")\nxs[1]',
     'an element of an array':
       'let a = arrayFrom([1, 2], "any")\na[1] = numberFrom(s)\nprint("after")\na[1]',
-    'an element of a matrix':
-      'let a = [[1, 2], [3, 4]]\na[1][2] = numberFrom(s)\nprint("after")\na[1][2]',
     'a field of an object':
       'let b = B(n: 1)\nb.n = numberFrom(s)\nprint("after")\nb.n',
     'an element of an array in an object':
@@ -115,51 +105,156 @@ print("early")
   });
 });
 
-// These statements report the error and do not end the body.
+// A persistent cell write or a destructuring with a matching shape stores
+// the failed part. The next statement still runs and can read other parts.
 test.each([
-  ['a list', 'let y = [1, 2]\ny[1] = numberFrom(s)\nlet z = y[1]', 'z'],
-  ['a dictionary', 'let y = {a: 1}\ny["a"] = numberFrom(s)', 'y["a"]'],
+  ['a list element', 'let x = [1, 2]\nx[1] = numberFrom(s)', 'x[2]', 'x[1]', 2],
   [
-    'a dictionary with a key `_array`',
-    'let y = {a: 1, _array: 2}\ny["a"] = numberFrom(s)',
-    'y["a"]',
+    'the last list element',
+    'let x = [1, 2, 3]\nx[-1] = numberFrom(s)',
+    'x[1]',
+    'x[3]',
+    1,
   ],
-])('one element of %s keeps its value', (_name, body, result) => {
-  const source =
-    'function f(s) {' + body + '\nprint("after")\n' + result + '}\n';
-  for (const [text, expected] of [
-    ['bad', 1],
-    ['9', 9],
-  ]) {
-    const call = source + 'f("' + text + '")';
-    const { value, lines } = interpret(call);
-    expect({ value: value.re, lines }).toEqual({
-      value: expected,
-      lines: ['after'],
-    });
-    expect(run(call)).toEqual({ value: expected, lines });
-  }
-});
-
-test.each(['0', '4', '-4', '_ > 1'])(
-  'a failed assignment at the index %s of a list ends the body',
-  (index) => {
-    const source = `function f(s) { let xs = [1, 2, 3]
-xs[${index}] = numberFrom(s)
+  ['a range', 'let x = [1, 2, 3]\nx[1..2] = numberFrom(s)', 'x[3]', 'x[2]', 3],
+  [
+    'a matrix element',
+    'let x = [[1, 2], [3, 4]]\nx[1][2] = numberFrom(s)',
+    'x[2][2]',
+    'x[1][2]',
+    4,
+  ],
+  [
+    'a dictionary entry',
+    'let x = {a: 1, b: 2}\nx["a"] = numberFrom(s)',
+    'x["b"]',
+    'x["a"]',
+    2,
+  ],
+  [
+    'a dictionary with an _array key',
+    'let x = {a: 1, _array: 2}\nx["a"] = numberFrom(s)',
+    'x["_array"]',
+    'x["a"]',
+    2,
+  ],
+  ['a tuple', 'let a = 1\nlet b = 2\n(a,b) := (3, numberFrom(s))', 'a', 'b', 3],
+  [
+    'a nested tuple',
+    'let a = 4\nlet b = 5\nlet c = 6\n((a,b),c) := ((1,numberFrom(s)),3)',
+    'a+c',
+    'b',
+    4,
+  ],
+] as const)(
+  '%s permits a failed part and continues',
+  (_, write, other, cell, expectedOther) => {
+    const define = `function f(s) { ${write}
 print("after")
-3 }
-isError(f("bad"))`;
-    const { value, lines } = interpret(source);
-    expect({ value: value.json, lines }).toEqual({ value: 'True', lines: [] });
-    expect(run(source)).toEqual({ value: true, lines: [] });
+[${other}, ${cell}] }`;
+    for (const text of ['bad', '9']) {
+      const failed = text === 'bad';
+      const source = `${define}
+let parts = f("${text}")
+[parts[1], ${failed ? 'isError(parts[2])' : 'parts[2]'}]`;
+      const reference = interpret(source);
+      expect(reference.value.json).toEqual([
+        'List',
+        expectedOther,
+        failed ? 'True' : 9,
+      ]);
+      expect(reference.lines).toEqual(['after']);
+      expect(run(source)).toEqual({
+        value: [expectedOther, failed ? true : 9],
+        lines: ['after'],
+      });
+    }
   }
 );
 
-test('the last element of a list keeps its value at the index -1', () => {
-  const source =
-    'function f(s) { let xs = [1, 2, 3]\nxs[-1] = numberFrom(s)\nxs[3] }\nf("bad")';
-  expect(interpret(source).value.re).toBe(3);
-  expect(run(source).value).toBe(3);
+test('a binding that reads a failed cell ends the body after the write', () => {
+  const define = `function f(s) { let y = [1,2]
+y[1] = numberFrom(s)
+print("stored")
+let z = y[1]
+print("read")
+z }`;
+  const bad = define + '\nisError(f("bad"))';
+  expect(interpret(bad)).toMatchObject({
+    value: { json: 'True' },
+    lines: ['stored'],
+  });
+  expect(run(bad)).toEqual({ value: true, lines: ['stored'] });
+  const good = define + '\nf("9")';
+  expect(interpret(good)).toMatchObject({
+    value: { re: 9 },
+    lines: ['stored', 'read'],
+  });
+  expect(run(good)).toEqual({ value: 9, lines: ['stored', 'read'] });
+});
+
+test('a mixed destructuring stores both parts after checking the destinations', () => {
+  const define = `function f(s) { let a = 1
+let xs = [5,6]
+(a,xs[1]) := (3,numberFrom(s))
+print("after")
+[a,xs[1],xs[2]] }`;
+  for (const text of ['bad', '9']) {
+    const failed = text === 'bad';
+    const source = `${define}
+let parts = f("${text}")
+[parts[1],${failed ? 'isError(parts[2])' : 'parts[2]'},parts[3]]`;
+    const reference = interpret(source);
+    expect(reference.value.json).toEqual(['List', 3, failed ? 'True' : 9, 6]);
+    expect(reference.lines).toEqual(['after']);
+    // A compiled write must establish every destination before committing any.
+    expect(compileEpsil(source, { structured: true })).toMatchObject({
+      kind: 'declined',
+      message: expect.stringContaining('validate all destinations'),
+    });
+  }
+});
+
+test.each(['0', '4', '-4'])(
+  'the invalid index %s ends the body independently of the replacement',
+  (index) => {
+    const define = `function f(s) { let xs = [1, 2, 3]
+xs[${index}] = numberFrom(s)
+print("after")
+3 }`;
+    for (const text of ['bad', '9']) {
+      const source = `${define}\nf("${text}")`;
+      const reference = interpret(source);
+      expect(reference.value.toString()).toContain('out-of-range');
+      expect(reference.lines).toEqual([]);
+      const actual = run(source);
+      expect(actual.value).toBeInstanceOf(Error);
+      expect((actual.value as Error).message).toContain('out-of-range');
+      expect(actual.lines).toEqual([]);
+    }
+  }
+);
+
+test('a predicate selects all matching cells of a list', () => {
+  const source = `function f(s) { let xs = [1,2,3]
+xs[_ > 1] = numberFrom(s)
+print("after")
+xs }
+let bad = f("bad")
+[bad[1], isError(bad[2]), isError(bad[3]), f("9")]`;
+  const reference = interpret(source);
+  expect(reference.value.json).toEqual([
+    'List',
+    1,
+    'True',
+    'True',
+    ['List', 1, 9, 9],
+  ]);
+  expect(reference.lines).toEqual(['after', 'after']);
+  expect(run(source)).toEqual({
+    value: [1, true, true, [1, 9, 9]],
+    lines: ['after', 'after'],
+  });
 });
 
 test('an error at a discarded position is not a failure', () => {
@@ -182,19 +277,21 @@ f("9")`;
   expect(run(source).value).toEqual([9, 2]);
 });
 
-test('an outer variable keeps its value', () => {
-  const source =
-    'let a = 1\nlet b = 2\nfunction f(s) scope { a = numberFrom(s) }\n' +
-    'function g(s) scope { (a, b) := (5, numberFrom(s)) }\n' +
-    '[isError(f("bad")), isError(g("bad")), a, b]';
+test('outer variables show the stored values after a function exits', () => {
+  const source = `let a = 1
+let b = 2
+function f(s) scope { a = numberFrom(s) }
+function g(s) scope { (a,b) := (5,numberFrom(s)) }
+[isError(f("bad")), isError(a), isError(g("bad")), a, isError(b)]`;
   expect(interpret(source).value.json).toEqual([
     'List',
     'True',
     'True',
-    1,
-    2,
+    'False',
+    5,
+    'True',
   ]);
-  expect(run(source).value).toEqual([true, true, 1, 2]);
+  expect(run(source).value).toEqual([true, true, false, 5, true]);
 });
 
 describe('a statement of the program', () => {
