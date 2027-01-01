@@ -4,6 +4,9 @@ import { splitGraphemeClusters } from '../common/grapheme-splitter.js';
 import { condition as conditionText } from '../compute-engine/compilation/text-runtime.js';
 import { rangeCount } from '../compute-engine/numerics/range-count.js';
 
+// The default automatic capture limit of `ce.maxCollectionSize`.
+export const MAX_LISTED_SIZE = 10_000;
+
 type Sequence = unknown[] | string;
 type Callback = (...args: unknown[]) => unknown;
 type Span = { start?: number; end?: number; step?: number };
@@ -680,8 +683,19 @@ function collections(elements: (value: unknown) => unknown[]) {
             list(x) ? x : typeof x === 'string' ? elements(x) : [x]
           ),
     Flatten: flatten,
-    Repeat: (value: unknown, count: number) =>
-      Array<unknown>(count).fill(value),
+    Repeat(value: unknown, count: number, pure?: boolean) {
+      if (count <= 0) return [];
+      // A value supplied by a caller can itself be a function. Only a
+      // direct call carries a deferred element and its purity.
+      if (pure === undefined) return Array<unknown>(count).fill(value);
+      const element = value as () => unknown;
+      if (pure) return Array<unknown>(count).fill(element());
+      if (count > MAX_LISTED_SIZE)
+        throw new RangeError(
+          'This list exceeds the automatic materialization limit.'
+        );
+      return Array.from({ length: count }, element);
+    },
     Ordering(xs: Sequence, order: Ordering = by(identity)) {
       if (!isOrdering(order)) throw new TypeError('Expected an ordering.');
       const values = elements(xs);

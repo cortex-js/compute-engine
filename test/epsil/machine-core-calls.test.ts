@@ -452,6 +452,17 @@ test('coefficient intermediates preserve the multiplicity of polynomial roots', 
   ]);
 });
 
+test('a decimal product supplies the same coefficient with or without Evaluate', () => {
+  const source = 'solve(x^2+2*x-0.1*0.2==0,x)';
+  const roots = reference(source).N().ops!.map((x) => x.re);
+  for (const formula of ['0.1*0.2', 'evaluate(0.1*0.2)']) {
+    const unit = program(source.replace('0.1*0.2', formula));
+    const result = unit.link({ monicSolve: coreMonicSolve }).run() as number[];
+    expect(result).toHaveLength(2);
+    roots.forEach((root, i) => expect(result[i]).toBeCloseTo(root, 12));
+  }
+});
+
 test('fractional cancellation cannot erase a root', () => {
   const source =
     'let a=0.125\nsolve(x^2+2*x+((a+9007199254740990)-9007199254740989)==0,x)';

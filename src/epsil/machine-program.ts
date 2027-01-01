@@ -674,6 +674,8 @@ export function lowerMachineProgram(
 
   /** Whether the test of the operands of `n` computes `x` before the call. */
   function isComputedFirst(n: Node, x: Node, env: Scope): boolean {
+    // A count that can fail must not force the held element.
+    if (plan.kernels.op(n) === 'Repeat' && operands(n)[0] === x) return false;
     if (operator(x) === 'Function') return false;
     if (symbol(x) === '_') return true;
     const index = plan.references.get(x);
@@ -1537,6 +1539,17 @@ export function lowerMachineProgram(
           ? expr(b, local)
           : '(' + read(b) + ')(' + input + ')';
         return '((' + input + ')=>' + stage + ')(' + read(a) + ')';
+      }
+      case 'Repeat': {
+        if (args.length !== 2 || args.some((x) => operator(x) === 'Spread'))
+          return fail(node);
+        // Literals can use the ordinary fill. Even a pure read of a name
+        // has to wait for the count, which can change the binding.
+        if (machineValue(a) !== null || stringValue(a) !== null) break;
+        const checked = sites.checked.get(node);
+        if (!isFunction(checked, 'Repeat')) return fail(node);
+        const pure = checked.op1.isPure;
+        return `${reference(node)}(()=>(${read(a)}),${read(b)},${pure})`;
       }
       case 'WithRandomSeed':
         selection?.record(node, 'helper', { helper: 'seed' });

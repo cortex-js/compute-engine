@@ -62,6 +62,13 @@ test('differentiate explicit values and literal rows in the same system', () => 
   );
 });
 
+test.each([
+  ['let f=u^2\nconst vars=[u]\nlet g=jacobianMatrix([f],evaluate(vars))[1]\nevalAt(g,vars,[3])', [6]],
+  ['let f=u^2\nlet g=jacobianMatrix([f+u],[u])[1]\nevalAt(g,[u],[3])', [7]],
+] as const)('read the stored formula in a Jacobian row in %s', (body, expected) => {
+  compare(helper + body, expected);
+});
+
 test('each call binds a formula in its own variable order', () => {
   compare(
     helper +
@@ -99,8 +106,6 @@ test('read only the requested coordinates', () => {
 
 test.each([
   'evalAt(u-v,[u,u],[3,2])',
-  'let f=u^2\nconst vars=[u]\nlet g=jacobianMatrix([f],evaluate(vars))[1]\nevalAt(g,vars,[3])',
-  'let f=u^2\nlet g=jacobianMatrix([f+u],[u])[1]\nevalAt(g,[u],[3])',
   'evalAt(u,[u],[i])',
   'evalAt(u,[u,v],[3,i])',
   'evalAt(u,[u],["bad"])',

@@ -402,6 +402,16 @@ test.each(['p', 'evaluate(p)'])('preserves exact uses of a substitution into %s'
   expect(compile('let p=x+y\nlet q='+point+'\nreplaceAll(q,Rule(y,3))').link().run()).toBe(4);
 });
 
+test.each(['p', 'evaluate(p)'])('keeps the unsupplied coordinate of %s', (target) => {
+  const source = `let p=x+y\nlet q=replaceAll(${target},Rule(x,1))\nq-y`;
+  expect(compile(source).link().run()).toBe(1);
+});
+
+test.each(['p', 'evaluate(p)'])('preserves exact arithmetic before rounding %s', (target) => {
+  const source = `let p=x/49\nlet q=replaceAll(${target},Rule(x,1))\n[floor(q*49),q*49==1]`;
+  expect(compile(source).link().run()).toEqual([1, true]);
+});
+
 test('a second coordinate does not change the domain of an independent root',()=>{
   expect(compile('[replaceAll(evaluate(sqrt(x)),Rule(x,4)),replaceAll(evaluate(y+1),Rule(y,3))]').link().run()).toEqual([2,4]);
 });
@@ -437,6 +447,9 @@ test.each(['p','evaluate(p)'])('applies ordered rules to %s', (target) => {
 });
 
 test.each([
+  ['print([q for i in 1..2])', '[1/3,1/3]'],
+  ['print(if true {q} else {0})', '1/3'],
+  ['print(first([q]))', '1/3'],
   ['f(t)=print([t])\nf(q)', '[1/3]'],
   ['f(t)=t\nprint(f(q))', '1/3'],
   ['function f(t) console {print(t)\nt+1}\nf(q)', '1/3'],

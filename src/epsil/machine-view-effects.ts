@@ -17,6 +17,7 @@ import {
 import { errorSources, type MachineErrors } from './machine-errors.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
 import { mathHeads } from './machine-math.js';
+import { MAX_LISTED_SIZE } from './machine-lists.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 import type { MachinePipes } from './machine-pipes.js';
 import type { EpsilSiteBinding } from './program-sites.js';
@@ -94,8 +95,6 @@ const LISTING_READERS = words(
 );
 // These stop at the first error that their function gives.
 const STOPS_AT_ERROR = words(`Partition GroupBy CountIf Count`);
-// The default automatic capture limit of `ce.maxCollectionSize`.
-const MAX_LISTED_SIZE = 10_000;
 const LOOPS = words(`Loop ParallelLoop Comprehension ParallelComprehension`);
 
 const REASON =

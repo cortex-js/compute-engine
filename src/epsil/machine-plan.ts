@@ -672,10 +672,48 @@ export function verifyMachinePlan(
   let parallel: Node | undefined;
   let seeded = false;
   let hasSolver = false;
+  let ruleStages: Set<Expression['sourceOffsets']> | undefined;
+  // Core already selected the rule stages, including named rules. Keep
+  // the original operands and their bindings on the private machine tree.
+  function lowerRuleStage(n: Node) {
+    if (typeof n !== 'object' || !('fn' in n) || !n.sourceOffsets) return;
+    ruleStages ??= new Set(
+      program.getSubexpressions('ReplaceAll').map((x) => x.sourceOffsets)
+    );
+    if (!ruleStages.has(n.sourceOffsets)) return;
+    const [target, stage] = operands(n);
+    // A preceding pipe supplies its result. A name and a compound
+    // expression have the same semantics as in a direct ReplaceAll.
+    n.fn = [
+      'ReplaceAll',
+      operator(target) === 'Pipe' ? ['Evaluate', target] : target,
+      stage,
+    ];
+    // The parser qualifies arrow rules so a local Rule cannot capture them.
+    for (const rule of operator(stage) === 'List' ? operands(stage) : [stage]) {
+      if (
+        typeof rule !== 'object' ||
+        !('fn' in rule) ||
+        rule.fn[0] !== 'Apply'
+      )
+        continue;
+      const [module, ...args] = operands(rule);
+      if (
+        operator(module) === 'Module' &&
+        operands(module).length === 1 &&
+        symbol(operands(module)[0]) === 'Rule'
+      )
+        rule.fn = ['Rule', ...args];
+    }
+  }
   function visit(n: Node, owner: Node) {
+    let head = operator(n);
+    if (head === 'Pipe') {
+      lowerRuleStage(n);
+      head = operator(n);
+    }
     const range =
       typeof n === 'object' && 'sourceOffsets' in n && n.sourceOffsets;
-    const head = operator(n);
     if (head === 'ParallelLoop' || head === 'ParallelComprehension')
       parallel = n;
     if (head === 'WithRandomSeed') seeded = true;

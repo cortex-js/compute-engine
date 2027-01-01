@@ -34,6 +34,45 @@ function attribute(n: Node, key: string) {
   return pair && operands(pair)[1];
 }
 
+// A solver and the helpers supplying its equations may return partially
+// substituted formulas. The model checks that all calls close before
+// emitting code. Until then these substitutions are still symbolic.
+function solverHelpers(
+  statements: Node[],
+  facts: KernelFacts,
+  points: ReadonlyMap<Node, Point>
+) {
+  const helpers = new Map<Node, Node>();
+  if (!points.size) return helpers;
+  const { op, id, parents } = facts;
+  const solvers = new Set<number>();
+  const containsSolve = (n: Node): boolean =>
+    op(n) === 'Solve' || operands(n).some(containsSolve);
+  for (const n of statements) {
+    if (operator(n) !== 'DefineFunction') continue;
+    const [name, fn] = operands(n);
+    if (containsSolve(fn)) solvers.add(id(name));
+  }
+  if (!solvers.size) return helpers;
+  function suppliesSolver(call: Node) {
+    if (!operator(call)) return false;
+    for (let p: Node | undefined = call; p; p = parents.get(p))
+      if (solvers.has(id(p))) return true;
+    return false;
+  }
+  for (const def of statements) {
+    if (operator(def) !== 'DefineFunction') continue;
+    const [name, fn] = operands(def);
+    const body = operands(fn)[0];
+    if (op(body) !== 'Block') continue;
+    const call = operands(body).at(-1);
+    if (!call || !points.has(call)) continue;
+    if (solvers.has(id(name)) || facts.matched(id(name)).some(suppliesSolver))
+      helpers.set(call, def);
+  }
+  return helpers;
+}
+
 // An inspection of syntax requires a representation before the first
 // substitution. Ordinary numerical models keep their point kernels.
 export function rewritePlan(
@@ -84,17 +123,31 @@ export function rewritePlan(
   // Existing numerical models can still expose a value to a direct
   // inspection. Follow local values until a numerical consumer. This is
   // only a veto on erasure, never permission to erase a new expression.
-  function inspected(x: Node, visited = new Map<Node, boolean>()): boolean {
+  function inspected(
+    x: Node,
+    stored = false,
+    visited = new Map<Node, boolean>()
+  ): boolean {
     if (outputs.has(x)) return false;
     if (visited.has(x)) return visited.get(x)!;
     // A cycle proves nothing. A second read through the same path,
     // however, must see the completed result of the first read.
     visited.set(x, false);
-    const result = observe(x, (n) => inspected(n, visited));
+    // A higher-order argument supplies a callback, not the result of a
+    // particular call. Its numerical model still checks direct inspections.
+    const callback =
+      symbol(x) &&
+      facts.bindings[id(x)]?.form === 'function' &&
+      typeof op(facts.parents.get(x)!) === 'number';
+    const result = observe(
+      x,
+      (n) => inspected(n, stored && !callback, visited),
+      stored
+    );
     visited.set(x, result);
     return result;
   }
-  function observe(x: Node, next: (n: Node) => boolean): boolean {
+  function observe(x: Node, next: (n: Node) => boolean, stored: boolean): boolean {
     const p = facts.parents.get(x);
     if (!p) return false;
     const head = op(p);
@@ -107,6 +160,7 @@ export function rewritePlan(
       const uses = facts.completeUses(name);
       // Mixed-use model parameters need the model's own proof. A
       // parameter used solely for inspection always needs a value.
+      if (stored) return !uses || uses.some(next);
       return !!uses?.length && uses.every(next);
     }
     switch (head) {
@@ -123,21 +177,24 @@ export function rewritePlan(
         return facts.matched(id(operands(p)[0])).some(next);
       case 'Block':
         return operands(p).at(-1) === x && next(p);
+      case 'Program':
+      case 'N':
+      case 'Length':
+        return false;
+      case 'List':
+      case 'Tuple':
+      case 'Dictionary':
+      case 'KeyValuePair':
+      case 'Function':
+      case 'Typed':
+      case 'Re':
+      case 'Im':
+        return next(p);
       default:
-        return (
-          (mathHeads.has(head) ||
-            [
-              'List',
-              'Tuple',
-              'Dictionary',
-              'KeyValuePair',
-              'Function',
-              'Simplify',
-              'Re',
-              'Im',
-            ].includes(head)) &&
-          next(p)
-        );
+        // A comparison, rounding operation or other consumer may observe
+        // a lost fraction. Only follow transport to a numerical exit.
+        if (stored) return true;
+        return (mathHeads.has(head) || head === 'Simplify') && next(p);
     }
   }
   const exact = new Map<Node, Node>();
@@ -249,16 +306,24 @@ export function rewritePlan(
     }
   }
   const recurrences = recurrencePlans(statements, facts, points, outputs);
-  for (const call of points.keys())
+  const modelHelpers = solverHelpers(statements, facts, points);
+  for (const [call, { args: [target], order }] of points) {
     if (
-      !recurrences.points.has(call) &&
-      !outputs.has(call) &&
-      (symbol(operands(call)[0]) || inspected(call))
-    ) {
-      // Exact values must also stay out of the local numerical slices.
-      points.delete(call);
-      required ??= call;
-    }
+      recurrences.points.has(call) ||
+      modelHelpers.has(call) ||
+      outputs.has(call)
+    )
+      continue;
+    const stored = !!symbol(target);
+    const def = stored && facts.definition(id(target));
+    const init = def && initializer(def);
+    // Indexed samples and closed sums have dedicated model checks.
+    const sum =
+      init && op(init) === 'Simplify' && op(operands(init)[0]) === 'Sum';
+    if (!inspected(call, stored && !!order.length && !sum)) continue;
+    points.delete(call);
+    required ??= call;
+  }
   // A real annotation alone also admits an exact Core value. Use the
   // same boundary for a comparison and a numerical slice. Only direct
   // callers can establish the representation of a parameter.
@@ -279,7 +344,9 @@ export function rewritePlan(
     return inputs.get(i)!;
   }
   if (points.size) required ??= fixedPoint;
-  if (!required) return { points, native, outputs, recurrences };
+  if (!required)
+    return { points, native, outputs, recurrences, modelHelpers };
+  for (const n of modelHelpers.keys()) points.delete(n);
   const comparison = (x: Node) => scalar.has(x) && operands(x).every(native);
   // Decline a directly returned quotation or an open release. Other
   // results cross the same checked boundary as propositions. An unrelated
@@ -316,6 +383,7 @@ export function rewritePlan(
     if (kind === 'library' && symbolicOperation(engine, name)) math.add(name);
   return {
     points,
+    modelHelpers,
     native,
     outputs,
     recurrences,

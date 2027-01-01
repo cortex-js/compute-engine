@@ -69,6 +69,7 @@ export function planFormulas(
   engine: Expression['engine'],
   {
     points: replacements,
+    modelHelpers,
     rewrite,
     native,
     outputs,
@@ -221,18 +222,6 @@ export function planFormulas(
     }
   }
   if (!variables.length && !derivatives.size && !equalities.size) return result;
-  const modelFunctions = new Set<number>();
-  const partialSubstitutions = new Set<Node>();
-  // A helper that solves coefficients and returns a partially substituted
-  // formula can disappear only when every call becomes a closed slice.
-  const solvers = new Set<number>();
-  const containsSolve = (n: Node): boolean =>
-    op(n) === 'Solve' || operands(n).some(containsSolve);
-  for (const n of statements) {
-    if (operator(n) !== 'DefineFunction') continue;
-    const [name, fn] = operands(n);
-    if (containsSolve(fn)) solvers.add(id(name));
-  }
   function include(n: Node) {
     if (
       symbol(n) &&
@@ -242,35 +231,23 @@ export function planFormulas(
       variables.push(id(n));
     else operands(n).forEach(include);
   }
-  if (solvers.size) {
-    // Include substitution helpers supplying equations to a solver.
-    // An unrelated procedure ending in ReplaceAll keeps its runtime call.
-    const cohort = new Set(solvers);
-    for (const [ref, index] of refs)
-      if (operator(ref) && inside(ref, (p) => solvers.has(id(p))))
-        cohort.add(index);
-    for (const n of statements) {
-      if (operator(n) !== 'DefineFunction') continue;
-      const [name, fn] = operands(n);
-      if (!cohort.has(id(name))) continue;
-      const body = operands(fn)[0];
-      if (op(body) !== 'Block' || !replacements.has(operands(body).at(-1)!))
-        continue;
-      // Partial substitution in a symbolic solve needs one static
-      // signature. Indexed helpers can have a different order per call.
-      if (indexed.has(operands(body).at(-1)!) || !immutable(name))
-        throw new UnsupportedProgram(name);
-      modelFunctions.add(id(name));
-      specialized.add(fn);
-      partialSubstitutions.add(operands(body).at(-1)!);
-    }
+  const modelFunctions = new Set<number>();
+  const partialSubstitutions = new Set<Node>();
+  for (const [call, def] of modelHelpers) {
+    if (!replacements.has(call)) continue;
+    const [name, fn] = operands(def);
+    if (indexed.has(call) || !immutable(name)) throw new UnsupportedProgram(name);
+    modelFunctions.add(id(name));
+    specialized.add(fn);
+    partialSubstitutions.add(call);
+  }
+  if (modelFunctions.size) {
     const touches = (n: Node): boolean =>
       variables.includes(id(n)) ||
       modelFunctions.has(id(n)) ||
       operands(n).some(touches);
-    if (modelFunctions.size)
-      for (const n of statements)
-        if (operator(n) === 'Declare' && touches(n)) include(n);
+    for (const n of statements)
+      if (operator(n) === 'Declare' && touches(n)) include(n);
   }
   // A formal substitution can leave free names until its enclosing
   // Simplify. Only a fully reduced scalar may leave that expression.
@@ -320,8 +297,19 @@ export function planFormulas(
   const reject = (n: Node): never => {
     throw new UnsupportedProgram(n, 'Cannot close this symbolic expression.');
   };
+  // Calculus binds each written coordinate locally. A formula read from
+  // the caller uses the outer symbol of the same spelling.
+  function coordinate(t: Node, local: Map<number, Formula>, alias?: string) {
+    if (bindings[id(t)]?.form !== 'parameter') return variable(t);
+    const name =
+      alias ?? names[variables.findIndex((i) => bindings[i].name === symbol(t))];
+    if (!name) return reject(t);
+    local.set(id(t), ce.symbol(name));
+    return name;
+  }
   const scalar = (v: Formula, n: Node) => (Array.isArray(v) ? reject(n) : v);
   const variable = (n: Node) => names[variables.indexOf(id(n))] ?? reject(n);
+
   // A tuple can supply coordinates to a scalar kernel. An exposed tuple
   // would lose its tag in the nested list representation of a slice.
   const tuples = new WeakSet<Formula[]>();
@@ -417,17 +405,12 @@ export function planFormulas(
         limits.length !== 2 ||
         !Number.isSafeInteger(start) ||
         !Number.isSafeInteger(end) ||
-        bindings[id(formal)]?.form !== 'parameter' ||
-        op(a) !== 'Evaluate'
+        bindings[id(formal)]?.form !== 'parameter'
       )
         return reject(n);
-      const name =
-        names[variables.findIndex((i) => bindings[i].name === symbol(formal))];
-      if (!name) return reject(n);
-      const x = scalar(
-        lower(a, new Map(env).set(id(formal), ce.symbol(name)), depth + 1),
-        a
-      );
+      const local = new Map(env);
+      const name = coordinate(formal, local);
+      const x = scalar(lower(a, local, depth + 1), a);
       const degree = polynomialDegree(x, name);
       if (degree < 0 || degree > 16) return reject(n);
       const bounds = ce.box(['Tuple', name, start!, end!]);
@@ -489,21 +472,14 @@ export function planFormulas(
               variableList(operands(b)[0], facts))
             : undefined;
       if (!columns) return reject(b);
-      // Jacobian rows are quoted. Resolving a stored name inside a row
-      // would differentiate its value instead of the symbol as written.
-      function heldRow(x: Node): boolean {
-        if (op(x) === 'Evaluate') return true;
-        if (symbol(x)) return bindings[id(x)]?.kind === 'unresolved';
-        return typeof op(x) === 'string' && operands(x).every(heldRow);
-      }
-      if (op(a) !== 'Evaluate' && (op(a) !== 'List' || !heldRow(a)))
-        return reject(a);
-      const xs = read(a);
+      const local = new Map(env);
+      const wrt = columns.map((t) => coordinate(t, local));
+      const xs = lower(a, local, depth + 1);
       if (!Array.isArray(xs)) return reject(n);
       return xs.map((x) =>
-        columns.map(
-          (t) =>
-            differentiate(scalar(x, a), variable(t))?.simplify() ?? reject(n)
+        wrt.map(
+          (name) =>
+            differentiate(scalar(x, a), name)?.simplify() ?? reject(n)
         )
       );
     }
@@ -515,17 +491,9 @@ export function planFormulas(
       const [body, ...formals] = args;
       if (!formals.length || formals.length > 4) return reject(n);
       const local = new Map(env);
-      const wrt = formals.map((formal) => {
-        if (bindings[id(formal)]?.form !== 'parameter') return variable(formal);
-        const name =
-          derivatives.get(n)?.name ??
-          names[
-            variables.findIndex((j) => bindings[j].name === symbol(formal))
-          ];
-        if (!name) return reject(n);
-        local.set(id(formal), ce.symbol(name));
-        return name;
-      });
+      const wrt = formals.map((t) =>
+        coordinate(t, local, derivatives.get(n)?.name)
+      );
       let d = scalar(lower(body, local, depth + 1), body);
       for (const name of wrt)
         d = differentiate(d, name)?.simplify() ?? reject(n);

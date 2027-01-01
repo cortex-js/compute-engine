@@ -545,7 +545,7 @@ function monicInputs(lhs: Node, variable: number, facts: KernelFacts) {
   const signs: number[] = [];
   let dynamic = false;
   let remaining = 32;
-  function real(x: Node, explicit = false): Bounds | undefined {
+  function real(x: Node, coefficient = false): Bounds | undefined {
     if (--remaining < 0) return;
     const literal = literalBounds(x);
     if (literal) return literal;
@@ -567,12 +567,12 @@ function monicInputs(lhs: Node, variable: number, facts: KernelFacts) {
     const b = real(args[1]);
     if (!a || !b) return;
     const integers = a[2] && b[2];
-    // An explicitly evaluated product of two machine values has one
+    // A coefficient that multiplies two machine values has one
     // rounding. Longer floating expressions can reassociate in Core.
     if (
       !integers &&
       !(
-        explicit &&
+        coefficient &&
         head === 'Multiply' &&
         args.every((arg) => symbol(arg) || finiteLiteral(arg) !== undefined) &&
         [a, b].some(([lo, hi]) => lo === hi && !Number.isInteger(lo))
@@ -617,10 +617,11 @@ function monicInputs(lhs: Node, variable: number, facts: KernelFacts) {
       coefficient = operands(right)[0];
     }
     const input = facts.explicit(coefficient) ?? coefficient;
-    if (!real(input, input !== coefficient)) return;
-    // An explicitly evaluated calculation also needs a machine input
-    // when it contains only literals, outside the closed integer grammar.
-    dynamic ||= input !== coefficient && finiteLiteral(input) === undefined;
+    const bounds = real(input, true);
+    if (!bounds) return;
+    // A product of decimal literals also lies outside the closed integer
+    // grammar, whether or not the coefficient was wrapped in Evaluate.
+    dynamic ||= (input !== coefficient || !bounds[2]) && finiteLiteral(input) === undefined;
     inputs.unshift(input);
     signs.unshift(op(term) === 'Add' ? 1 : -1);
     term = left;

@@ -247,6 +247,10 @@ describe('Structured execution against the interpreter', () => {
     'let n=0\nfor x in [3,2,1] { n+=x\nprint(n) }\nn',
     'match (1,2) { (x,y) => (y,x) }',
     'withRandomSeed(7, randomChoice([1,2,3],4))',
+    'withRandomSeed(42, repeat(random(1..6), 8))',
+    'withRandomSeed(42, repeat(sum(map(i => random(), 1..2)), 3))',
+    'let fs = repeat(x => x+1, 2)\nfs[1] == fs[2]',
+    'let xs = repeat(arrayFrom([1]), 2)\nxs[1] == xs[2]',
     'characters("abc") == characters("abc")',
     'stringJoin(["one","two"],"-")',
     '[1,2][8] ?? 5',
@@ -651,6 +655,11 @@ describe('A list whose elements change a variable', () => {
   }
 
   test.each<[string, unknown]>([
+    ['[repeat(t(0), t(0)+1), n]', list(list(2, 3), 3)],
+    ['[repeat(n, t(0)+1), n]', list(list(1, 1), 1)],
+    ['repeat(t(0), numberFrom("3"))', list(1, 2, 3)],
+    ['[repeat(t(0), 0), repeat(t(0), -1), n]', list(list(), list(), 0)],
+    ['let x=t(0)\n[repeat(x, 3), n]', list(list(1, 1, 1), 1)],
     ['map(t, 1..2)\nn', 2],
     ['let xs = [1, 2]\nxs |> t\nn', 2],
     ['[map(t, [1, 2]), t(9)]', list(list(1, 2), 3)],
@@ -667,6 +676,14 @@ describe('A list whose elements change a variable', () => {
   ])('finishes bounded effects before the next operand in %s', (body, value) => {
     expect(interpret(tick + body).expected).toEqual(value);
     compare(tick + body);
+  });
+
+  test('an oversized repeat stops before the first effect', () => {
+    const unit = compileEpsil('repeat(print(1), 10001)', { structured: true });
+    if (unit.kind !== 'compiled') throw Error(unit.message);
+    const log = jest.fn();
+    expect(() => unit.program.link({ log }).run()).toThrow(/materialization/);
+    expect(log).not.toHaveBeenCalled();
   });
 
   test.each([

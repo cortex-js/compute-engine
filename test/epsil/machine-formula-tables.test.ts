@@ -10,6 +10,18 @@ const sampled =
 describe('Closed polynomial tables', () => {
   test.each([
     {
+      source: `const g = [u^2 + v, u * v]
+const j = jacobianMatrix(g, [u, v])
+replaceAll(j, [Rule(u, 1), Rule(v, 2)])`,
+      expected: [[2, 1], [2, 1]],
+    },
+    {
+      source: `let s = [1 - x, x]
+let k = [integrate(s[r] * s[r], (x, 0, 1)) for r in 1..2]
+N(k)`,
+      expected: [1 / 3, 1 / 3],
+    },
+    {
       source: `const fs = [a-b,b-a]
 [replaceAll(evaluate(fs[1]), Rule(a,4),Rule(b,1)),
  [replaceAll(evaluate(fs[k]), Rule(b,2),Rule(a,5)) for k in 1..2]]`,

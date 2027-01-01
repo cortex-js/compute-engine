@@ -26,12 +26,11 @@ results of the first run are in
 - A comment `workaround (CE-<n>): …` marks code that an open issue makes
   necessary. Write the natural code when the issue is closed. A `workaround`
   comment with no number marks a rule of the language.
-- The interpreter reads the formula in a variable or a parameter without
-  `evaluate`: `replaceAll(e, Rule(x, 3))`, `D(g[i], x)`. The standalone compiler
-  (`compileEpsil`) accepts some of these calls only with `evaluate(e)`. Before
-  you remove an `evaluate`, check that the program still compiles there
-  (`test/epsil/machine-*.test.ts`). A variable operand that is not itself the
-  name, as in `D(f, evaluate(xs[i]))`, needs `evaluate` in both.
+- Both the interpreter and the standalone compiler read a formula from a
+  variable or parameter in `replaceAll(e, Rule(x, 3))` and `D(g[i], x)`.
+  Keep `evaluate` for a computed variable such as `D(f, evaluate(xs[i]))`
+  and for a compound target such as `replaceAll(evaluate(kBeam[r][c]), Rule(h, he))`
+  when the rule should act on the value of the target.
 - Call a library function by its own name. Do not define a function that only
   renames one (`xor(a, b) = bitXor(a, b)`): it hides the library from the
   reader, and an untyped one can stop the compilation of its callers. A helper

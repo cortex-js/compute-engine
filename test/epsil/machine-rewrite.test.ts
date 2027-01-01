@@ -59,6 +59,24 @@ test.each([
   expect(linked.run()).toBe(true);
 });
 
+test.each([
+  ['let w=x^2+1\nw |> x -> 3', 10],
+  ['let w=x^2+1\nlet r=Rule(x,3)\nw |> r', 10],
+  ['let w=x^2+y\nw |> [x -> 3, y -> 2]', 11],
+  ['let x=5\nx |> x -> 3', 5],
+  ['let x=5\nx^2+1 |> x -> 3', 10],
+  ['let w=x^2+1\nw |> x -> y |> y -> 3', 10],
+  ['function Rule(a,b){a+b}\nx |> x -> 3', 3],
+  ['function Rule(a,b){a+b}\n1 |> Rule(3)', 4],
+] as const)('follows Core’s rule stage decision in %s', (source, expected) => {
+  const ref = executeEpsil(new ComputeEngine(), source, { mode: 'interpret' });
+  expect(ref.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  expect(ref.value.re).toBe(expected);
+  const entry = compile(source).link();
+  expect(entry.run()).toBe(expected);
+  expect(entry.run()).toBe(expected);
+});
+
 test.each(['==', '==='])('checks every operand in a %s chain', (op) => {
   const source = 'let h=Hold(x)\nisTrue(1' + op + '1' + op + '2)';
   expect(compile(source).link().run()).toBe(false);
