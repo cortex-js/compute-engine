@@ -15,6 +15,7 @@ test.each([
   'function f(x: real) { x<1 }\nlet h=Hold(1/3)\nisTrue(f(ReleaseHold(h)))',
   'function f(x: real) { (x+1)/3 }\nlet h=Hold(y)\nlet v=f(1)\nhead(v)===Rational',
   'let h=Hold(y)\n1<2',
+  'kelly(p)=2p\nlet w=f^2+1\nsimplify(w |> f -> kelly(1/3))===13/9',
   'isTrue(p or not p)',
   'isTrue(map(isTautology,[true,false])==[true,false])',
   'let quoted=Hold(p or not p)\nisTautology(ReleaseHold(quoted))',
@@ -60,6 +61,9 @@ test.each([
 });
 
 test.each([
+  ['kelly(p)=2p\nlet w=f^2+1\nsimplify(w |> f -> kelly(3))', 37],
+  ['kelly(p)=2p\nlet w=f^2+1\nw |> f -> kelly(3)', 37],
+  ['kelly(p)=2p\nlet w=f^2+1\nsimplify(replaceAll(w,Rule(f,kelly(3))))', 37],
   ['let w=x^2+1\nw |> x -> 3', 10],
   ['let w=x^2+1\nsimplify(w |> x -> 3)', 10],
   ['let w=x^2+1\nlet r=Rule(x,3)\nsimplify(w |> r)', 10],
@@ -101,6 +105,8 @@ test('a held argument is not run until read', () => {
 });
 
 test.each([
+  'kelly(p)=random(1..6)\nlet w=f^2+1\nsimplify(w |> f -> kelly(3))',
+  'kelly(p)=2p\nlet w=f^2+1\nsimplify(w |> f -> kelly(random(1..6)))',
   'let h=Hold(x+1)\nh',
   'let a=2\nhold f(e)=[tail(e),0]\nlength(f(a+1))==3',
   'let h=Hold(x)\nisTrue((match f(1,2) {f(__xs)=>apply(Add,...xs)\n_=>0})==3)',

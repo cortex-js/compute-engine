@@ -307,20 +307,22 @@ export function rewritePlan(
   }
   const recurrences = recurrencePlans(statements, facts, points, outputs);
   const modelHelpers = solverHelpers(statements, facts, points);
-  for (const [call, { args: [target], order }] of points) {
-    if (
-      recurrences.points.has(call) ||
-      modelHelpers.has(call) ||
-      outputs.has(call)
-    )
-      continue;
+  for (const [call, { args, order }] of points) {
+    if (recurrences.points.has(call) || modelHelpers.has(call)) continue;
+    const target = args[0];
     const stored = !!symbol(target);
+    // A replacement call on a stored formula is not a passive read.
+    // The rule emitter checks its body and arguments before emitting it.
+    const computed =
+      stored && args.some((x, i) => i > 0 && typeof op(x) === 'number');
+    if (!computed && outputs.has(call)) continue;
     const def = stored && facts.definition(id(target));
     const init = def && initializer(def);
     // Indexed samples and closed sums have dedicated model checks.
     const sum =
       init && op(init) === 'Simplify' && op(operands(init)[0]) === 'Sum';
-    if (!inspected(call, stored && !!order.length && !sum)) continue;
+    if (!computed && !inspected(call, stored && !!order.length && !sum))
+      continue;
     points.delete(call);
     required ??= call;
   }
@@ -590,7 +592,11 @@ export function rewriteEmitter(
       let rhs: string;
       if (operator(b) && typeof op(b) === 'number' && !inert(b)) {
         const def = facts.definition(id(b));
-        const fn = def && initializer(def);
+        const fn =
+          def &&
+          (operator(def) === 'DefineFunction'
+            ? operands(def)[1]
+            : initializer(def));
         function pure(x: Node): boolean {
           return (
             !operator(x) ||
