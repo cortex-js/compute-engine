@@ -1009,6 +1009,10 @@ and after `x = err` with an earlier value of `x`, a read of `x` gives the error,
 and the program reports it. A value of the wrong type is still refused: with
 `x: number`, `x = "a"` is an `incompatible-type` error.
 
+A packed numeric array reports a failed cell write and keeps the previous
+number (user decision of 2026-12-31). A host holding its live numeric buffer
+therefore sees the same bytes. An expression-backed cell stores the error.
+
 The cost of rules 2 and 4 is that a failure in a part that no operation reads
 does not appear in the result. An Epsil program reports an error in a value that
 a statement assigns, also when no later statement reads the failed part.
@@ -1020,7 +1024,6 @@ The interpreter's remaining cases are listed below.
 | Rule | Program | Today | By the rule | Issue |
 | --- | --- | --- | --- | --- |
 | 3 | `take([1, 2], err)`, `reverse(err)` | not evaluated | the error | CE-5493 |
-| store | Assign `err` to a cell of `array<real>` | reports the error and keeps the old number | stores the error | CE-5497 |
 
 ### The mechanism
 

@@ -1850,8 +1850,8 @@ array of any cell type. The rules:
   has expression cells; the one exception is a declared tuple of four bytes,
   whose cells are read as values of that type. No other code decides a
   storage. A write to an expression cell can store an error or a composite
-  value with a failed part. A write of an error to a packed cell currently
-  reports the error and preserves the old bytes (CE-5497).
+  value with a failed part. A write of an error to a packed cell
+  reports it and preserves the previous bytes of the live buffer.
 
 ## The type of a name with no explicit type
 

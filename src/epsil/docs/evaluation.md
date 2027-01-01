@@ -998,8 +998,8 @@ A variable can store an error even when it has a declared type. After
 to `n` again replaces the error. A list, tuple or dictionary can keep
 a failed element alongside its successful values. The successful parts
 still have to fit the declared type. Mutable arrays that store their
-cells in a native numeric buffer currently refuse a failed cell write
-and keep its previous value.
+cells in a native numeric buffer report a failed cell write and keep the
+previous number.
 
 A nested block or function body stops at its error instead of continuing its
 remaining statements. Cancellation stops the program; it is not an ordinary

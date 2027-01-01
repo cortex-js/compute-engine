@@ -12,7 +12,8 @@
   an expression-backed array cell preserves other fields and positions.
   Epsil reports the original failure. Standalone Epsil also checks the
   successful parts of replacements and preserves the previous value when
-  it rejects an update (CE-5495, CE-5497).
+  it rejects an update. A packed numeric array reports a failed cell write
+  and keeps the previous number (CE-5495, CE-5497).
 
 - A collection callback with one parameter list accepts `NaN` at a numeric
   parameter as it does in a direct call, including through `Reverse` and
