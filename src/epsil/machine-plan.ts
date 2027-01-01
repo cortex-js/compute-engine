@@ -57,7 +57,7 @@ const tests = new Map(
     '!missing': 'IsMissing',
   })
 );
-function predicate(type: string, site: Node) {
+export function machinePredicate(type: string, site: Node) {
   const name = tests.get(type);
   if (!name)
     throw new UnsupportedProgram(
@@ -462,7 +462,10 @@ export function verifyMachinePlan(
   );
 
   const variants = new Map<string, string[]>();
-  const layouts = new Map<string, { fields: string[]; kind: string }>();
+  const layouts = new Map<
+    string,
+    { fields: string[]; kind: string; storage?: Record<string, Type> }
+  >();
   for (const t of types) {
     const [name, ...metadata] = operands(t);
     const cases = metadata.filter((c) => operator(c) !== 'Dictionary');
@@ -493,7 +496,14 @@ export function verifyMachinePlan(
         : typeof def === 'object'
           ? def.kind
           : fail(t);
-      layouts.set(tag, { fields, kind });
+      layouts.set(tag, {
+        fields,
+        kind,
+        storage:
+          typeof def === 'object' && def.kind === 'object'
+            ? def.elements
+            : undefined,
+      });
     }
   }
   // Each method keeps the original function node. Its captures and
@@ -643,7 +653,7 @@ export function verifyMachinePlan(
       site,
       layouts.has(type)
         ? { name: 'tag', tag: type, negate: false }
-        : predicate(type, site)
+        : machinePredicate(type, site)
     );
   }
   const conformanceTests = new Map<Node, boolean>();
@@ -1410,6 +1420,8 @@ export function verifyMachinePlan(
     }),
   });
   return {
+    variants,
+    writtenType,
     arrayType,
     listProviders,
     fanout,

@@ -10,7 +10,9 @@
   A typed list accepts failed elements and still checks its successful
   elements. Writing a failed value to a list selection, an object field or
   an expression-backed array cell preserves other fields and positions.
-  Epsil reports the original failure (CE-5495, CE-5497).
+  Epsil reports the original failure. Standalone Epsil also checks the
+  successful parts of replacements and preserves the previous value when
+  it rejects an update (CE-5495, CE-5497).
 
 - A collection callback with one parameter list accepts `NaN` at a numeric
   parameter as it does in a direct call, including through `Reverse` and

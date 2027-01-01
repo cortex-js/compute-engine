@@ -2603,11 +2603,25 @@ the program. See [Broadcasting](BROADCAST-MODEL.md).
 
 In a structured Epsil program, a statement whose value is an error ends the
 body of its function, as in the interpreter: the compiled function returns the
-error, and an assignment stores nothing. As in the interpreter, a failed
-assignment of one element of a list or a dictionary (`xs[1] = numberFrom(s)`)
-does not end the body. Only `RuntimeError` and `numberFrom`
-make an error value, so `machineErrors()` (`src/epsil/machine-errors.ts`) finds
-the statements that can have one, and only those get a check. For a statement
+error. An assignment to a variable, a physical object field or an expression
+array cell stores that error before the function exits. A packed numeric
+array retains its previous cell. Updating a list or dictionary element
+(`xs[1] = numberFrom(s)`) stores the failed cell in the copy and execution
+continues. A list write checks the values it places at the selected positions.
+A persistent replacement is checked before its copy is published,
+so a wrong shape or an incompatible successful cell preserves the old list.
+For `let x: list<integer> = [1, 2]`, the write
+`x[2] = numberFrom("bad")` keeps the error in the second cell, while
+`x[2] = numberFrom("2.5")` fails the integer check.
+
+The compiler declines a fallible destructuring with a computed destination
+when it cannot check every target before writing. A top-level destructuring
+that can produce an unreported error and a fallible compound update of a
+collection also decline. Ordinary scalar increments can store the error.
+The machine uses the checked expression's type first. A runtime predicate
+checks the successful components when their types are uncertain. Types it
+cannot check decline. `machineErrors()` (`src/epsil/machine-errors.ts`)
+follows values from `RuntimeError` and `numberFrom` into slots and calls. For a statement
 of the program, the interpreter reports the error and runs the next statement.
 A compiled program cannot report it: the program declines when the statement
 calls a function whose last expression can be an error, and otherwise throws

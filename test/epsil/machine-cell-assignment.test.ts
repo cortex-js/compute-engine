@@ -36,6 +36,261 @@ function link(source: string) {
 
 const immutable = 'immutable-value-assignment';
 
+describe('storing a failed value (CE-5497)', () => {
+  test.each([
+    ['let x: list<integer> = [1,2]', 'x[2]', '[x[1],isError(x[2])]'],
+    ['let x = [[1,2]]', 'x[1,2]', '[x[1,1],isError(x[1,2])]'],
+    ['let x = {a: 1, b: 2}', 'x["b"]', '[x["a"],isError(x["b"])]'],
+  ])('a failed cell in %s', (declaration, target, result) => {
+    expect(
+      link(`${declaration}\n${target} = numberFrom("bad")\n${result}`).run()
+    ).toEqual([1, true]);
+  });
+
+  test('a failed scalar fills the selected cells of a matrix or range', () => {
+    const source = `let x = [[1,2],[3,4]]
+x[1][2] = numberFrom("bad")
+x[2,1..2] = numberFrom("bad")
+[x[1,1], isError(x[1,2]), isError(x[2,1]), isError(x[2,2])]`;
+    expect(link(source).run()).toEqual([1, true, true, true]);
+  });
+
+  test('a replacement is paired with the selected cells', () => {
+    const source = `let x: list<number> = [1,2,3]
+x[[true,false,true]] = [numberFrom("bad"),5]
+[isError(x[1]), x[2], x[3]]`;
+    expect(link(source).run()).toEqual([true, 2, 5]);
+  });
+
+  test('the checks on a typed parameter also apply to its writes', () => {
+    const source = `function update(x: integer, s) { x = numberFrom(s); x }
+[isError(update(1, "2.5")), isError(update(1, "bad")), update(1, "7")]`;
+    expect(link(source).run()).toEqual([true, true, 7]);
+  });
+
+  test('only the physical field of an object can be overwritten', () => {
+    const source = `type Box = object{v: any}
+let b = Box(v: 1)
+let q = {v: 8}
+function update(x,s) { x.v = numberFrom(s); 9 }
+[isError(update(q, "bad")), q["v"], isError(update(b, "bad")), isError(b.v)]`;
+    expect(link(source).run()).toEqual([true, 8, true, true]);
+  });
+
+  test('a selected row must fit the value paired with it', () => {
+    const source = `function pair(s) -> list<number> { [numberFrom(s), 2] }
+let rows: list<list<number>> = [[0],[0]]
+rows[1..2] = pair("1")
+rows`;
+    expect(link(source).run).toThrow('incompatible-type');
+  });
+
+  test('a tuple without a failed part also has to fit each selected cell', () => {
+    const source = `let xs = [0,0]
+function pair() { (7,8) }
+xs[1..2] = pair()
+xs`;
+    expect(link(source).run).toThrow('incompatible-type');
+  });
+
+  test('a tuple is one replacement value across a range', () => {
+    const source = `let xs: list<any> = [1,2]
+xs[1..2] = (numberFrom("bad"), 5)
+[isError(xs[1][1]), xs[1][2], isError(xs[2][1]), xs[2][2]]`;
+    expect(link(source).run()).toEqual([true, 5, true, 5]);
+  });
+
+  test('a malformed replacement shape leaves the list unchanged', () => {
+    const source = `let x = [1,2,3]
+function update(s) scope { x[1..2] = [numberFrom(s)]; 7 }
+[isError(update("bad")), x]`;
+    expect(link(source).run()).toEqual([true, [1, 2, 3]]);
+  });
+
+  test('a successful declaration still checks the scalar type', () => {
+    const source = `function f(s) { let x: integer = numberFrom(s); x }
+[isError(f("2.5")), isError(f("bad")), f("7")]`;
+    expect(link(source).run()).toEqual([true, true, 7]);
+  });
+
+  test('a field refuses a successful value of the wrong type', () => {
+    const source = `type Box = object{v: string}
+let b = Box(v: "old")
+function update(b,s) { b.v = numberFrom(s); 3 }
+[isError(update(b, "3")), b.v, isError(update(b, "bad")), isError(b.v)]`;
+    expect(link(source).run()).toEqual([true, 'old', true, true]);
+  });
+
+  test('the top level must report a failed part even if it is never read', () => {
+    const source = `let x = 0
+let y = 0
+(x,y) := (numberFrom("bad"),3)
+7`;
+    expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+  });
+
+  test('an unrelated error source leaves counters and normal list writes usable', () => {
+    const source = `let h = [numberFrom("1")]
+let bytes = arrayFrom([1], "integer<0..255>")
+let x = [1,2]
+x[1] = 5
+x[2] += 1
+function pair() { (1, 2) }
+let a = 0
+let b = 0
+(a,b) := pair()
+[x, bytes[1], a, b]`;
+    expect(link(source).run()).toEqual([[5, 3], 1, 1, 2]);
+  });
+
+  test.each([
+    [
+      'the wrong tuple shape',
+      `function f(s) { (numberFrom(s), 5) }
+let a = 1
+let b = 2
+let c = 3
+(a,b,c) := f("bad")
+[a,b,c]`,
+    ],
+    [
+      'a compound update that can store an error',
+      `let x = [1,2]
+function f(s) scope { x[1] += numberFrom(s); 7 }
+[f("bad"), isError(x[1]), x[2]]`,
+    ],
+  ])('declines %s when its writable values cannot be verified', (_, source) => {
+    expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+  });
+
+  test('a destructuring checks each typed target before writing any', () => {
+    const source = `let x: integer = 1
+let y = 2
+function update(s) scope { (x,y) := (numberFrom(s),9); 7 }
+[isError(update("2.5")), x, y, update("bad"), isError(x), y]`;
+    expect(link(source).run()).toEqual([true, 1, 2, 7, true, 9]);
+  });
+
+  test('a packed cell diagnoses an out-of-range index before its replacement type', () => {
+    const source = `let x = arrayFrom([1,2], "integer<0..255>")
+function put(a,s) { a[7] = numberFrom(s); 9 }
+put(x,"2.5")`;
+    expect(String(link(source).run())).toContain('out-of-range');
+  });
+
+  test('a failed scalar increment stores its result before leaving', () => {
+    const source = `let x = 1
+function add(s) scope { x += numberFrom(s); 7 }
+[add("2"), x, isError(add("bad")), isError(x)]`;
+    expect(link(source).run()).toEqual([7, 3, true, true]);
+  });
+
+  test('a failed replacement does not mask a bad index', () => {
+    const source = `let x = [1,2]
+function f(s) scope { x[9] = numberFrom(s); 7 }
+[isError(f("bad")), x]`;
+    expect(link(source).run()).toEqual([true, [1, 2]]);
+  });
+
+  test('reading a failed capture propagates the error before calling a function', () => {
+    const { run, lines } = link(`let x = 1
+function update(s) scope { x = numberFrom(s); 3 }
+function take(v) { print("called"); 9 }
+[isError(update("bad")), isError(take(x))]`);
+    expect(run()).toEqual([true, true]);
+    expect(lines).toEqual([]);
+  });
+
+  test.each([
+    ['any', true],
+    ['real', false],
+  ])(
+    'a previously captured array of %s keeps its storage contract',
+    (type, stored) => {
+      const program = `let x = arrayFrom([1,2], "${type}")
+function update(a,s) { a[2] = numberFrom(s); 3 }
+[isError(update(x,"bad")), isError(x[2]), x[1]]`;
+      expect(link(program).run()).toEqual([true, stored, 1]);
+    }
+  );
+
+  test('a failed part does not admit a successful value of the wrong type', () => {
+    expect(link('let x: list<string> = [1,numberFrom("bad")]\nx').run).toThrow(
+      'incompatible-type'
+    );
+  });
+
+  test('a packed byte refuses a failed or fractional write and accepts its bounds', () => {
+    const source = `let x = arrayFrom([1,2], "integer<0..255>")
+function update(x,s) { x[2] = numberFrom(s); 7 }
+[isError(update(x,"bad")),x[2],isError(update(x,"2.5")),x[2],
+ update(x,"255"), x[2],isError(update(x,"256")), x[2]]`;
+    expect(link(source).run()).toEqual([true, 2, true, 2, 7, 255, true, 255]);
+  });
+
+  test('incompatible surviving parts leave the original field and selected cells intact', () => {
+    const source = `type Box = object{v: list<string>}
+let b = Box(v: ["old"])
+let x: list<integer> = [1,2,3]
+function partial(s) { [numberFrom(s), 3] }
+function put(b,s) { b.v = partial(s); 9 }
+function replace(s) scope { x[2..3] = partial(s); 7 }
+[isError(put(b,"bad")), b.v, isError(replace("2.5")), x]`;
+    expect(link(source).run()).toEqual([true, ['old'], true, [1, 2, 3]]);
+  });
+
+  test('a successful replacement must fit a typed list', () => {
+    const update = (s: string) =>
+      link(`let x: list<integer> = [1,2]\nx[2] = numberFrom("${s}")\nx`).run;
+    expect(update('7')()).toEqual([1, 7]);
+    expect(update('2.5')).toThrow('incompatible-type');
+  });
+
+  test('an assignment of a partial tuple stores its successful and failed parts', () => {
+    expect(
+      link(`let x = 0
+let y = 0
+function store(s) scope { (x, y) := (numberFrom(s), 3); 7 }
+[store("bad"), isError(x), y]`).run()
+    ).toEqual([7, true, 3]);
+  });
+
+  test('a fallible tuple with a computed destination needs atomic validation', () => {
+    const source = `function pair(s) { (numberFrom(s), 5) }
+let x = [1,2]
+let y = 2
+(x[9], y) := pair("bad")
+y`;
+    expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+  });
+
+  test('a failed physical field is stored before its function exits', () => {
+    const source = `type Box = object{v: any}
+let b = Box(v: 1)
+function update(b,s) { b.v = numberFrom(s); 3 }
+[isError(update(b,"bad")), isError(b.v)]`;
+    expect(link(source).run()).toEqual([true, true]);
+  });
+
+  test.each([
+    ['any', true],
+    ['real', false],
+  ])('copying an array preserves its %s storage type', (type, stored) => {
+    const source = `let a = arrayFrom([1,2], "${type}")
+let b = arrayFrom(a)
+function update(x, s) { x[1] = numberFrom(s); 7 }
+[isError(update(b, "bad")), isError(b[1]), a[1]]`;
+    expect(link(source).run()).toEqual([true, stored, 1]);
+  });
+
+  test('a function stores the failed assignment before leaving its body', () => {
+    const program = `let x = 1
+function update(s) scope { x = numberFrom(s); 3 }
+[isError(update("bad")), isError(x)]`;
+    expect(link(program).run()).toEqual([true, true]);
+  });
+});
+
 // The program of CE-4613, as written there.
 const witness = `type L = object{xs: list<any>}
 function f() { let b = L(xs: [1, 2]); b.xs[1] = 9; b.xs[1] }

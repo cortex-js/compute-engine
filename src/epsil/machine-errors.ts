@@ -66,6 +66,10 @@ export type MachineErrors = {
   /** The operands of the call `n` to test: when one is an error, the first is
    * the value of the call, which does not run. */
   tested: (n: Node) => readonly Node[];
+  /** The program can retain an error in a slot, container or callback. */
+  storesErrors: boolean;
+  /** The expression can give a whole error or a value with a failed part. */
+  canHoldError: (n: Node) => boolean;
   /** Whether a function of the runtime can call the function literal, or the
    * name of a library function, `n` with an argument that is an error. */
   receivesError: (n: Node) => boolean;
@@ -102,14 +106,23 @@ export function machineErrors(
   const definitions = new Map<number, Node[]>();
   // The function literal of each definition, with the index of its name.
   const defined = new Map<Node, number>();
-  // Variables that never hold an error: a statement that writes one does not
-  // store an error value, and a parameter is tested.
+  // A declaration or a parameter check rejects a whole error before the
+  // body's next statement. A later assignment can store one in a capture.
   const checked = new Set<number>();
-  const destructured = new Set<number | undefined>();
+  const nodes: Node[] = [];
+  const reassigned = new Set<number>();
+  const markTarget = (target: Node) => {
+    if (operator(target) === 'Tuple') operands(target).forEach(markTarget);
+    else {
+      const index = references.get(target);
+      if (index !== undefined && symbol(target)) reassigned.add(index);
+    }
+  };
   // Functions of the program that an expression reads as a value.
   const values = new Set<number>();
   let found = false;
   function collect(n: Node) {
+    nodes.push(n);
     const args = operands(n);
     const index = references.get(args[0]);
     const head = operator(n);
@@ -123,9 +136,7 @@ export function machineErrors(
     else if (index !== undefined && head === 'Element') {
       // The elements of a range are numbers.
       if (operator(args[1]) === 'Range') checked.add(index);
-    } else if (head === 'Assign' && operator(args[0]) === 'Tuple')
-      for (const target of operands(args[0]))
-        destructured.add(references.get(target));
+    } else if (head === 'Assign' || head === 'AddTo') markTarget(args[0]);
     if (head === 'Function')
       for (const p of args.slice(1)) {
         const name = parameterName(p);
@@ -144,12 +155,109 @@ export function machineErrors(
     return {
       canBeError: () => false,
       tested: () => [],
+      storesErrors: false,
+      canHoldError: () => false,
       receivesError: () => false,
     };
-  for (const index of destructured) checked.delete(index!);
 
   const isUser = (index: number | undefined): index is number =>
     index !== undefined && bindings[index].kind !== 'library';
+
+  // Follow values from an error source to the places that can store them.
+  // An unrelated failing expression does not change a counter, a literal
+  // list or the result of a function that never reads it.
+  const slots = new Set<number>();
+  const mutated = new Set<number>();
+  const tainted = new Set<Node>();
+  function canHold(n: Node): boolean {
+    if (tainted.has(n)) return true;
+    const head = operator(n);
+    if (typeTests.has(head)) return false;
+    const id = references.get(n);
+    const yes = errorSources.has(head || (symbol(n) ?? '')) ||
+      (id !== undefined && (slots.has(id) || mutated.has(id))) ||
+      operands(n).some(canHold);
+    if (yes) tainted.add(n);
+    return yes;
+  }
+  function mark(n: Node) {
+    if (operator(n) === 'Tuple') return operands(n).forEach(mark);
+    const id = references.get(n);
+    if (id !== undefined) slots.add(id);
+  }
+  // A write through a mutable receiver can also be observed through an
+  // alias. Follow the receiver back through bindings and call arguments.
+  function markReceiver(n: Node) {
+    const id = references.get(n);
+    if (id !== undefined && isUser(id)) mutated.add(id);
+    if (['At', 'Field', 'ReplaceAt'].includes(operator(n)))
+      markReceiver(operands(n)[0]);
+    else if ((id !== undefined && isUser(id)) ||
+      ['List', 'Tuple', 'Dictionary', 'KeyValuePair', 'NamedArgument'].includes(operator(n)))
+      operands(n).forEach(markReceiver);
+  }
+  const formals = new Map([...defined].map(([fn, index]) => [index, fn]));
+  function markParameters(fn: Node) {
+    for (const p of operands(fn).slice(1)) {
+      const name = parameterName(p);
+      if (name !== undefined) mark(name);
+    }
+  }
+  for (let size = -1; size !== slots.size + mutated.size;) {
+    size = slots.size + mutated.size;
+    for (const n of nodes) {
+      const [target, rhs] = operands(n);
+      const index = references.get(n);
+      switch (operator(n)) {
+        case 'Declare': {
+          const value = initializer(n);
+          if (value !== undefined) {
+            if (canHold(value)) mark(target);
+            if (mutated.has(references.get(target)!)) markReceiver(value);
+          }
+          break;
+        }
+        case 'DefineFunction':
+          if (canHold(rhs)) mark(target);
+          break;
+        case 'AddTo':
+        case 'Assign':
+          if (canHold(rhs)) {
+            mark(target);
+            if (['Field', 'At'].includes(operator(target))) markReceiver(target);
+            if (operator(rhs) === 'ReplaceAt' && canHold(operands(rhs).at(-1)!))
+              markReceiver(target);
+          }
+          break;
+        default: {
+          const args = operands(n);
+          const fn = index === undefined ? undefined : formals.get(index);
+          if (fn) {
+            const params = operands(fn).slice(1);
+            if (params.some((p) => operator(p) === 'Spread') ||
+                args.some((a) => ['Spread', 'NamedArgument'].includes(operator(a))))
+              markParameters(fn);
+            else args.forEach((a, i) => {
+              const name = params[i] && parameterName(params[i]);
+              if (name && canHold(a)) mark(name);
+              if (name && mutated.has(references.get(name)!)) markReceiver(a);
+            });
+          }
+          if (!args.some(canHold)) break;
+          // A higher-order call can pass a failed part to its callback.
+          for (const a of args) {
+            const callback = formals.get(references.get(a)!);
+            if (callback) markParameters(callback);
+            if (operator(a) === 'Function') markParameters(a);
+          }
+          if (operator(n) === 'Apply')
+            for (const [fn, id] of defined)
+              if (values.has(id)) markParameters(fn);
+        }
+      }
+    }
+  }
+  for (const index of reassigned) if (slots.has(index)) checked.delete(index);
 
   /** Whether the value of the call `n` is its first operand that is an
    * error. */
@@ -206,6 +314,7 @@ export function machineErrors(
         return failing.has(index) || (stored && bindings[index].mutable);
       }
       if (errorSources.has(head)) return true;
+      if (head === 'AddTo') return canHold(args[1]) || fails(args[0]);
       if (throwing.has(head) || containers.has(head)) return false;
       switch (head) {
         case 'Print':
@@ -231,7 +340,7 @@ export function machineErrors(
           return args.some(fails);
         case 'Declare': {
           const value = initializer(n);
-          return value !== undefined && fails(value);
+          return value !== undefined && canHold(value);
         }
         case 'Assign': {
           const value = operands(args[1]);
@@ -239,10 +348,10 @@ export function machineErrors(
             return stored || fails(args[1]) || value.some(fails);
           // `xs[i] = v` is the assignment of a copy of `xs`.
           if (operator(args[1]) === 'ReplaceAt')
-            return value.slice(1).some(fails);
+            return value.slice(1).some(canHold);
           if (operator(args[0]) === 'At')
-            return fails(args[1]) || operands(args[0]).slice(1).some(fails);
-          return fails(args[1]);
+            return canHold(args[1]) || operands(args[0]).slice(1).some(fails);
+          return canHold(args[1]);
         }
         case 'Break':
         case 'Continue':
@@ -293,6 +402,7 @@ export function machineErrors(
         case 'Match':
           return fails(args[0]) || args.some(keeps);
         case 'Assign':
+          return fails(args[1]) || args.some(keeps);
         case 'Block':
         case 'Typed':
         case 'Loop':
@@ -320,6 +430,8 @@ export function machineErrors(
   const { fails, failures } = stored ? analyze(true) : direct;
   return {
     canBeError: fails,
+    storesErrors: stored,
+    canHoldError: canHold,
     // A comparison chain tests each term when it computes it.
     tested: (n) =>
       ['Equal', 'NotEqual'].includes(operator(n)) && operands(n).length > 2

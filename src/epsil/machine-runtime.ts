@@ -56,6 +56,8 @@ import {
 import { machineMath } from './machine-math.js';
 import {
   arrayCell,
+  cellPosition,
+  replace,
   assignAt,
   broadcast,
   IMMUTABLE_VALUE,
@@ -1350,6 +1352,7 @@ export function machineRuntime(
     named,
     tag: kind,
     store,
+    replace,
     /** The array and the index of the cell that an assignment changes, when
      * its target does not start with a variable (`b.xs[1] = 9`). */
     cell(base: unknown, ...positions: unknown[]) {
@@ -1358,6 +1361,7 @@ export function machineRuntime(
       return cell;
     },
     cellOf,
+    cellPosition,
     addToCell,
     increment(xs: unknown[], indices: number[], rhs: () => unknown) {
       const error = indices.find(isError);
@@ -1418,6 +1422,8 @@ export function machineRuntime(
     },
     property: (x: object, k: string, get: (x: object) => unknown) =>
       Object.hasOwn(x, k) ? Reflect.get(x, k) : get(x),
+    symbolicType: (x: unknown, type: string) => x instanceof MachineSymbolic ? x.matchesType(type) : undefined,
+    isDataValue: (x: unknown) => x != null && typeof x !== 'function' && !(x instanceof MachineSymbolic),
     isReal: (x: unknown) => typeof x === 'number',
     isList: list,
     isTuple: (x: unknown) => isTuple(x) && kind(x) === undefined,

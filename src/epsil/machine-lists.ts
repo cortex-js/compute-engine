@@ -172,18 +172,26 @@ function indexes(items: unknown[], selector: Exclude<Selector, number>) {
  * variable holds: a list in a field of an object or in a cell of an array. */
 export const IMMUTABLE_VALUE = 'immutable-value-assignment';
 
-function replace(root: unknown[], args: unknown[]) {
+export function replace(
+  root: unknown[],
+  args: unknown[],
+  accepts?: (v: unknown) => boolean
+) {
+  let compatible = true;
   const replacement = args.pop();
   if (!args.length) throw new TypeError('Expected a position.');
   function write(current: unknown, axis: number, value: unknown): unknown {
-    if (axis === args.length) return value;
+    if (axis === args.length) {
+      if (compatible && accepts) compatible = accepts(value);
+      return value;
+    }
     if (!list(current)) throw new TypeError('Expected a list.');
     const selector = args[axis] as Selector;
     const many = typeof selector !== 'number';
     const selected = many
       ? indexes(current, selector)
       : [position(selector, current.length)];
-    const values = many && Array.isArray(value) ? value : undefined;
+    const values = many && list(value) ? value : undefined;
     if (values && values.length !== selected.length)
       throw new RangeError('Incompatible replacement shape.');
     if (many && new Set(selected).size !== selected.length)
@@ -199,7 +207,9 @@ function replace(root: unknown[], args: unknown[]) {
     }
     return result;
   }
-  return write(root, 0, replacement) as unknown[];
+  const changed = write(root, 0, replacement) as unknown[];
+  if (!compatible) throw new TypeError('incompatible-type');
+  return changed;
 }
 
 function checkPosition(index: number, items: unknown[]) {
@@ -227,6 +237,14 @@ export function arrayCell(
   return;
 }
 
+/** The zero-based offset of a physical cell. A bad destination is diagnosed
+ * before an assignment checks the successful type of its replacement. */
+export function cellPosition([array, i]: [unknown[], number]): number {
+  const index = position(i, array.length);
+  checkPosition(index, array);
+  return index;
+}
+
 /** The value that a variable has after the assignment of an element of the
  * collection `root` that it holds. A cell of an array changes in place.
  * Otherwise the result is a changed copy, and no array can be on the path. */
@@ -235,10 +253,16 @@ export function assignAt(root: unknown[], ...args: unknown[]): unknown[] {
   if (args.length === 2 && !isMutableArray(root)) return replace(root, args);
   const cell = arrayCell(root, args.slice(0, -1));
   if (!cell) return replace(root, args);
-  const [array, i] = cell;
-  const index = position(i, array.length);
-  checkPosition(index, array);
-  array[index] = args.at(-1);
+  const [array] = cell;
+  const index = cellPosition(cell);
+  const value = args.at(-1);
+  // Machine arrays use JS storage. Keep the packing constraint of the
+  // interpreted array when a failed write could not fit in its typed buffer.
+  if (
+    !isError(value) ||
+    ('_expressionCells' in array && array._expressionCells)
+  )
+    array[index] = value;
   return list(root) ? root.slice() : root;
 }
 
@@ -593,9 +617,13 @@ function collections(elements: (value: unknown) => unknown[]) {
     }),
     At: at,
     ReplaceAt: (xs: unknown[], ...args: unknown[]) => replace(xs, args),
-    ArrayFrom: (xs: Sequence, type?: string) =>
+    ArrayFrom: (xs: Sequence, type?: string, expressionCells?: boolean) =>
       Object.defineProperties(elements(xs).slice(), {
         _array: { value: true },
+        _expressionCells: {
+          value: expressionCells ?? (type === undefined && isMutableArray(xs) &&
+            '_expressionCells' in xs && xs._expressionCells),
+        },
         _cellType: {
           // A copy of an array of any type keeps the type of its cells.
           value:

@@ -1,3 +1,4 @@
+import { storeAdmission } from '../compute-engine/boxed-expression/effects-inference.js';
 import { symbolicArithmetic, symbolicUnary } from './machine-math.js';
 import { expressionService } from './machine-rewrite-service.js';
 import { totalDegree } from '../compute-engine/boxed-expression/polynomial-degree.js';
@@ -25,6 +26,7 @@ export class MachineSymbolic {
   constructor(
     readonly bound: number,
     readonly same: (other: unknown) => boolean,
+    readonly matchesType: (type: string) => boolean,
     readonly toString: () => string
   ) {}
 }
@@ -94,6 +96,7 @@ export function symbolicProvider(
     const token = new MachineSymbolic(
       bound,
       (other) => values.owns(other) && value.isSame(values.unwrap(other)),
+      (type) => storeAdmission(ce, value, ce.type(type), false) !== 'refuse',
       () =>
         textualForm(value, {
           symbols,
