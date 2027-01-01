@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.240.1 _2026-12-31_
+
 ### Behavior Changes
 
 - Substitution preserves pattern captures in match guards and bodies. In a
