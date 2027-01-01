@@ -126,16 +126,11 @@ describe('A VARIABLE THAT HOLDS A LIST WITH A FAILED CELL (HOST ROUTE)', () => {
     expect(ce.symbol('fs').evaluate().toString()).toBe(`[1,${ERR_TEXT}]`);
   });
 
-  test('a variable declared list<number> refuses the value', () => {
-    // The failed cell is not a number: `error` is not a subtype of
-    // `number`. The type of the value leaves the failed cell out
-    // (`vector<integer^2>`), so the declared-type check reads the cells
-    // (`failedElementRefusedBy`), and the message names the failed cell.
+  test('a variable declared list<number> keeps the failed cell', () => {
     const ce = new ComputeEngine();
     ce.declare('fs', 'list<number>');
-    expect(() => ce.assign('fs', ['List', 1, ERR])).toThrow(
-      /not compatible with the type `list<number>`[\s\S]*failed element `Error\("oops"\)`/
-    );
+    ce.assign('fs', ['List', 1, ERR]);
+    expect(ce.symbol('fs').evaluate().json).toEqual(['List', 1, ERR]);
   });
 });
 

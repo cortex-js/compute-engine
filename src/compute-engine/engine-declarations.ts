@@ -3786,7 +3786,11 @@ function assignNamedValue(
     typeof arg2 !== 'function' &&
     hasFunctionSignature(def.value.type.type)
   ) {
-    const literal = canonicalFunctionLiteral(ce.expr(arg2));
+    const value = ce.expr(arg2);
+    // An error is itself the stored value, including at a function type.
+    const literal = isFunction(value, 'Error')
+      ? undefined
+      : canonicalFunctionLiteral(value);
     if (literal !== undefined) {
       // A declared `unknown` slot is a placeholder the definition refines,
       // never a contract (ruled 2026-08-15; `refineDeclaredPlaceholders`).

@@ -48,7 +48,7 @@ import {
 } from './boxed-object.js';
 import { noteObjectConstructed, recordObjectRead } from './object-deps.js';
 import { matchesForValueCheck } from './broadcast-cell-widening.js';
-import { valueHasType } from './value-membership.js';
+import { slotStoreRefusal, valueHasType } from './value-membership.js';
 import { chargeAllocation } from '../../common/interruptible.js';
 import { arrayJson } from './object-walk.js';
 import {
@@ -493,14 +493,14 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     assertStoreContained(this.engine, this._serial, 'array');
     const i = cellOffset(index, this._count);
     if (i < 0) return outOfRange(this.engine, index, this._count);
-    if (!value.isValid) return value;
+    if (!value.isValid && this._spec.storage !== 'expression') return value;
     // The cells that the store compares with and keeps are current.
     if (this._fetch !== undefined) this._refresh();
 
     const spec = this._spec;
     if (spec.storage === 'expression') {
-      if (!valueHasType(value, spec.cellType.type))
-        return this.engine.typeError(spec.cellType.type, value.type, value);
+      const refusal = slotStoreRefusal(value, spec.cellType.type);
+      if (refusal !== undefined) return refusal;
       const cells = this._cells as Expression[];
       if (isRedundantStore(cells[i], value)) return undefined;
       this._beforeChange();
@@ -539,16 +539,15 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
   _storeRefusal(index: number, value: Expression): Expression | undefined {
     if (cellOffset(index, this._count) < 0)
       return outOfRange(this.engine, index, this._count);
-    if (!value.isValid) return value;
     const spec = this._spec;
-    const fits =
-      spec.storage === 'expression'
-        ? valueHasType(value, spec.cellType.type)
-        : spec.color
-          ? colorBytes(value) !== undefined
-          : spec.tuple
-            ? tupleBytes(spec, value) !== undefined
-            : machineNumber(spec, value) !== undefined;
+    if (spec.storage === 'expression')
+      return slotStoreRefusal(value, spec.cellType.type);
+    if (!value.isValid) return value;
+    const fits = spec.color
+      ? colorBytes(value) !== undefined
+      : spec.tuple
+        ? tupleBytes(spec, value) !== undefined
+        : machineNumber(spec, value) !== undefined;
     return fits
       ? undefined
       : this.engine.typeError(spec.cellType.type, value.type, value);

@@ -218,6 +218,7 @@ import type {
 } from '../global-types.js';
 import {
   errorValue,
+  isInvalidNonCollection,
   surplusOperandError,
 } from '../boxed-expression/error-value.js';
 import {
@@ -1575,12 +1576,14 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
         'in the cell. In the body of a `ParallelLoop`, it adds a ' +
         'contribution to an accumulator, a variable declared outside the loop.',
       lazy: true,
+      inspectsErrors: true,
       // A write that outlives the application, as `Assign` is.
       signature: '(expression, any) scope -> any',
       invokes: false,
       canonical: (ops, { engine: ce }) => {
         if (ops.length !== 2) return null;
         const [target, value] = ops;
+        if (isFunction(target, 'Error')) return target;
         // The target is a symbol, or an `At` whose list operand is a symbol.
         // `At` is not canonicalized as a whole: its canonical form could
         // change the shape (a literal position folded into another head).
@@ -8541,6 +8544,7 @@ function* addToSteps(
   value: Expression | undefined
 ): OperandSteps<Expression | undefined> {
   if (target === undefined || value === undefined) return undefined;
+  if (isFunction(target, 'Error')) return target;
   // An element of a computed base (`AddTo(At(Field(p, "pixels"), i), v)`):
   // the base, then each position, are evaluated once; the base must be an
   // array, else the error `immutable-value-assignment`, before the value is
@@ -8563,7 +8567,6 @@ function* addToSteps(
     if (!isMutableArray(base)) return immutableCellAssignmentError(ce, base);
     const read = [yield ce._fn('At', [base, last!])];
     const increment = yield* incrementAfter(ce, read, value);
-    if (increment.operator === 'Error') return increment;
     return yield ce._fn('Assign', [
       ce._fn('At', [base, last!]),
       updatedSum(ce, read[0], increment),
@@ -8590,7 +8593,7 @@ function* addToSteps(
         parallel
       );
       if (parallel) return result;
-      if (!result.isValid) return result;
+      if (isInvalidNonCollection(result)) return result;
       return yield ce._fn('Assign', [list, result]);
     }
     const array = held !== undefined && isMutableArray(held) ? held : undefined;
@@ -8628,7 +8631,6 @@ function* addToSteps(
       if (isMutableArray(base)) {
         const read = [yield ce._fn('At', [base, last])];
         const increment = yield* incrementAfter(ce, read, value);
-        if (increment.operator === 'Error') return increment;
         return yield ce._fn('Assign', [
           ce._fn('At', [base, last]),
           updatedSum(ce, read[0], increment),
@@ -8653,7 +8655,6 @@ function* addToSteps(
     ) {
       const read = [yield list, element];
       const increment = yield* incrementAfter(ce, read, value);
-      if (increment.operator === 'Error') return increment;
       const replaced = yield ce._fn('ReplaceAt', [
         read[0],
         ...positions,
@@ -8664,7 +8665,6 @@ function* addToSteps(
       return yield ce._fn('Assign', [list, replaced]);
     }
     const increment = yield value;
-    if (increment.operator === 'Error') return increment;
     return yield ce._fn('Assign', [
       list,
       ce._fn('ReplaceAt', [
@@ -8677,7 +8677,6 @@ function* addToSteps(
   if (!isSymbol(target)) return undefined;
   const read = [yield target];
   const increment = yield* incrementAfter(ce, read, value);
-  if (increment.operator === 'Error') return increment;
   return yield ce._fn('Assign', [target, updatedSum(ce, read[0], increment)]);
 }
 
@@ -8743,14 +8742,20 @@ export function elementRebindingFailure(
   name: string,
   value: Expression
 ): Expression | undefined {
-  if (!value.isValid) return value;
-  if (!isFunction(value, 'ReplaceAt') || value.nops < 3) return undefined;
+  if (!isFunction(value, 'ReplaceAt') || value.nops < 3)
+    return isInvalidNonCollection(value) ? value : undefined;
   const notIndexed = (what: string): Expression =>
     ce.error([
       'assignment-to-list-element',
       `${what} \`${name}\` is not an indexed collection`,
     ]);
   let level: Expression | undefined = value.op1;
+  // Preserve the source or index diagnostic from the position write. Only
+  // a failure in its replacement is a value to store.
+  for (const [i, part] of value.ops.slice(0, -1).entries()) {
+    const error = errorValue(part, { operator: 'ReplaceAt', index: i + 1 });
+    if (error !== undefined) return error;
+  }
   // A write of one entry of a dictionary that is still unevaluated has a key
   // with no string value (`ReplaceAt` writes an entry of a string key).
   if (value.nops === 3 && isDictionary(level))

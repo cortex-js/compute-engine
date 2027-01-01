@@ -5,6 +5,7 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
+import { isFrozenArgument } from './error-value.js';
 import { storeAdmission } from './effects-inference.js';
 
 /**
@@ -90,7 +91,7 @@ export function overlapReadError(
   result: Expression,
   declared: BoxedType
 ): Expression | undefined {
-  if (!result.isValid) return undefined;
+  if (isFrozenArgument(result)) return undefined;
   const worldVersion = ce._worldVersion;
   const cached = READ_VERDICTS.get(result);
   if (

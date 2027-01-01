@@ -992,6 +992,15 @@ operation that needs the failed coordinate, such as adding the tuple to
 `(1, 1)`, gives its error. A parameter type still checks the tuple's length
 and the types of its successful coordinates.
 
+A variable can store an error even when it has a declared type. After
+`let n: number = 4` and `n = numberFrom("bad")`, `isError(n)` gives
+`True` and the assignment reports the invalid number. Assigning a number
+to `n` again replaces the error. A list, tuple or dictionary can keep
+a failed element alongside its successful values. The successful parts
+still have to fit the declared type. Mutable arrays that store their
+cells in a native numeric buffer currently refuse a failed cell write
+and keep its previous value.
+
 A nested block or function body stops at its error instead of continuing its
 remaining statements. Cancellation stops the program; it is not an ordinary
 statement failure.

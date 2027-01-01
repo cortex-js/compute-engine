@@ -1015,15 +1015,12 @@ a statement assigns, also when no later statement reads the failed part.
 
 ### Where the engine does not follow these rules yet
 
-Measured on 2026-12-28 at `a41d61d0a90750aaf820f3f66008c7c44635e625`, in the
-interpreter.
+The interpreter's remaining cases are listed below.
 
 | Rule | Program | Today | By the rule | Issue |
 | --- | --- | --- | --- | --- |
 | 3 | `take([1, 2], err)`, `reverse(err)` | not evaluated | the error | CE-5493 |
-| type | `let x: list<number> = [1, err]` | refused | accepted | CE-5495 |
-| store | `let x: number = err`, then `x` | no value | the error | CE-5497 |
-| store | `let x = 1`, `x = err`, then `x` | `1` | the error | CE-5497 |
+| store | Assign `err` to a cell of `array<real>` | reports the error and keeps the old number | stores the error | CE-5497 |
 
 ### The mechanism
 
@@ -1053,8 +1050,8 @@ The cases that do not absorb are the first three exits of `_invalidValue()`
   collection type: the element type of a list literal leaves the failed cell
   out (`[1, err, 3]` is typed `vector<integer^3>`), so `[1, err, 3]` retains a
   collection type, not the whole-value type `error`, and `ListJoin` splices it
-  as it splices any list. Today a variable declared `list<number>` refuses
-  `[1, err, 3]`, against the rule above (CE-5495).
+  as it splices any list. A variable declared `list<number>` accepts
+  `[1, err, 3]` and checks the two successful elements.
   Giving containers a validity notion distinct from their cells (a valid list
   with invalid cells) is a possible future refinement, not current behavior.
 
@@ -2628,15 +2625,9 @@ document's history):
   type of a list or set literal when another element of the same level
   succeeded (user decision 2026-10-22). A level whose elements all failed
   keeps the type `list<unknown>` (`[Sin("a")]`), because a cell type
-  `never` would be read as a type with no value. (The next statement is current behavior. The decision of 2026-12-28, §3,
-  replaces it: a failed part passes a declared type.) A symbol with a declared
-  type still refuses such a list unless the declared element type admits
-  `error` (`any`, `unknown`, an explicit `error` arm): the declared-type
-  check reads the elements of the value, not only its type
-  (`failedElementRefusedBy`, `boxed-expression/type-compatibility-error.ts`).
-  A parameter binding does not refuse it: a call of a function whose
-  parameter is declared `list<number>` with the argument `[1, Sin("a")]`
-  runs. It was
+  `never` would be read as a type with no value. A declaration and a parameter binding
+  both check the successful elements. A variable or parameter declared
+  `list<number>` accepts `[1, Sin("a")]`. The type of a list with a failed cell was
   `list<unknown>` from 2026-10-19 to 2026-10-22, and `error` before
   2026-10-19, when `ListJoin` wrapped such a list as one element. A NaN or
   `~oo` cell is an

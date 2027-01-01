@@ -777,6 +777,32 @@ describe('a WRITE checks the value against the property’s type', () => {
     return [ce, invoked];
   }
 
+  test.each(['p.items', 'p.(Basket.items)'])(
+    '%s passes a partial value to the setter only when its successful parts fit',
+    (target) => {
+      const ce = new ComputeEngine();
+      const values: string[] = [];
+      ce.declareProtocol('Basket', { readwrite: { items: 'list<number>' } });
+      ce.declareType('Box', 'object{n: integer}');
+      ce.declareProtocolImplementation('Box', 'Basket', {
+        getters: { items: () => ce.box(['List']) },
+        setters: {
+          items: (self: any, v: any) => {
+            values.push(v.toString());
+            return self;
+          },
+        },
+      });
+      expect(run(ce, 'let p = Box(n: 1)')).toEqual([]);
+      value(ce, target + ' = [1, numberFrom("bad")]');
+      expect(values).toHaveLength(1);
+      expect(values[0]).toContain('invalid-number');
+      value(ce, target + ' = ["s", numberFrom("bad")]');
+      value(ce, target + ' = numberFrom("bad")');
+      expect(values).toHaveLength(1);
+    }
+  );
+
   test('the store refuses it, and the handler is not invoked', () => {
     const [ce, invoked] = hostEngine();
     expect(errorCode(value(ce, 'p.name = 42'))).toBe('incompatible-type');

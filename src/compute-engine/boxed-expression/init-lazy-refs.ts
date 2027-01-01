@@ -1,3 +1,4 @@
+import { _setPartialValueCheck } from './type-compatibility-error.js';
 // This module wires up lazy references that break circular dependencies.
 // Import it once from the main entry point (index.ts) so the registrations
 // run before any user code.
@@ -32,7 +33,6 @@ import { foldReplacedValue } from './replaced-formula.js';
 import {
   _setDeclaredArgumentUndecided,
   _setFoldReplacedValue,
-  _setFailedArgumentCouldFit,
   _setValidateArguments,
   functionWithReachableNames,
   namesReadIn,
@@ -75,7 +75,7 @@ _setGetPolynomialDegree((expr, v) =>
 );
 _setFindUnivariateRoots(findUnivariateRoots);
 _setValidateArguments(validateArguments);
-_setFailedArgumentCouldFit(failedArgumentCouldFit);
+_setPartialValueCheck(failedArgumentCouldFit);
 _setDeclaredArgumentUndecided(declaredArgumentUndecided);
 _setFoldReplacedValue(foldReplacedValue);
 _setFieldAddN(add);

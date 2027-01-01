@@ -641,9 +641,7 @@ describe('array at machine precision', () => {
 });
 
 describe('Declaring a store-backed list with a type', () => {
-  // The check of a declared type reads the elements of a collection for a
-  // failed element (`failedElementRefusedBy`). A list of machine numbers
-  // holds none, so the check answers from `array` and boxes nothing.
+  // A declared type can check a store-backed list without boxing its numbers.
   const values = Float64Array.from({ length: 10_000 }, (_, i) => Math.sin(i));
 
   test('a typed declaration boxes no element', () => {
@@ -690,12 +688,12 @@ describe('Declaring a store-backed list with a type', () => {
     ).toThrow();
   });
 
-  test('a List literal with a failed element is still refused', () => {
+  test('a List literal with a failed element is admitted', () => {
     expect(() =>
       ce.declare('literalWithFailed', {
         type: 'list<number>',
         value: ce.box(['List', 1, ['Divide', 1, { str: 'a' }], 3]),
       })
-    ).toThrow();
+    ).not.toThrow();
   });
 });

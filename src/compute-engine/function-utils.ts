@@ -355,7 +355,7 @@ import {
   TYPE_VARIABLE_INTRODUCTION_MESSAGE,
   isTypeCompatibilityError,
   typeCompatibilityErrorValue,
-  withoutFailedElementCheck,
+  partialValueFits,
 } from './boxed-expression/type-compatibility-error.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
 import {
@@ -505,19 +505,6 @@ const MAP_ELEMENT_CHECKS = {
 let _validateArguments: ValidateArgumentsFn | undefined;
 export function _setValidateArguments(fn: ValidateArgumentsFn): void {
   _validateArguments = fn;
-}
-
-/** `failedArgumentCouldFit()` of `boxed-expression/validate.ts`, set the
- * same way. */
-type FailedArgumentCouldFitFn = (
-  x: Expression,
-  param: Type
-) => boolean;
-let _failedArgumentCouldFit: FailedArgumentCouldFitFn | undefined;
-export function _setFailedArgumentCouldFit(
-  fn: FailedArgumentCouldFitFn
-): void {
-  _failedArgumentCouldFit = fn;
 }
 
 // Lazy reference to `declaredArgumentUndecided` (from
@@ -3340,7 +3327,7 @@ function checkFailedArguments(
   return args.map((x, i) => {
     if (!needsCheck(x) || unannotated.includes(i)) return x;
     const param = paramAt(ground, i);
-    if (param === undefined || _failedArgumentCouldFit?.(x, param) !== false)
+    if (param === undefined || partialValueFits(x, param) !== false)
       return x;
     return ce.typeError(paramAt(signature, i) ?? param, x.type, x);
   });
@@ -5118,18 +5105,13 @@ function declareParameterActivation(
     return;
   }
   const pType = typedBinding(ce, param, value);
-  // A parameter binding does not refuse an argument that holds a failed
-  // element (`[1, Error(…)]` at a parameter declared `list<number>`): the
-  // body reads the failed element as a value. Only a declared variable
-  // refuses it (`withoutFailedElementCheck`). An argument can be a closure
-  // that writes outside itself, so the binding is marked as a local.
+  // An argument can be a closure that writes outside itself, so mark the
+  // binding as local.
   if (pType !== undefined)
-    withoutFailedElementCheck(() =>
-      ce.declare(
-        name,
-        markLocalBinding({ value, type: pType, inferred: false }),
-        freshScope
-      )
+    ce.declare(
+      name,
+      markLocalBinding({ value, type: pType, inferred: false }),
+      freshScope
     );
   else
     ce.declare(name, markLocalBinding({ value, inferred: true }), freshScope);
@@ -14814,7 +14796,7 @@ function capturedValueMismatchEntry(
       (!value.isValid &&
         (isDictionary(value) || isFunction(value, 'List') ||
           isFunction(value, 'Tuple') || isFunction(value, 'Set')) &&
-        _failedArgumentCouldFit?.(value, expected.type) === true)
+        partialValueFits(value, expected.type) === true)
     )
       continue;
     if (derivedSignatureMatches(def, value, expected)) continue;

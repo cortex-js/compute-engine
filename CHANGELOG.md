@@ -6,6 +6,12 @@
   In a block, it replaces an outer name read by a local initializer and
   preserves subsequent reads of the local (CE-5490).
 
+- **Assignments preserve failed values.** A typed variable can hold an error.
+  A typed list accepts failed elements and still checks its successful
+  elements. Writing a failed value to a list selection, an object field or
+  an expression-backed array cell preserves other fields and positions.
+  Epsil reports the original failure (CE-5495, CE-5497).
+
 - A collection callback with one parameter list accepts `NaN` at a numeric
   parameter as it does in a direct call, including through `Reverse` and
   `Sort` (CE-5473).

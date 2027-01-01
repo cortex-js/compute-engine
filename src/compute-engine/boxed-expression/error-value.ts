@@ -200,11 +200,15 @@ export function failedCellsAreIterable(expr: Expression): boolean {
  * not stop the next one.
  */
 export function isBoundWithFailedCells(expr: Expression): boolean {
-  // A raw selector must first bind its handler to choose a branch. An error
-  // in the other branch says nothing about the value of this part.
+  // Let a raw selector choose its branch and a raw observer inspect its
+  // operand before treating an embedded error as the value of the call.
   if (isFunction(expr) && !expr.isCanonical) {
     const def = expr.engine.lookupDefinition(expr.operator);
-    if (def && 'operator' in def && def.operator.selectsOperands) return true;
+    if (
+      def && 'operator' in def &&
+      (def.operator.selectsOperands || def.operator.inspectsErrors)
+    )
+      return true;
   }
   return (
     isIterableWithFailedCells(expr) ||

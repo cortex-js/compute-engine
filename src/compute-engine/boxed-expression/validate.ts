@@ -3180,12 +3180,31 @@ function fieldCouldFit(x: Expression, t: Type): boolean {
 export function failedArgumentCouldFit(
   x: Expression,
   param: Type,
-  settled = false
+  settled = false,
+  checkSuccessful = fieldCouldFit
 ): boolean {
-  const fits = (v: Expression, t: Type): boolean => {
-    if (v.isValid) return fieldCouldFit(v, t);
-    return failedArgumentCouldFit(v, t, settled);
+  // A literal may share a whole row (or a nested tensor) at many positions.
+  // Check each value at each declared type once for this admission.
+  const seen = new Map<Expression, Map<Type, boolean>>();
+  const fits = (value: Expression, type: Type): boolean => {
+    if (value.isValid) return checkSuccessful(value, type);
+    const cached = seen.get(value)?.get(type);
+    if (cached !== undefined) return cached;
+    const result = partialPartsFit(value, type, settled, fits);
+    const types = seen.get(value) ?? new Map<Type, boolean>();
+    types.set(type, result);
+    seen.set(value, types);
+    return result;
   };
+  return fits(x, param);
+}
+
+function partialPartsFit(
+  x: Expression,
+  param: Type,
+  settled: boolean,
+  fits: (value: Expression, type: Type) => boolean
+): boolean {
   if (isFunction(x, 'Tuple'))
     return paramArms(param).some((arm) => {
       if (typeof arm === 'string' || arm.kind !== 'tuple')
@@ -3199,8 +3218,14 @@ export function failedArgumentCouldFit(
     const shape = x.operator === 'List' ? 'list' : 'set';
     return paramArms(param).some((arm) => {
       if (provablyDisjointByTag(shape, arm)) return false;
-      if (typeof arm !== 'string' && arm.kind === 'list' &&
-          listShapeRefuted(x, arm)) return false;
+      if (
+        typeof arm !== 'string' &&
+        arm.kind === 'list' &&
+        (listShapeRefuted(x, arm) ||
+          ((arm.dimensions === null || (arm.dimensions?.length ?? 0) > 1) &&
+            raggedPartialTensor(x)))
+      )
+        return false;
       const element = collectionElementType(arm);
       return element === undefined || x.ops.every((op) => fits(op, element));
     });
@@ -4349,6 +4374,35 @@ function dictionaryEntriesRefuted(
   }
   if (runtimeCheckExemptParam(r)) return provablyDisjoint(v.type.type, r);
   return admissionOf(v, r) === 'refute';
+}
+
+/** A tensor needs equal row lengths at every depth. A failed whole row
+ * gives no length, but a row of failed cells does. A literal can share its
+ * rows, so inspect each once per level. */
+function raggedPartialTensor(value: Expression): boolean {
+  if (value.shape.length > 0) return false;
+  let level = new Set([value]);
+  while (level.size > 0) {
+    const next = new Set<Expression>();
+    let width: number | undefined;
+    let hasScalar = false;
+    for (const part of level) {
+      if (isFunction(part, 'List')) {
+        if (width !== undefined && width !== part.nops) return true;
+        width = part.nops;
+        for (const cell of part.ops) next.add(cell);
+      } else if (
+        part.isValid &&
+        !isAbsentSymbol(part) &&
+        provablyDisjointByTag('list', part.type.type)
+      ) {
+        hasScalar = true;
+      }
+    }
+    if (width !== undefined && hasScalar) return true;
+    level = next;
+  }
+  return false;
 }
 
 /** Whether the length or the row lengths of a list contradict its shape. */
