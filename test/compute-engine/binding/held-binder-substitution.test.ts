@@ -490,11 +490,12 @@ describe('MATCHCASE: A CAPTURE SHADOWS A PARAMETER OF THE SAME NAME', () => {
     ]);
   });
 
-  test('a value that holds the name of a capture declines', () => {
+  test('a capture is renamed when an argument reads the same name', () => {
     const ce = deferredEngine();
     const body = match('_k', ['Add', 'k', 'j']);
-    // The free `k` of the value would be captured by `_k`.
-    expect(apply(ce, body, 'j', 'k').operator).toBe('Apply');
+    const renamed = apply(ce, body, 'j', 'k');
+    expect(renamed.json).toEqual(['Deferred', match('_k_1', ['Add', 'k_1', 'k'])]);
+    expect(released(ce, renamed.json)).toEqual(['Add', 'k', 3]);
     // Another free name is substituted.
     const r = apply(ce, body, 'j', 'm');
     expect(r.json).toEqual(['Deferred', match('_k', ['Add', 'k', 'm'])]);

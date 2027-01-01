@@ -410,6 +410,7 @@ import {
   mapOperandParts,
   someOperandPart,
   binderBoundAt,
+  matchCaseScope,
   bindsStatementTargets,
   implicitFormulaVariables,
   integralPointVariables,
@@ -768,6 +769,7 @@ import {
   broadcastRestrictionLift,
   declaredParamType,
   functionLiteralParameterNames,
+  mapPinOperands,
   heldByRestrictions,
   isFunctionLiteralParameter,
   isRestParameter,
@@ -4453,7 +4455,9 @@ export class BoxedFunction
     // walk reads it: its own parameters are not bound names here, the index
     // variables of this node are (`subsBinderView()`). The literal keeps its
     // parameter list and its own scope.
-    const subsAt = (x: Expression, s: Substitution): Expression => {
+    const subsAt = (x: Expression, s: Substitution, i: number): Expression => {
+      if (i === 0 && binderView?.matchPattern)
+        return mapPinOperands(x, (pin) => subsOperand(pin, s));
       if (
         binderView?.readsFunctionBody !== true ||
         !(x instanceof BoxedFunction) ||
@@ -4499,12 +4503,13 @@ export class BoxedFunction
         ? this._ops.map((x, i) =>
             isLiteralUnitOperand(this, i, x)
               ? x
-              : subsAt(x, i === 0 ? targetSub : sub)
+              : subsAt(x, i === 0 ? targetSub : sub, i)
           )
         : this._ops.map((x, i) => {
             const here = binderView.namesIn(i);
             const parts = outsidePartsAt(this, i, binderView.binders);
-            if (parts === undefined) return subsAt(x, withoutNames(sub, here));
+            if (parts === undefined)
+              return subsAt(x, withoutNames(sub, here), i);
             // The clause's index stays bound in the clause, except in the
             // operands of the clause that are outside the index's scope. The
             // clause is rebuilt raw when the caller asks for a raw result.
@@ -32089,11 +32094,23 @@ function subsBinderView(expr: Expression):
       binders: DeclaredBinders | undefined;
       namesIn: (i: number) => readonly string[];
       readsFunctionBody: boolean;
+      matchPattern?: boolean;
       outerAssigned: () => readonly string[];
     }
   | undefined {
   if (!isFunction(expr)) return undefined;
   const notWildcard = (n: string): boolean => !n.startsWith('_');
+
+  const captures = matchCaseScope(expr);
+  if (captures !== undefined)
+    return {
+      names: captures,
+      binders: undefined,
+      namesIn: (i) => (i === 0 ? [] : captures),
+      matchPattern: true,
+      readsFunctionBody: false,
+      outerAssigned: () => [],
+    };
 
   if (expr.operator === 'Function') {
     const names: string[] = [];
@@ -32236,15 +32253,16 @@ function capturedNames(
   // parts that are in the scope of the index count (`outsidePartsAt()`).
   const occursInScope = (name: string, key: string, i: number): boolean => {
     const here = view.namesIn(i);
-    if (!here.includes(name) || here.includes(key)) return false;
+    if (!here.includes(name)) return false;
     const parts = outsidePartsAt(node, i, view.binders);
-    if (parts === undefined) return freeIn(i).has(key);
+    if (parts === undefined) return !here.includes(key) && freeIn(i).has(key);
     return someOperandPart(
       ops[i],
       parts,
       undefined,
-      new Set([name]),
-      (o, s) => s?.has(name) === true && freeNamesForSubs(o, false).has(key)
+      new Set(here),
+      (o, s) =>
+        s?.has(name) === true && !s.has(key) && freeNamesForSubs(o, false).has(key)
     );
   };
   // The replacement of a name of `view.outerAssigned()` goes in a first

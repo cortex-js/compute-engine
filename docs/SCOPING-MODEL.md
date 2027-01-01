@@ -11,6 +11,14 @@ substitution, free-symbol analysis, closure capture, and dereference must use
 the binding selected by the scope chain. Raw-name fallback is a compatibility
 escape hatch, not the identity model.
 
+A pattern capture binds its name in the guard and body of a match case.
+Only pinned expressions in the pattern read the surrounding scope. A local
+declaration reads its eager initializer before it introduces its target.
+For example, in `{ let x = x + 1; x^2 }` the first read of `x` is free and
+the read in `x^2` is local. A recursive function initializer can read the
+function it declares. Substitution and free-variable analysis follow these
+same scopes.
+
 A canonical call denotes its definition (`operatorDefinition`, or the value
 definition of a head bound to a variable, such as a function made with
 `DefineFunction`), not its name. A library rule (a canonical fold, a

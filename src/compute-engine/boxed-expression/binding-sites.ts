@@ -6,7 +6,13 @@ import type {
   Scope,
 } from '../global-types.js';
 
-import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isNumber,
+  isString,
+  isSymbol,
+} from './type-guards.js';
 import { hasWrittenLimitVariable } from './named-variable.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import { isImplicitVariableCandidate } from './implicit-variable-rule.js';
@@ -14,7 +20,12 @@ import {
   functionLiteralParameterName,
   functionLiteralParameterNames,
 } from './function-literal.js';
-import { tuplePatternNames } from './tuple-pattern.js';
+import {
+  statementDeclaredNames,
+  tuplePatternNames,
+  typedStatement,
+  visitDeclarationValues,
+} from './tuple-pattern.js';
 import { collectCaptures } from './pattern-utils.js';
 import { isAssignedLocal } from './declared-local.js';
 import { isLibraryOperator } from '../library-shadowing.js';
@@ -968,11 +979,14 @@ export function declaredBinders(
  * gave `Hold(Match(3, MatchCase(_k, 5x)))`.
  */
 export function matchCaseCaptureNames(expr: Expression): readonly string[] {
-  if (expr.operator !== 'MatchCase' || !isFunction(expr)) return NO_CAPTURES;
-  if (expr.nops !== 2 && expr.nops !== 3) return NO_CAPTURES;
-  // A call of a user function named `MatchCase` binds nothing. The test
-  // reads the current scope, so its answer is not cached.
-  if (!isLibraryOperator(expr, 'MatchCase')) return NO_CAPTURES;
+  return matchCaseScope(expr) ?? NO_CAPTURES;
+}
+
+/** Captures in a match case, including an empty list for a literal pattern. */
+export function matchCaseScope(expr: Expression): readonly string[] | undefined {
+  if (!isFunction(expr, 'MatchCase') || (expr.nops !== 2 && expr.nops !== 3))
+    return undefined;
+  if (!isLibraryOperator(expr, 'MatchCase')) return undefined;
   let names = matchCaseCaptures.get(expr);
   if (names === undefined) {
     const found = collectCaptures(expr.ops[0]).map((c) => c.name);
@@ -1879,11 +1893,77 @@ export type OutsideParts = {
   readonly paths: readonly (readonly number[])[];
 };
 
+/** First declarations of each name, by statement. Only written targets are
+ * cached. The scope of a container still depends on its binding. */
+const firstDeclarations = new WeakMap<Expression, Map<number, string[]>>();
+
+function firstDeclarationNames(block: Expression & FunctionInterface, i: number) {
+  let known = firstDeclarations.get(block);
+  if (known) return known.get(i);
+  known = new Map();
+  const declared = new Set<string>();
+  for (let j = 0; j < block.nops; j++) {
+    const stmt = typedStatement(block.ops[j]);
+    if (!isFunction(stmt, 'Declare') && !isFunction(stmt, 'DefineFunction'))
+      continue;
+    const first = statementDeclaredNames(stmt).filter((name) => !declared.has(name));
+    for (const name of first) declared.add(name);
+    if (first.length) known.set(j, first);
+  }
+  firstDeclarations.set(block, known);
+  return known.get(i);
+}
+
+/** A function literal stored by an initializer reads the new local when
+ * called. The rest of the initializer reads the enclosing binding. */
+function declarationOutsideParts(
+  block: Expression & FunctionInterface,
+  i: number
+): OutsideParts | undefined {
+  const op = block.ops[i];
+  const stmt = typedStatement(op);
+  if (!isFunction(stmt, 'Declare') || !isLibraryOperator(stmt, 'Declare'))
+    return undefined;
+  const names = firstDeclarationNames(block, i);
+  if (!names) return undefined;
+  const prefix = stmt === op ? [] : [0];
+  const paths: number[][] = [];
+  const eager = (value: Expression, path: number[]): void => {
+    if (isFunction(value) &&
+        (value._numericStore !== undefined || value._isLiteralData())) {
+      paths.push(path);
+      return;
+    }
+    if (isFunction(value, 'Function')) return;
+    if (isDictionary(value)) {
+      value.values.forEach((v, j) => eager(v, [...path, j]));
+    } else if (isFunction(value, 'Dictionary')) {
+      value.ops.forEach((entry, j) => {
+        if (isFunction(entry, 'KeyValuePair') && entry.nops === 2)
+          eager(entry.op2, [...path, j, 1]);
+      });
+    } else if (isFunction(value) &&
+      (value.operator === 'List' || value.operator === 'Tuple') &&
+      isLibraryOperator(value)
+    ) {
+      const start = paths.length;
+      value.ops.forEach((v, j) => eager(v, [...path, j]));
+      if (paths.length - start === value.nops &&
+          paths.slice(start).every((p) => p.length === path.length + 1))
+        paths.splice(start, value.nops, path);
+    } else paths.push(path);
+  };
+  visitDeclarationValues(stmt.ops, (value, path) =>
+    eager(value, [...prefix, ...path])
+  );
+  return { names, paths };
+}
+
 /**
  * The parts of operand `i` of `expr` that read the scope around `expr`: the
- * bounds of a clause (`ownIndexClauseAt()`, with the clause ordering `binders`)
- * and the domains of a set-builder (`setBuilderVariables()`). `undefined` when
- * there is none.
+ * eager values of a first declaration, the bounds of a clause
+ * (`ownIndexClauseAt()`) and the domains of a set-builder
+ * (`setBuilderVariables()`).
  */
 export function outsidePartsAt(
   expr: Expression,
@@ -1891,6 +1971,7 @@ export function outsidePartsAt(
   binders: DeclaredBinders | undefined
 ): OutsideParts | undefined {
   if (!isFunction(expr)) return undefined;
+  if (bindsStatementTargets(expr)) return declarationOutsideParts(expr, i);
   const own = ownIndexClauseAt(expr, i, binders);
   const clause = expr.ops[i];
   if (own !== undefined && isFunction(clause))
@@ -1920,9 +2001,27 @@ export function outsideShadow(
   );
 }
 
-/** The parts of an operand below the operand `j` of a node on their paths. */
-export const partsBelow = (paths: OutsideParts['paths'], j: number) =>
-  paths.filter((path) => path[0] === j).map((path) => path.slice(1));
+/** The paths below each child of a wide operand. A collection may store a
+ * literal alongside thousands of eager values. Partition their paths once
+ * when visiting the children, so substitution is linear in their number. */
+const childPaths = new WeakMap<OutsideParts['paths'], Map<number, number[][]>>();
+
+/** The parts of an operand below its child `j`. */
+export function partsBelow(paths: OutsideParts['paths'], j: number): number[][] {
+  if (paths.length < 8)
+    return paths.filter((path) => path[0] === j).map((path) => path.slice(1));
+  let byIndex = childPaths.get(paths);
+  if (!byIndex) {
+    byIndex = new Map();
+    for (const [index, ...tail] of paths) {
+      const group = byIndex.get(index);
+      if (group) group.push(tail);
+      else byIndex.set(index, [tail]);
+    }
+    childPaths.set(paths, byIndex);
+  }
+  return byIndex.get(j) ?? [];
+}
 
 /**
  * `op`, an operand of a binder, with each part replaced by `f(part, shadowed)`,
@@ -1942,12 +2041,22 @@ export function mapOperandParts(
   const outside = outsideShadow(outer, inner, parts.names);
   const map = (x: Expression, paths: OutsideParts['paths']): Expression => {
     if (paths.some((path) => path.length === 0)) return f(x, outside);
+    if (paths.length && isDictionary(x)) {
+      const entries = x.entries;
+      const values = entries.map(([, v], j) => map(v, partsBelow(paths, j)));
+      if (values.every((v, j) => v === entries[j][1])) return x;
+      const ce = x.engine;
+      return ce.function('Dictionary', entries.map(([k], j) =>
+        ce._fn('KeyValuePair', [ce.string(k), values[j]])));
+    }
     if (paths.length === 0 || !isFunction(x)) return f(x, inner);
     const next = x.ops.map((o, j) => map(o, partsBelow(paths, j)));
     if (next.every((o, j) => o === x.ops[j])) return x;
-    if (!raw && x.isCanonical) return x.engine._fn(x.operator, next);
+    const metadata = x.sourceOffsets && { sourceOffsets: x.sourceOffsets };
+    if (!raw && x.isCanonical) return x.engine._fn(x.operator, next, { metadata });
     return x.engine.function(x.operator, next, {
       form: !raw && x.isStructural ? 'structural' : 'raw',
+      metadata,
     });
   };
   return map(op, parts.paths);
@@ -1965,6 +2074,8 @@ export function someOperandPart(
   const outside = outsideShadow(outer, inner, parts.names);
   const some = (x: Expression, paths: OutsideParts['paths']): boolean => {
     if (paths.some((path) => path.length === 0)) return f(x, outside);
+    if (paths.length && isDictionary(x))
+      return x.values.some((v, j) => some(v, partsBelow(paths, j)));
     if (paths.length === 0 || !isFunction(x)) return f(x, inner);
     return x.ops.some((o, j) => some(o, partsBelow(paths, j)));
   };

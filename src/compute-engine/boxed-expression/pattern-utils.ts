@@ -150,6 +150,43 @@ export function collectCaptures(pattern: Expression): Capture[] {
 }
 
 /**
+ * Rename the captures in the pattern of a match case. A pin reads the
+ * enclosing scope. A wildcard in operator position binds its head as well.
+ */
+export function renamePatternCaptures(
+  pattern: Expression,
+  fresh: ReadonlyMap<string, string>
+): Expression {
+  const ce = pattern.engine;
+  const renameKey = (key: string): string => {
+    const name = key.replace(/^_+/, '');
+    const replacement = fresh.get(name);
+    return replacement === undefined
+      ? key
+      : key.slice(0, key.length - name.length) + replacement;
+  };
+  if (isWildcard(pattern)) {
+    const key = wildcardName(pattern);
+    if (key === null) return pattern;
+    const next = renameKey(key);
+    if (next === key) return pattern;
+    if (isSymbol(pattern)) return ce.symbol(next, { canonical: false });
+    const symbol = ce.symbol(next.replace(/^_+/, ''), { canonical: false });
+    return ce.function(pattern.operator, [symbol], { form: 'raw' });
+  }
+  if (!isFunction(pattern) || pattern.operator === 'Pin' ||
+      pattern._numericStore !== undefined)
+    return pattern;
+  const head = pattern.operator.startsWith('_')
+    ? renameKey(pattern.operator)
+    : pattern.operator;
+  const ops = pattern.ops.map((op) => renamePatternCaptures(op, fresh));
+  if (head === pattern.operator && ops.every((op, i) => op === pattern.ops[i]))
+    return pattern;
+  return ce.function(head, ops, { form: 'raw' });
+}
+
+/**
  * The pairs of keys of `pattern` that have the same bare name: `_r` and `___r`
  * in `[_r, ___r]`. The first key of each pair is the one that
  * `collectCaptures()` keeps.

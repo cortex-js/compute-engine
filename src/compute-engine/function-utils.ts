@@ -49,6 +49,7 @@ import {
   isDebugHookFailure,
   sourceOfOffsets,
 } from '../common/debug-hook.js';
+import { renamePatternCaptures } from './boxed-expression/pattern-utils.js';
 import type { EpsilDebugStatement } from './types-debug.js';
 import {
   isThenable,
@@ -11418,16 +11419,10 @@ function renameBoundVariables(
   // returns before it calls this function.
   // A node that is not canonical (a held operand) has no scope either, and
   // binds by its syntax (`heldBoundNames`): it is renamed by name below.
-  // A `MatchCase` binds each capture through the wildcard `_k` of its
-  // pattern, which the rename by name does not reach, so its rename
-  // declines too: with a free `k`, `j ↦ Deferred(Match(3, MatchCase(_k, k + j)))`
-  // applied to `k` stays unevaluated.
-  if (
-    (!isLiteral &&
-      node.isCanonical &&
-      (holder === undefined || !isFunction(holder) || scope === undefined)) ||
-    node.operator === 'MatchCase'
-  )
+  // A match case binds by its pattern even when the node is canonical.
+  const match = matchCaseCaptureNames(node).length > 0;
+  if (!isLiteral && !match && node.isCanonical &&
+      (holder === undefined || !isFunction(holder) || scope === undefined))
     throw new UnavoidableCapture();
 
   // A name that `chosen` already maps keeps that fresh name, so that two
@@ -11446,7 +11441,8 @@ function renameBoundVariables(
     fresh.set(name, id);
   }
 
-  if (!isLiteral && scope === undefined) return renameHeldBinder(node, fresh);
+  if (match || (!isLiteral && scope === undefined))
+    return renameHeldBinder(node, fresh, match);
 
   if (holder === undefined || !isFunction(holder) || scope === undefined) {
     return rewriteWithBinders(
@@ -11847,7 +11843,8 @@ function heldBlockAssignTargets(node: Expression): Set<string> {
  */
 function renameHeldBinder(
   node: Expression,
-  fresh: ReadonlyMap<string, string>
+  fresh: ReadonlyMap<string, string>,
+  match = false
 ): Expression {
   if (!isFunction(node)) return node;
   const ce = node.engine;
@@ -11881,9 +11878,10 @@ function renameHeldBinder(
   const isBlock = node.operator === 'Block';
   const binders = isBlock ? undefined : declaredBinders(node, 'pre');
   const ops = node.ops.map((op, i) => {
+    if (match && i === 0) return renamePatternCaptures(op, fresh);
     const here = new Set(
       [...fresh.keys()].filter(
-        (name) => isBlock || binderBoundAt(binders, name, i)
+        (name) => match || isBlock || binderBoundAt(binders, name, i)
       )
     );
     const parts = outsidePartsAt(node, i, binders);

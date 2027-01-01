@@ -2,6 +2,10 @@
 
 ### Behavior Changes
 
+- Substitution preserves pattern captures in match guards and bodies.
+  In a block, it replaces an outer name read by a local initializer and
+  preserves subsequent reads of the local (CE-5490).
+
 - A collection callback with one parameter list accepts `NaN` at a numeric
   parameter as it does in a direct call, including through `Reverse` and
   `Sort` (CE-5473).
