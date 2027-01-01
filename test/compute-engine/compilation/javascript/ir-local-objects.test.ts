@@ -411,6 +411,7 @@ describe('String keys in live integer dictionaries', () => {
       }
       let left = Index(slots: {})
       let right = Index(slots: {})
+      let failed = Index(slots: {})
     `);
     expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
     const left = engine.expr('left').evaluate();
@@ -420,9 +421,17 @@ describe('String keys in live integer dictionaries', () => {
     const slots = () => right._field('slots');
     const badKey = engine.function('badKey', [right, engine.string('abc')]);
     const initial = slots();
-    expect(badKey.evaluate().operator).toBe('Error');
     expect(() => compile(badKey, options)).toThrow(/proven string key/);
-    expect(slots()).toBe(initial);
+    expect(slots() === initial).toBe(true);
+    // The interpreter stores the failed value in the field
+    // (`docs/ERROR-MODEL.md`, §3).
+    const failed = engine.expr('failed').evaluate();
+    if (!isObject(failed)) throw new Error('Expected an object');
+    const failure = engine
+      .function('badKey', [failed, engine.string('abc')])
+      .evaluate();
+    expect(failure.operator).toBe('Error');
+    expect(failed._field('slots').json).toEqual(failure.json);
     const update = (k: string, v?: number) => {
       const args = [engine.string(k)];
       if (v !== undefined) args.push(engine.number(v));

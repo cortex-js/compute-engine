@@ -1,5 +1,9 @@
 import { isFormulaHead } from '../boxed-expression/quotation.js';
-import { pointVariableNames } from '../boxed-expression/binding-sites.js';
+import {
+  outsidePartsAt,
+  pointVariableNames,
+  someOperandPart,
+} from '../boxed-expression/binding-sites.js';
 import {
   apply,
   functionWithReachableNames,
@@ -8352,7 +8356,9 @@ const SKIPPABLE_OPERAND_OPERATORS = [
  * - a local name that is still in an expression after the substitution: a
  *   local read before it is assigned, a name read before it is declared,
  *   or a local function called by name (`subs()` replaces symbols, not the
- *   name of a called function);
+ *   name of a called function). The initial value of a local reads the
+ *   enclosing scope, so `Block(Declare(w, {"value" -> w·x}), w)` has the value
+ *   `w·x`, where `w` is the outer variable;
  * - an assigned value that is not pure (`Random()`): substituting it into
  *   each use would evaluate it more than once;
  * - an assigned value other than a literal or a symbol that no later statement
@@ -8380,6 +8386,8 @@ export function blockValue(
   const unread = new Set<string>();
   // No prototype: a local named `toString` must not find an inherited value.
   const values: Record<string, Expression> = Object.create(null);
+  // The locals whose initial value reads an outer variable of the same name.
+  const outerReads = new Set<string>();
   const substitute = (e: Expression): Expression | undefined => {
     if (e.has(BLOCK_EFFECT_OPERATORS)) return undefined;
     for (const name of collectBinderNames(e))
@@ -8392,9 +8400,18 @@ export function blockValue(
       result = renameCapturingBinders(ce, result, assigned);
       result = result.subs(values);
     }
-    // The values hold no local name, so a local name that is left was not
-    // substituted: the block cannot be reduced to one expression.
-    for (const name of locals) if (result.has(name)) return undefined;
+    // A local name that is left was not substituted: the block cannot be
+    // reduced to one expression. When a value holds an outer variable of that
+    // name, only the names that `e` itself keeps count.
+    const kept =
+      outerReads.size === 0
+        ? result
+        : e.subs(
+            Object.fromEntries(Object.keys(values).map((name) => [name, ce.Zero])),
+            { canonical: false }
+          );
+    for (const name of locals)
+      if ((outerReads.has(name) ? kept : result).has(name)) return undefined;
     // A value that `e` reads more than once is copied: each `z = z*z - z` can
     // double the size. An expression with no copied value has no limit.
     if (result !== e) {
@@ -8405,7 +8422,7 @@ export function blockValue(
     return result;
   };
   const statements = block.ops;
-  for (const statement of statements.slice(0, -1)) {
+  for (const [i, statement] of statements.slice(0, -1).entries()) {
     if (isFunction(statement, 'Declare') && statement.nops === 1) {
       const name = sym(statement.op1);
       if (!name || name === v || locals.has(name)) return undefined;
@@ -8424,6 +8441,16 @@ export function blockValue(
       if (!name || name === v || locals.has(name)) return undefined;
       const value = substitute(declaration.value);
       if (value === undefined || value.isPure === false) return undefined;
+      if (declaration.value.has(name)) {
+        // A function literal in the initial value reads the local, and so does
+        // a statement before the declaration.
+        if (
+          readsDeclaredLocal(block, i, name) ||
+          Object.values(values).some((x) => x.has(name))
+        )
+          return undefined;
+        outerReads.add(name);
+      }
       if (declaration.type !== 'unknown') {
         if (!valueHasDeclaredType(ce, value, declaration.type))
           return undefined;
@@ -8458,6 +8485,27 @@ export function blockValue(
   }
   const result = substitute(statements[statements.length - 1]);
   return unread.size === 0 ? result : undefined;
+}
+
+/** Whether the initial value in the `Declare` statement `i` of `block` reads the
+ * local `name` that it declares, and not only an outer variable of that name
+ * (`outsidePartsAt()`). */
+function readsDeclaredLocal(
+  block: Expression & FunctionInterface,
+  i: number,
+  name: string
+): boolean {
+  const statement = block.ops[i];
+  const parts = outsidePartsAt(block, i, undefined);
+  if (parts === undefined || !isFunction(statement)) return true;
+  return someOperandPart(
+    statement,
+    parts,
+    undefined,
+    new Set([name]),
+    (part, shadowed) =>
+      part !== statement.op1 && shadowed?.has(name) === true && part.has(name)
+  );
 }
 
 /**

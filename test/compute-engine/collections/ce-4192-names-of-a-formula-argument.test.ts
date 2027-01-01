@@ -235,13 +235,21 @@ describe('a branch with a local variable', () => {
   test.each<Case>([
     [`D(${IF}, x)`, 'x', 'If(0 < x, 2x, 1)'],
     [`D(${IF}, x)`, 'w*x', 'If(0 < x, 2w * x, w)'],
+    [`D(${IF}, x)`, 'w + x', 'If(0 < x, w + 2x, 1)'],
     [`limit(${IF}, x, 2)`, 'x', '4'],
     [`integrate(${IF}, (x, 1, 2))`, 'x', '7/3'],
+    [`integrate(${IF}, (x, 1, 2))`, 'w*x', '7/3 * w'],
     [`integrate(${IF}, (x, 1, 2))`, '[x, 1]', '[7/3,3/2]'],
   ])('%s with %s', check);
 
   test('a program variable that holds x', () => {
     expect(run(`let p = x\nD(${IF}, x)`)).toBe('If(0 < x, 2x, 1)');
+  });
+
+  test('a function in the value of a local reads the local, not the outer name', () => {
+    expect(run('D(do { let f = n => f(n)*x; f(x) }, x)')).toBe(
+      'D(Apply((n) => x * f(n), x), x)'
+    );
   });
 });
 

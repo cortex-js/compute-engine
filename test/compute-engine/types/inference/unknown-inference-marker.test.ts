@@ -143,8 +143,14 @@ describe('D2, D3, R7: a declaration with contents left to inference refines from
     );
     const ce = new ComputeEngine();
     ce.declare('e', 'list<expression>');
+    // A failed element passes a declared type (`docs/ERROR-MODEL.md`, §3).
+    ce.assign('e', ce.box(['List', ['Error', { str: 'x' }], 2]));
+    expect(ce.expr('e').type.toString()).toBe('list<expression>');
+    expect(ce.expr('e').evaluate().toString()).toBe('[Error("x"),2]');
+    // A successful element of another type does not.
+    ce.declare('n', 'list<integer>');
     expect(() =>
-      ce.assign('e', ce.box(['List', ['Error', { str: 'x' }], 2]))
+      ce.assign('n', ce.box(['List', ['Error', { str: 'x' }], { str: 'a' }]))
     ).toThrow();
   });
 

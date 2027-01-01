@@ -1455,7 +1455,7 @@ describe('IR profile on GLSL: declines', () => {
     ['a tuple of several shapes', ['Tuple', 'x', 'L'], {}, /a `Tuple` of elements of several shapes/],
     ['a list input of run-time length', ['Sum', 'D'], {}, /the list `D` has a run-time length/],
     ['a tuple<complex, complex> result of a user function', ['At', ['pc', 'x'], 1], {}, /the result of `pc` is not a scalar/],
-    ['a tuple<integer, integer> result of a real body', ['At', ['pi2', 'x'], 1], {}, /a body of `pi2` that is not `tuple<integer, integer>`/],
+    ['a tuple<integer, integer> result of a real body', ['At', ['pi2', 'x'], 1], {}, /the coordinates of `pi2` do not prove its declared result `tuple<integer, integer>`/],
     ['a vars text that is an expression', ['Add', 'x', 1], { vars: { x: '(u_x + 1.0)' } }, /the vars entry of `x`/],
     ['a vars text that calls', ['Add', 'x', 1], { vars: { x: 'f(u)' } }, /the vars entry of `x`/],
     ['a vars name with a value', ['Add', 'h', 'x'], { vars: { h: 'u_h' } }, /the vars entry of `h`/],

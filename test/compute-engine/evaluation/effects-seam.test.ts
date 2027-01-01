@@ -148,6 +148,10 @@ describe('The Function-literal construction seam is the only builder', () => {
       // Diagnostic flow reads existing admission/effect rules without building
       // an arrow or installing it on a binding.
       'epsil/diagnostic-flow.ts',
+      // The symbolic values of a standalone Epsil program: a store tests a
+      // value against its declared type with `storeAdmission`, as the
+      // interpreter does. It READS the verdict; it builds no arrow.
+      'epsil/machine-symbolic.ts',
       'epsil/parallel-checks.ts',
       // The declared-type check of the Epsil checker judges a closed literal
       // as the store judges it when the statement runs (CE-3022). It READS
