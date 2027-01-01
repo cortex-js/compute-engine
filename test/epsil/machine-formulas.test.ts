@@ -62,7 +62,6 @@ v`,
   });
 
   test.each([
-    'replaceAll(evaluate(x), Rule(x,1), Rule(x,2))',
     '[replaceAll(evaluate(x+y), Rule(x,1)), replaceAll(evaluate(y), Rule(y,1))]',
     `const g = x^2+y
 function atPoint(e){ replaceAll(evaluate(e), Rule(x,3)) }

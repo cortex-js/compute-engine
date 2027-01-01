@@ -50,7 +50,11 @@ test.each([
   [cubic, 1.1653730430624147],
   [quintic, [-1.518512152784912, 0.5084994846573329, 1.2435963905735432]],
   ['solve(x^2==x^2+1,x)', []],
+  ['nSolve(x^2==x,x)', [1, 0]],
+  ['f(t)=t^2-4*t\nsolve(D(f,x)==0,x)', [2]],
+  ['f(t)=t^2-4*t\nsolve(D(f(x),x)==0,x)', [2]],
   ['nSolve(x^2==evaluate(4),x)', [2, -2]],
+  ['[sum(integerDigits(100!)),continuedFraction(pi,5)[5]]', [648, 292]],
   ['N(goldenRatio)', 1.618033988749895],
   ['im([1,i])', [0, 1]],
 ] as const)('prepares %s once through Core', (source, expected) => {
@@ -73,6 +77,29 @@ test.each([
   }
 });
 
+test.each([
+  'let a=replaceAll(evaluate(y+1),Rule(y,3))',
+  'let r=Rule(y,3)\nlet a=replaceAll(evaluate(y+1),r)',
+])('prepares independent numerical roots alongside %s', (prefix) => {
+  const source = prefix + '\n[a,nSolve(x^2==4,x),nSolve(x^2+1==0,x)]';
+  expect(reference(source).toString()).toBe('[4,[2,-2],[i,-i]]');
+  const unit = program(source);
+  expect(unit.services).toEqual([]);
+  const entry = unit.link();
+  const expected = [4, [2, -2], [new Complex(0, 1), new Complex(0, -1)]];
+  expect(entry.run()).toEqual(expected);
+  expect(entry.run()).toEqual(expected);
+});
+
+test.each(['', 'let h=Hold(y)\n'])(
+  'the solver cannot fold away a runtime assumption after %s',
+  (prefix) => {
+    const source = prefix + 'assume(x>0)\nnSolve(x^2==4,x)';
+    expect(reference(source).toString()).toBe('[2]');
+    expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+  }
+);
+
 test('unrestricted roots preserve order and complex values without sharing storage', () => {
   const raw = quintic.split('[im(')[0];
   const expected = reference(raw).ops!.map((v) => [v.re, v.im]);
@@ -90,30 +117,33 @@ test('unrestricted roots preserve order and complex values without sharing stora
   expect(replay[3].im).toBe(expected[3][1]);
 });
 
-const dynamic = 'nSolve(x^2==evaluate(a),x)';
-test('linked calls read the current coefficient once at each reached site', () => {
-  const source = 'function roots(a){' + dynamic + '}\n[roots(4),roots(9)]';
-  expect(reference(source).toString()).toBe('[[2,-2],[3,-3]]');
-  const unit = program(source);
-  expect(unit.services).toEqual(['nSolve']);
-  const solve = jest.fn(coreNSolve);
-  const entry = unit.link({ nSolve: solve });
-  expect(solve).not.toHaveBeenCalled();
-  expect(entry.run()).toEqual([
-    [2, -2],
-    [3, -3],
-  ]);
-  expect(entry.run()).toEqual([
-    [2, -2],
-    [3, -3],
-  ]);
-  expect(solve.mock.calls).toEqual([
-    [2, 4],
-    [2, 9],
-    [2, 4],
-    [2, 9],
-  ]);
-});
+const dynamic = 'nSolve(x^2==a,x)';
+test.each([dynamic, 'nSolve(x^2==evaluate(a),x)'])(
+  'reads the current coefficient once at each reached site in %s',
+  (equation) => {
+    const source = 'function roots(a){' + equation + '}\n[roots(4),roots(9)]';
+    expect(reference(source).toString()).toBe('[[2,-2],[3,-3]]');
+    const unit = program(source);
+    expect(unit.services).toEqual(['nSolve']);
+    const solve = jest.fn(coreNSolve);
+    const entry = unit.link({ nSolve: solve });
+    expect(solve).not.toHaveBeenCalled();
+    expect(entry.run()).toEqual([
+      [2, -2],
+      [3, -3],
+    ]);
+    expect(entry.run()).toEqual([
+      [2, -2],
+      [3, -3],
+    ]);
+    expect(solve.mock.calls).toEqual([
+      [2, 4],
+      [2, 9],
+      [2, 4],
+      [2, 9],
+    ]);
+  }
+);
 
 test('changing the input reuses the artifact and skipped branches do no work', () => {
   const unit = program('if a==1 {[]} else {' + dynamic + '}', { a: 'real' });
@@ -158,11 +188,16 @@ test.each([
   'function roots(){let u: real = 1\nnSolve(u^2+1==0,u)}\nroots()',
   'nSolve(x^2+1==0,x ∈ realNumbers)',
   'let x=3\nnSolve(x^2+1==0,x)',
-  'let a=2\nnSolve(x^2==a,x)',
+  'let a=2\nnSolve(x^3==a,x)',
+  'let h=Hold(y)\nlet a=2\nnSolve(x^2==a,x)',
+  'let h=Hold(y)\nlet a=2\nnSolve(x^2+a*x-1==0,x)',
   'nSolve(x^6==1,x)',
+  'nSolve(x^3*x^3-x^3*x^3==1,x)',
   'let a=i\n' + dynamic,
   'function roots(a){' + dynamic + '+x}\nroots(4)',
   'function f(t) console {print(t)\nt^2}\nsolve(D(f(x),x)==0,x)',
+  'function f(t) console {print(t)\nt^2}\nsolve(D(f,x)==0,x)',
+  'f(t)=t^2\nsolve(D(f(y),x)==0,x)',
   'solve(D(f(x),x)==0,x)\nf(t)=t^2+u',
 ])('declines unproven equation before execution: %s', (source) => {
   expect(compileEpsil('print(1)\n' + source, { structured: true }).kind).toBe(
@@ -311,8 +346,10 @@ test('chemistry computes the acid concentration through the linked solver', () =
 });
 
 test.each([
+  'let v=3\nsolve(x-v,x)',
   'let v=3\nsolve(x-evaluate(v)==0,x)',
   'let a=2\nsolve(x^2+evaluate(a)*x+1==0,x)',
+  'let a=9007199254740991\nlet b=9007199254740990\nsolve(x^2+2*x+(a-b)==0,x)',
   'let a=1\nnSolve(x^2-evaluate(a)*x+2==0,x)',
   'let b=6\nsolve(x^3-evaluate(b)*x^2+11*x-6==0,x)',
   'let a=2\nnSolve(x^4+0*x^3-5*x^2+0*x+evaluate(a)==0,x)',
@@ -364,7 +401,19 @@ test('a polynomial provider fault preserves the prefix and the solver site', () 
 });
 
 test.each([
+  'solve(x^2+a*x-b==0,x)',
   'solve(x^2+a*x-evaluate(b)==0,x)',
+  'solve(x^2+evaluate(a)*x-evaluate(b)==0,x)',
+])('reads every live coefficient in %s', (source) => {
+  expect(reference('let a=1\nlet b=2\n' + source).toString()).toBe('[1,-2]');
+  const unit = program(source, { a: 'real', b: 'real' });
+  const entry = unit.link({ monicSolve: coreMonicSolve });
+  expect(entry.run({ a: 1, b: 2 })).toEqual([1, -2]);
+  expect(entry.run({ a: 3, b: -2 })).toEqual([-1, -2]);
+});
+
+test.each([
+  'solve(x^2+x*x-b==0,x)',
   'solve(x^2+evaluate(x)*x-evaluate(b)==0,x)',
   'solve(x^2+evaluate(random())*x-evaluate(b)==0,x)',
   'solve(evaluate(a)*x^2+x-evaluate(b)==0,x)',
@@ -379,12 +428,50 @@ test.each([
   ).toBe('declined');
 });
 
-test('overflow fails at the equation before invoking the service', () => {
+test.each([
+  'let a=9007199254740991\nsolve(x^2+2*x+(a+2-a-1)==0,x)',
+  'let a=9007199254740993\nlet b=9007199254740992\nsolve(x^2+2*x+(a-b)==0,x)',
+  'solve(x^2+2*x+evaluate(9007199254740993-9007199254740992)==0,x)',
+  'function roots(a:real,b:real){solve(x^2+2*x+(a-b)==0,x)}\nroots(9007199254740993,9007199254740992)',
+])('declines before rounding changes the number of roots in %s', (source) => {
+  expect(reference(source).toString()).toBe('[-1]');
+  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test('coefficient intermediates preserve the multiplicity of polynomial roots', () => {
+  const roots = 'solve(x^2+2*x+((a+2)-(a+1))==0,x)';
+  const large = 'let a=9007199254740991\n' + roots;
+  const small = 'let a=20\n' + roots;
+  expect(reference(large).toString()).toBe('[-1]');
+  expect(compileEpsil(large, { structured: true }).kind).toBe('declined');
+  expect(
+    compileEpsil(roots, { structured: true, inputs: { a: 'real' } }).kind
+  ).toBe('declined');
+  expect(program(small).link({ monicSolve: coreMonicSolve }).run()).toEqual([
+    -1,
+  ]);
+});
+
+test('fractional cancellation cannot erase a root', () => {
+  const source =
+    'let a=0.125\nsolve(x^2+2*x+((a+9007199254740990)-9007199254740989)==0,x)';
+  expect(reference(source).ops).toHaveLength(2);
+  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test('unbounded coefficient arithmetic declines before it can overflow', () => {
   const source = 'solve(x^2+evaluate(a)*x-evaluate(a*a)==0,x)';
+  expect(
+    compileEpsil(source, { structured: true, inputs: { a: 'real' } }).kind
+  ).toBe('declined');
+});
+
+test('nonfinite input fails at the equation before invoking the service', () => {
+  const source = 'solve(x^2+evaluate(a)*x-evaluate(a)==0,x)';
   const unit = program(source, { a: 'real' });
   const monicSolve = jest.fn(coreMonicSolve);
   const entry = unit.link({ monicSolve });
-  expect(() => entry.run({ a: 1e300 })).toThrow(
+  expect(() => entry.run({ a: Infinity })).toThrow(
     expect.objectContaining({ range: [0, source.length] })
   );
   expect(monicSolve).not.toHaveBeenCalled();

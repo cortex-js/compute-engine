@@ -21,6 +21,7 @@ const mersenne = declarations('mersenne', 'mersenneRhs');
 test.each([
   [binet, '[simplify(replaceAll(evaluate(binetRhs), Rule(n, k))) for k in 0..15]', 1, 1, 15],
   [jac, '[replaceAll(evaluate(jac), Rule(n, k)) for k in 0..20]', 1, 2, 20],
+  [jac, '[replaceAll(jac, Rule(n, k)) for k in 0..20]', 1, 2, 20],
   [mersenne, '[replaceAll(evaluate(mersenneRhs), Rule(n, k)) for k in 0..12]', 3, -2, 12],
 ] as const)('prepares a projected solution of %s', (decl, use, a, b, end) => {
   const source = decl + '\n' + use;
@@ -88,4 +89,9 @@ test('the solution index can regain its value after solving', () => {
   expect(compileEpsil(shadowed, { structured: true }).kind).toBe('declined');
   expect(compileEpsil(source, { structured: true, inputs: { n: 'real' } }).kind)
     .toBe('declined');
+});
+
+test('never sends a recurrence kernel to a syntax consumer',()=>{
+  const print=binet+'\nprint([replaceAll(evaluate(binetRhs),Rule(n,k)) for k in 0..10])\n1';
+  expect(compileEpsil(print,{structured:true}).kind).toBe('declined');
 });

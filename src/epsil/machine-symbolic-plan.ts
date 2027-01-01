@@ -14,7 +14,7 @@ import {
 } from '../math-json/utils.js';
 import { symbolicArithmetic, symbolicUnary } from './machine-math.js';
 import { initializer } from './machine-facts.js';
-import { type KernelFacts } from './machine-kernels.js';
+import type { KernelFacts, Point } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
 export function symbolicOperation(engine: Expression['engine'], head: string) {
@@ -30,8 +30,7 @@ export function symbolicPlan(
   facts: KernelFacts,
   engine: Expression['engine'],
   prepared: ReadonlySet<Node>,
-  replacements: ReadonlyMap<Node, Node[]>,
-  signatures: ReadonlyMap<Node, number[]>,
+  replacements: ReadonlyMap<Node, Point>,
   layouts: PointLayouts
 ) {
   const { id, op, parents, bindings, immutable, references } = facts;
@@ -64,18 +63,25 @@ export function symbolicPlan(
   for (const node of references.keys()) {
     const args = operands(node);
     const mode = service(node);
-    if (mode === 'equation' && args.length === 2 && op(args[0]) === 'Equal') {
-      const [lhs, rhs] = operands(args[0]);
+    if (mode === 'equation' && args.length === 2) {
+      const sides = facts.equationSides(args[0]);
+      const [lhs, rhs] = sides;
       const variable = id(args[1]);
       if (
-        operands(args[0]).length === 2 &&
-        op(lhs) === 'Evaluate' &&
-        operands(lhs).length === 1 &&
+        sides.length === 2 &&
         literal(rhs) !== null &&
         symbol(args[1]) &&
         bindings[variable]?.kind === 'unresolved'
       ) {
-        equations.set(node, { input: operands(lhs)[0], variable, rhs });
+        // A stored equation supplies a value, including a projection.
+        // Leave a closed expression in the unknown to prepareCoreCalls.
+        const input = facts.explicit(lhs) ?? lhs;
+        if (
+          input !== lhs ||
+          op(input) === 'At' ||
+          (symbol(input) && id(input) !== variable)
+        )
+          equations.set(node, { input, variable, rhs });
       }
     }
     if (
@@ -121,12 +127,13 @@ export function symbolicPlan(
   // Explore each rule variable independently. A numerical slice has
   // first choice unless a use needs a materialized expression.
   const candidates = new Set(coordinates.keys());
-  for (const ids of signatures.values()) for (const i of ids) candidates.add(i);
+  for (const { order: ids } of replacements.values())
+    for (const i of ids) candidates.add(i);
   if (structural)
     for (const [i, binding] of bindings.entries())
       if (binding.kind === 'unresolved') candidates.add(i);
   if (!candidates.size) return;
-  const substitutions = new Map<Node, { args: Node[]; order: number[] }>();
+  const substitutions = new Map<Node, Point>();
   const services = new Map<string, SymbolicService>();
   const sites = new Set<Node>();
   const patterns = new Set<Node>();
@@ -283,6 +290,22 @@ export function symbolicPlan(
         reads(operands(fn)[args.indexOf(x) + 1], flow);
         continue;
       }
+      const operand = head === 'Evaluate' ? parents.get(p) : p;
+      const solver =
+        operand && (op(operand) === 'Equal' ? parents.get(operand) : operand);
+      const equation = solver && equations.get(solver);
+      if (solver && equation) {
+        if (
+          equation.input !== x ||
+          equation.variable !== variable ||
+          vector ||
+          member
+        )
+          reject(solver);
+        needed = true;
+        operations.add(solver);
+        continue;
+      }
       const mode = service(p);
       if (mode) {
         if (member && mode !== 'linear') reject(p);
@@ -347,18 +370,11 @@ export function symbolicPlan(
         continue;
       }
       switch (head) {
+        case 'ReplaceAll':
         case 'Evaluate': {
-          const call = parents.get(p) ?? reject(p);
+          const call =
+            head === 'ReplaceAll' ? p : (parents.get(p) ?? reject(p));
           if (member && !vector) reject(p);
-          const solver = parents.get(call);
-          const eq = solver && equations.get(solver);
-          if (solver && eq) {
-            if (eq.input !== x || eq.variable !== variable || vector || member)
-              reject(solver);
-            needed = true;
-            operations.add(solver);
-            continue;
-          }
           const contract = service(call);
           if (
             typeof contract === 'object' &&
@@ -370,19 +386,21 @@ export function symbolicPlan(
             needed = true;
             continue;
           }
-          const pair = replacements.get(call) ?? reject(p);
-          const order = signatures.get(call);
-          if (pair[0] !== x || !order?.includes(coordinate(variable)))
+          const { args: pair, order } = replacements.get(call) ?? reject(p);
+          if (pair[0] !== x || !order.includes(coordinate(variable)))
             throw new UnsupportedProgram(
               call,
               'Expected a rule for each symbolic variable.'
             );
-          for (const point of pair.slice(1))
-            if (
-              !constantPoint(point) &&
-              (!facts.passiveRule(point) || facts.shape(point) !== 'real')
+          for (const point of pair.slice(1)) {
+            if (constantPoint(point)) {
+              if (literal(point) === null) needed = true;
+            } else if (
+              !facts.passiveRule(point) ||
+              (facts.shape(point) !== 'real' && !facts.integerExpression(point))
             )
               reject(point);
+          }
           rules.add(call);
           continue;
         }
@@ -611,10 +629,10 @@ export function symbolicPlan(
             // proof. A compound denominator needs Core evaluation.
             if (reciprocal || id(x) !== variable) needed = true;
             if (id(x) === variable)
-              for (const [call, order] of signatures) {
+              for (const { args, order } of replacements.values()) {
                 const i = order.indexOf(variable);
                 if (i < 0) continue;
-                const point = literal(replacements.get(call)![i + 1]);
+                const point = literal(args[i + 1]);
                 if (point === 0) reject(p);
                 if (point !== null && point < 0) needed = true;
               }
@@ -805,12 +823,12 @@ export function symbolicPlan(
   for (const variable of coordinates.keys()) {
     const path = traces.get(variable)!;
     for (const call of path.rules) {
-      const order = signatures.get(call)!;
-      for (const i of order) {
+      const point = replacements.get(call)!;
+      for (const i of point.order) {
         if (!traces.has(i)) reject(call);
         coordinates.set(i, bindings[i].name);
       }
-      substitutions.set(call, { args: replacements.get(call)!, order });
+      substitutions.set(call, point);
     }
     for (const node of path.nativeStores) nativeStores.add(node);
     for (const node of path.patterns) patterns.add(node);

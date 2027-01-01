@@ -30,7 +30,9 @@ export function numericalSlice(
 ): string | undefined {
   const rewrite = plan.formulas.rewrite;
   const head = operator(root);
-  const point = rewrite?.points.get(root);
+  const point =
+    rewrite?.points.get(root) ??
+    plan.formulas.materialized?.substitutions.get(root);
   if (!point && head !== 'Block' && !unary.has(head) && !binary.has(head))
     return;
   // An observed write must stay at the assignment. A pure slice with
@@ -67,7 +69,7 @@ export function numericalSlice(
       if (point) return inputs.has(name(i)) ? name(i) : refuse();
       if (locals.has(i)) return local(n);
       const b = plan.bindings[i];
-      if (!plan.kernels.scalarInput(i) || (rewrite && !rewrite.native(n)))
+      if (!plan.kernels.scalarInput(i) || (rewrite && !plan.formulas.native(n)))
         refuse();
       inputs.set(name(i), env.get(plan.key(n, b.name)) ?? refuse());
       return name(i);
@@ -90,7 +92,7 @@ export function numericalSlice(
         refuse();
     }
     pending?.push(n);
-    if (rewrite) {
+    if (rewrite || point) {
       if (op === 'N' || (!approximate && symbolicUnary.has(op))) refuse();
       // A variable denominator may cancel before substitution.
       if (op === 'Divide' && !(approximate && finiteLiteral(args[1]))) refuse();
@@ -104,23 +106,22 @@ export function numericalSlice(
 
   // Read only passive machine points. Keep the original formula available
   // to every other consumer, even a structural use of the same binding.
-  function sample(pairs: readonly Node[]): Node {
+  function sample({ args, order }: NonNullable<typeof point>): Node {
+    // A rewrite can inspect the exact value of an intermediate point.
+    // Even integer powers can round when lowered to machine arithmetic.
+    if (rewrite?.exactPoints.has(root)) refuse();
     const facts = plan.kernels;
-    for (const pair of pairs) {
-      if (facts.op(pair) !== 'Rule') refuse();
-      const [key, rhs] = operands(pair);
-      const i = binding(key);
-      if (plan.bindings[i].kind !== 'unresolved' || inputs.has(name(i)))
-        refuse();
+    for (const [slot, i] of order.entries()) {
+      const rhs = args[slot + 1];
       const literal = finiteLiteral(rhs);
       if (literal !== undefined) inputs.set(name(i), String(literal));
       else {
         const index = binding(rhs);
-        if (!symbol(rhs) || !rewrite?.native(rhs)) refuse();
+        if (!symbol(rhs) || !plan.formulas.native(rhs)) refuse();
         inputs.set(name(i), env.get(index) ?? refuse());
       }
     }
-    let target = operands(operands(root)[0])[0];
+    let target = args[0];
     if (symbol(target) && facts.immutable(target)) {
       const def = facts.definition(binding(target));
       if (def && operator(def) === 'Declare')

@@ -126,7 +126,11 @@ export function lowerMachineProgram(
   const rewrite =
     formulas.rewrite &&
     rewriteEmitter(formulas.rewrite, plan.kernels, relations);
-  if (rewrite && (host || names.length)) fail(statements[0]);
+  if (formulas.rewrite && (host || names.length)) {
+    const site = formulas.rewrite.exact.keys().next().value ??
+      formulas.rewrite.points.keys().next().value ?? statements[0];
+    fail(site, 'An exact symbolic result requires a standalone program without external inputs or a host target.');
+  }
   const core = host
     ? undefined
     : prepareCoreCalls(
@@ -751,6 +755,10 @@ export function lowerMachineProgram(
   function value(node: Node, env: Scope, selector: boolean): string {
     const operation = materialized?.operation(node);
     if (operation) {
+      if (operation.kind === 'substitute') {
+        const slice = numerical(node, env);
+        if (slice) return slice;
+      }
       const provider = 'R.sym';
       if (operation.kind === 'variable')
         return provider + '.variables[' + operation.id + ']';
@@ -833,6 +841,28 @@ export function lowerMachineProgram(
         ? String(prepared)
         : JSON.stringify(prepared);
     }
+    const projection = formulas.recurrences.projections.get(node);
+    if (projection !== undefined) return expr(projection, env);
+    const closed = formulas.slices.get(node);
+    if (closed !== undefined) {
+      selection?.record(node, 'formula');
+      return formula(closed);
+    }
+    const replacement =
+      formulas.recurrences.points.get(node) ??
+      formulas.replacements?.get(node)?.args;
+    if (replacement) {
+      selection?.record(node, 'helper', { helper: 'substitute' });
+      const args = replacement.map((n) => expr(n, env));
+      const indexed = formulas.indexed.get(node);
+      if (indexed) {
+        const at = reference(indexed.access);
+        const point = expr(operands(indexed.access)[0], env);
+        for (let i = 1; i <= indexed.size; i++)
+          args.push(at + '(' + point + ',' + i + ')');
+      }
+      return 'R.substitute(' + args.join(',') + ')';
+    }
     // In a syntax context try a slice before Core consumes its arithmetic.
     if (rewrite) {
       const local = rewrite.readHeld(node, env) ?? numerical(node, env);
@@ -902,27 +932,6 @@ export function lowerMachineProgram(
           .join(',') +
         '})'
       );
-    }
-    const projection = formulas.recurrences.projections.get(node);
-    if (projection !== undefined) return expr(projection, env);
-    const closed = formulas.slices.get(node);
-    if (closed !== undefined) {
-      selection?.record(node, 'formula');
-      return formula(closed);
-    }
-    const replacement =
-      formulas.recurrences.points.get(node) ?? formulas.replacements.get(node);
-    if (replacement) {
-      selection?.record(node, 'helper', { helper: 'substitute' });
-      const args = replacement.map((n) => expr(n, env));
-      const indexed = formulas.indexed.get(node);
-      if (indexed) {
-        const at = reference(indexed.access);
-        const point = expr(operands(indexed.access)[0], env);
-        for (let i = 1; i <= indexed.size; i++)
-          args.push(at + '(' + point + ',' + i + ')');
-      }
-      return 'R.substitute(' + args.join(',') + ')';
     }
     const head = operator(node);
     if (!head) {

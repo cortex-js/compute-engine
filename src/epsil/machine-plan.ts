@@ -729,9 +729,15 @@ export function verifyMachinePlan(
     // Keep just the sites that can observe syntax, with their lexical
     // owners. Check direct held calls after collecting all references.
     if (
-      ['Hold', 'IsSame', 'Assume', 'ReplaceAll', 'FixedPoint', 'Rule'].includes(
-        head
-      ) ||
+      [
+        'Hold',
+        'IsSame',
+        'Assume',
+        'ReplaceAll',
+        'FixedPoint',
+        'Rule',
+        'Integrate',
+      ].includes(head) ||
       (head === 'DefineFunction' && operands(n).length > 2) ||
       (head === 'Declare' && stringValue(operands(n)[1])?.includes('->'))
     )
@@ -1424,13 +1430,7 @@ export function verifyMachinePlan(
       kernels,
       layouts,
       program.engine,
-      rewritePlan(
-        syntax,
-        statements.at(-1)!,
-        kernels,
-        sites.scalar,
-        program.engine
-      )
+      rewritePlan(syntax, statements, kernels, sites.scalar, program.engine)
     ),
     layouts,
     erased,

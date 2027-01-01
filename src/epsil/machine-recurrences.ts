@@ -15,13 +15,19 @@ import {
   integerLiteral,
   simpleInitializer,
   type KernelFacts,
+  type Point,
 } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
 // A solution whose only observable component is its RHS can travel as
 // one scalar kernel through both projections. Keep the lexical reads so
 // the lifetime and initialization order of the original bindings survive.
-export function recurrencePlans(statements: Node[], facts: KernelFacts) {
+export function recurrencePlans(
+  statements: Node[],
+  facts: KernelFacts,
+  replacements: ReadonlyMap<Node, Point>,
+  outputs: ReadonlySet<Node>
+) {
   const { id, op, bindings, parents, immutable } = facts;
   const kernels = new Map<Node, string>();
   const projections = new Map<Node, Node>();
@@ -114,6 +120,8 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
       reject(root);
 
     const needed = new Set<number>();
+    let exact = false;
+    let simplified = false;
     for (const list of root === init ? reads(root) : [root]) {
       const equation = at(list, 1);
       projections.set(equation, list);
@@ -121,21 +129,29 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
         const rhs = at(parent(parent(eq, 'Tail', 1), 'List', 1), 2);
         projections.set(rhs, eq);
         for (const use of reads(rhs)) {
-          const call = parent(parent(use, 'Evaluate', 1), 'ReplaceAll', 2);
-          const rule = operands(call)[1];
-          const [name, point] = operands(rule);
+          const target = parents.get(use) ?? reject(use);
+          const call =
+            op(target) === 'Evaluate'
+              ? (parents.get(target) ?? reject(target))
+              : target;
+          const { args, order } = replacements.get(call) ?? reject(call);
           if (
-            op(rule) !== 'Rule' ||
-            operands(rule).length !== 2 ||
-            symbol(name) !== symbol(index) ||
-            bindings[id(name)]?.kind !== 'unresolved'
+            args[0] !== use ||
+            order.length !== 1 ||
+            bindings[order[0]].name !== symbol(index)
           )
-            reject(rule);
+            reject(call);
+          const consumer = parents.get(call);
+          if (!outputs.has(call) && (!consumer || op(consumer) !== 'N')) {
+            if (consumer && op(consumer) === 'Simplify') simplified = true;
+            else exact = true;
+          }
+          const point = args[1];
           for (const k of indices(point)) {
             if (k < 0 || k > 64) reject(point);
             needed.add(k);
           }
-          points.set(call, [use, point]);
+          points.set(call, args);
         }
       }
     }
@@ -198,11 +214,17 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
       reject(root);
     const table: number[] = [];
     for (const k of needed) {
-      const value = formula
-        .subs({ epsilIndex: ce.number(k) })
-        .evaluate()
-        .simplify()
-        .N();
+      const sample = formula.subs({ epsilIndex: ce.number(k) }).evaluate();
+      // A simplified radical is not the expression printed by Core.
+      if (exact && (!isNumber(sample) || !Number.isSafeInteger(sample.re)))
+        reject(root);
+      const reduced = sample.simplify();
+      if (
+        simplified &&
+        (!isNumber(reduced) || !Number.isSafeInteger(reduced.re))
+      )
+        reject(root);
+      const value = reduced.N();
       if (!isNumber(value) || value.im !== 0 || !Number.isFinite(value.re))
         reject(root);
       table[k] = value.re;
