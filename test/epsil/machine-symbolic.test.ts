@@ -11,6 +11,54 @@ function compile(source: string) {
   return result.program;
 }
 
+test.each(['', 'let r=Rule(y,3)\n'])(
+  'an exact read leaves the numerical helper intact with prefix %j',
+  (prefix) => {
+    for (const print of ['', 'print(a)\n']) {
+      const program = compile(
+        prefix + 'let f=x/3\nlet a=f |> x -> 1\ng(t)=t*t+1\n' + print + 'g(N(a))'
+      );
+      const log = jest.fn();
+      const entry = program.link({ log });
+      for (let i = 0; i < 2; i++) expect(entry.run()).toBe(10 / 9);
+      expect(log.mock.calls.flat()).toEqual(print ? ['1/3', '1/3'] : []);
+      for (const name of ['Multiply', 'Add'])
+        expect(program.selection?.entries).toContainEqual(
+          expect.objectContaining({ name, route: 'slice' })
+        );
+    }
+  }
+);
+
+test('a proven real helper emits its arithmetic only once', () => {
+  const program = compile('g(t:real)=t*t+1\ng(N(2))');
+  expect(program.link().run()).toBe(5);
+  expect(
+    program.selection?.entries.filter((e) => e.name === 'Multiply')
+  ).toHaveLength(1);
+});
+
+test('the helper reads each argument once across scalar, list and complex calls', () => {
+  const program = compile(
+    'let f=x/3\nlet a=f |> x -> 1\nlet n=0\nfunction sample() scope {n+=1\na}\n' +
+      'g(t)=t*t+1\nprint(a)\n[g(N(sample())),n,g(N([1,2])),g(N(1+i))]'
+  );
+  const log = jest.fn();
+  const entry = program.link({ log });
+  for (let i = 0; i < 2; i++)
+    expect(entry.run()).toEqual([10 / 9, 1, [2, 5], { re: 1, im: 2 }]);
+  expect(log.mock.calls.flat()).toEqual(['1/3', '1/3']);
+});
+
+test('an exact caller keeps its argument and result through the helper', () => {
+  const log = jest.fn();
+  const entry = compile(
+    'let f=x/3\nlet a=f |> x -> 1\ng(t)=t*t+1\nprint(g(a))\ng(N(a))'
+  ).link({ log });
+  expect(entry.run()).toBe(10 / 9);
+  expect(log.mock.calls).toEqual([['10/9']]);
+});
+
 test('one lexical value feeds symbolic and numerical consumers', () => {
   const program = compile(
     'let p=polynomial([1,2,1],x)\nlet q=simplify(expand(p))\n' +

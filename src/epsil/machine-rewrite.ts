@@ -133,24 +133,19 @@ export function rewritePlan(
     // A cycle proves nothing. A second read through the same path,
     // however, must see the completed result of the first read.
     visited.set(x, false);
-    // A higher-order argument supplies a callback, not the result of a
-    // particular call. Its numerical model still checks direct inspections.
-    const callback =
-      symbol(x) &&
-      facts.bindings[id(x)]?.form === 'function' &&
-      typeof op(facts.parents.get(x)!) === 'number';
-    const result = observe(
-      x,
-      (n) => inspected(n, stored && !callback, visited),
-      stored
-    );
+    const result = observe(x, stored, visited);
     visited.set(x, result);
     return result;
   }
-  function observe(x: Node, next: (n: Node) => boolean, stored: boolean): boolean {
+  function observe(
+    x: Node,
+    stored: boolean,
+    visited: Map<Node, boolean>
+  ): boolean {
     const p = facts.parents.get(x);
     if (!p) return false;
     const head = op(p);
+    const next = (n: Node) => inspected(n, stored, visited);
     if (typeof head === 'number') {
       const def = facts.definition(head);
       if (!def || op(def) !== 'DefineFunction') return true;
@@ -160,8 +155,12 @@ export function rewritePlan(
       const uses = facts.completeUses(name);
       // Mixed-use model parameters need the model's own proof. A
       // parameter used solely for inspection always needs a value.
-      if (stored) return !uses || uses.some(next);
-      return !!uses?.length && uses.every(next);
+      if (!stored) return !!uses?.length && uses.every(next);
+      if (!uses) return true;
+      // Passing a callback does not pass the result of calling it.
+      if (symbol(x) && facts.bindings[id(x)]?.form === 'function')
+        return uses.some((n) => inspected(n, false, visited));
+      return uses.some(next);
     }
     switch (head) {
       case 'Print':
