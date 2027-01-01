@@ -315,10 +315,8 @@ check("advection: upwind has no undershoot", min(uUp) >= 0, true)
 let shape = [1 - xi, xi]
 let slopes = [D(s, xi) for s in shape]
 // element stiffness: (1/h) integral of N_i' N_j' over the reference element
-let kRef = [
-  [integrate(slopes[r] * slopes[c], (xi, 0, 1)) for c in 1..2]
-  for r in 1..2
-]
+let kRef =
+  [[integrate(slopes[r] * slopes[c], (xi, 0, 1)) for c in 1..2] for r in 1..2]
 check("FEM: reference stiffness", kRef, [[1, -1], [-1, 1]])
 
 /// Nodal values of the linear-element solution with `ne` equal elements;
@@ -461,7 +459,7 @@ let wGen = q / EI * x^4 / 24 + c1 * x^3 / 6 + c2 * x^2 / 2 + c3 * x + c4
 let wGen1 = D(wGen, x)
 let wGen2 = D(wGen, x, x)
 let wGen3 = D(wGen, x, x, x)
-function at(w, x0) { replaceAll(w, Rule(x, x0)) }
+function at(w, x0) { w |> x -> x0 }
 
 /// Solve four conditions e_r = 0, linear in c1..c4.
 function fitConstants(es: list) {
@@ -531,7 +529,7 @@ check(
 function cantilever(ne: integer, len, EIv, P) {
   let he = len / ne
   let ke = [
-    [EIv / he^3 * replaceAll(evaluate(kBeam[r][c]), Rule(h, he)) for c in 1..4]
+    [EIv / he^3 * (evaluate(kBeam[r][c]) |> h -> he) for c in 1..4]
     for r in 1..4
   ]
   let n = 2 * (ne + 1)

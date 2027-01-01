@@ -661,7 +661,7 @@ checkNear(
 
 /// `n` exponential draws of the library generator, in order.
 function exponentialDraws(rate: real, n: integer) random -> list<real> {
-  [-ln(1 - random()) / rate for k in 1..n]
+  repeat(-ln(1 - random()) / rate, n)
 }
 
 /// A queue with exponential interarrival and service times: the

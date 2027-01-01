@@ -172,9 +172,7 @@ check(
 // checks that hold for every sample are made on it.
 // The draws happen inside the seed frame of `withRandomSeed`, so two runs with
 // the same seed give the same list.
-function dice(n: integer) random -> list<integer> {
-  [random(1..6) for k in 1..n]
-}
+function dice(n: integer) random -> list<integer> { repeat(random(1..6), n) }
 let rolls = withRandomSeed(42, dice(600))
 check("library dice replay", withRandomSeed(42, dice(600)), rolls)
 check("library dice range", all(rolls, r => 1 <= r and r <= 6), true)

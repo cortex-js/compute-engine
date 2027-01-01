@@ -1125,10 +1125,8 @@ check(
   "closed forms at n = 1..25",
   all(
     1..25,
-    m => replaceAll(squaresClosed, Rule(n, m))
-      == sum([k^2 for k in 1..m])
-      and replaceAll(cubesClosed, Rule(n, m))
-        == sum([k^3 for k in 1..m]),
+    m => (squaresClosed |> n -> m) == sum([k^2 for k in 1..m])
+      and (cubesClosed |> n -> m) == sum([k^3 for k in 1..m]),
   ),
   true,
 )
