@@ -129,11 +129,11 @@ export function lowerMachineProgram(
   const rewrite =
     formulas.rewrite &&
     rewriteEmitter(formulas.rewrite, plan.kernels, relations);
-  if (formulas.rewrite && (host || names.length)) {
-    const site = formulas.rewrite.exact.keys().next().value ??
-      formulas.rewrite.points.keys().next().value ?? statements[0];
-    fail(site, 'An exact symbolic result requires a standalone program without external inputs or a host target.');
-  }
+  if (formulas.rewrite && (host || names.length))
+    fail(
+      formulas.rewrite.required,
+      'An exact symbolic result requires a standalone program without external inputs or a host target.'
+    );
   const core = host
     ? undefined
     : prepareCoreCalls(

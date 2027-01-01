@@ -107,9 +107,6 @@ export function numericalSlice(
   // Read only passive machine points. Keep the original formula available
   // to every other consumer, even a structural use of the same binding.
   function sample({ args, order }: NonNullable<typeof point>): Node {
-    // A rewrite can inspect the exact value of an intermediate point.
-    // Even integer powers can round when lowered to machine arithmetic.
-    if (rewrite?.exactPoints.has(root)) refuse();
     const facts = plan.kernels;
     for (const [slot, i] of order.entries()) {
       const rhs = args[slot + 1];

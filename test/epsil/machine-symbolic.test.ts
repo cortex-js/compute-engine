@@ -499,3 +499,30 @@ test('two substitutions delivered to the same printer both stay exact', () => {
   expect(compile(source).link({ log }).run()).toBe(1);
   expect(log).toHaveBeenCalledWith('[1099511627776,12157665459056928801]');
 });
+
+test('a standalone requirement points to the exact use of a shared formula', () => {
+  const exact = 'replaceAll(evaluate(p),Rule(x,2))';
+  const source =
+    'let p=x/3\nlet a=replaceAll(evaluate(p),Rule(x,1))\n' +
+    'print(' + exact + ')\n[a,z]';
+  const result = compileEpsil(source, {
+    structured: true,
+    inputs: { z: 'real' },
+  });
+  if (result.kind !== 'declined') throw Error(result.kind);
+  expect(source.slice(...result.range)).toBe(exact);
+});
+
+test.each([
+  ['print(abs(a))', ['1/3']],
+  ['function f(){a}\nlet g=f\nprint(g())', ['1/3']],
+  ['function show(v) console {print(v+v)}\nshow(a)\nshow(a)', ['2/3','2/3']],
+  ['print({v: a})', ['{"v" -> 1/3}']],
+  ['let t:number=0\nt=a\nprint(t)', ['1/3']],
+  ['function show(v) console {print(v)\nprint(v)}\nshow(a)', ['1/3', '1/3']],
+] as const)('preserves a closed value through %s', (use, expected) => {
+  const source = 'let a=integrate(x^2,(x,0,1))\n' + use + '\n1';
+  const log = jest.fn();
+  expect(compile(source).link({ log }).run()).toBe(1);
+  expect(log.mock.calls.flat()).toEqual(expected);
+});
