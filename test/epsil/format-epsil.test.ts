@@ -596,6 +596,62 @@ describe('formatEpsil: comments and blank lines', () => {
     );
   });
 
+  test.each([
+    [
+      'at the end of a branch',
+      'if c == 1 { 10 } // one\nelse if c == 2 { 20 } // two\nelse { 30 } // other',
+      'if c == 1 {\n  10 // one\n} else if c == 2 {\n  20 // two\n} else {\n  30\n} // other\n',
+    ],
+    [
+      'at the end of a branch with several statements',
+      'if c {\n  f()\n  10\n} // one\nelse { 2 }',
+      'if c {\n  f()\n  10\n  // one\n} else {\n  2\n}\n',
+    ],
+    [
+      'after another comment of the branch',
+      'if c {\n  10 // a\n} // one\nelse { 2 }',
+      'if c {\n  10 // a\n  // one\n} else {\n  2\n}\n',
+    ],
+    [
+      'after an empty branch',
+      'if c { } // one\nelse { 2 }',
+      'if c {\n  // one\n} else {\n  2\n}\n',
+    ],
+    [
+      'on the line before `else`',
+      'if c { 1 }\n// about else\nelse { 2 }',
+      'if c {\n  1\n} else {\n  // about else\n  2\n}\n',
+    ],
+    [
+      'on both sides of the line break',
+      'if c { 1 } // one\n// about else\nelse { 2 }',
+      'if c {\n  1 // one\n} else {\n  // about else\n  2\n}\n',
+    ],
+    [
+      'before `else`, with another comment before the body',
+      'if c { 1 }\n// about else\nelse { // two\n  2\n}',
+      'if c {\n  1\n  // about else\n} else { // two\n  2\n}\n',
+    ],
+    [
+      'control: in the branch of the `else`',
+      'if c {\n  1\n} else { // two\n  2\n}',
+      'if c {\n  1\n} else { // two\n  2\n}\n',
+    ],
+    [
+      'control: between `}` and `else`',
+      'if c { 1 } /* one */ else { 2 }',
+      'if c { 1 } /* one */ else { 2 }\n',
+    ],
+  ])('a comment %s stays with its branch (CE-5560)', (_, source, expected) => {
+    expect(format(source)).toBe(expected);
+    expect(format(expected)).toBe(expected);
+  });
+
+  test('a body that holds only a comment has no blank line', () => {
+    const source = 'function f() {\n  // later\n}\n';
+    expect(format(source)).toBe(source);
+  });
+
   test('the comments at the end of consecutive lines are aligned', () => {
     expect(
       format(

@@ -453,6 +453,16 @@ describe('a compiled numeric derivative whose body reads a name of `vars` (CE-29
   engine.declare('x', 'real');
   engine.declare('f', '(real) -> real');
   engine.assign('f', engine.parse('t \\mapsto \\int_0^t \\sin(a s^2) ds'));
+  // A function with no closed derivative: the least of `a·t` and `t²`.
+  engine.declare('q', '(real) -> real');
+  engine.assign(
+    'q',
+    engine.box([
+      'Function',
+      least(['Multiply', 'a', 't'], ['Power', 't', 2]),
+      't',
+    ])
+  );
   const options = { vars: { a: '_.a' }, fallback: false } as const;
   const near = (got: unknown, want: number) =>
     expect(Math.abs((got as number) - want)).toBeLessThan(1e-6);
@@ -479,9 +489,16 @@ describe('a compiled numeric derivative whose body reads a name of `vars` (CE-29
   });
 
   test('the derivative of a user function applied to a point', () => {
-    // The engine keeps `Derivative(f, 1)` whole: the stencil of the call.
-    const r = compile(engine.parse("f'(x)"), options);
+    // The engine keeps `Derivative(q, 1)` whole: the stencil of the call.
+    const r = compile(engine.parse("q'(x)"), options);
     expect(r.code).toContain('_SYS.nd(');
+    near(r.run!({ x: 3, a: 2 }), 2);
+    near(r.run!({ x: 3, a: 4 }), 6);
+  });
+
+  test('the derivative of a user function with a declared result has its closed form', () => {
+    const r = compile(engine.parse("f'(x)"), options);
+    expect(r.code).not.toContain('_SYS.nd(');
     for (const a of [2, 3]) near(r.run!({ x: 0.7, a }), Math.sin(a * 0.49));
   });
 
@@ -512,7 +529,7 @@ describe('a compiled numeric derivative whose body reads a name of `vars` (CE-29
     }
     // A text other than a read of the inputs object is not read in a user
     // function (README of `compilation/ir/`, "`vars`").
-    expect(failure(() => compile(engine.parse("f'(x)"), slider))).toMatch(
+    expect(failure(() => compile(engine.parse("q'(x)"), slider))).toMatch(
       /the vars name `a` in a function/
     );
   });

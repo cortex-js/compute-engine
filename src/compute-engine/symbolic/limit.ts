@@ -21,8 +21,11 @@ import {
 } from '../boxed-expression/collection-element-memo.js';
 import {
   reduceTransformerHead,
+  userFunctionLiteral,
   withValueShield,
 } from '../boxed-expression/utils.js';
+import { functionLiteralParameterNames } from '../boxed-expression/function-literal.js';
+import { multiClauseState } from '../multi-clause.js';
 import { withZeroProductsKept } from '../boxed-expression/hidden-values.js';
 import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 import { implicitCompile } from '../implicit-compile.js';
@@ -143,6 +146,11 @@ export function symbolicLimit(
   // A `Function` literal wraps its body in a `Block` (`(x) ↦ {body}`); unwrap
   // it so the structural strategies see the actual operator (Divide, Power…).
   while (body.operator === 'Block' && oo(body)?.length === 1) body = o1(body);
+  // The strategies read the value of a call at the point.
+  const written = body;
+  const isLimit = callMayJump(body, [x])
+    ? (r: Expression) => agreesWithSamples(r, written, x, point, dir, ce)
+    : () => true;
   // A product `0·x` of the body is 0 at each finite `x`. The products that the
   // strategies build with the limit point (`0·f(0)`) are kept below.
   body = foldZeroProducts(body, [x]);
@@ -175,9 +183,10 @@ export function symbolicLimit(
   const ownsLHopitalBudget = lHopitalStepsLeft === undefined;
   if (ownsLHopitalBudget) lHopitalStepsLeft = MAX_LHOPITAL_STEPS;
   try {
-    return withZeroProductsKept(() =>
+    const r = withZeroProductsKept(() =>
       symbolicLimitUncached(body, x, point, dir, ce)
     );
+    return r !== undefined && isLimit(r) ? r : undefined;
   } finally {
     allowGenericParameters = savedGeneric;
     growthCache = savedCache;
@@ -1166,6 +1175,157 @@ function jumpAt(
       return ce.number(n);
     },
   };
+}
+
+/** The operators that choose what to compute: the value of a function that
+ * holds one can jump where the choice changes. */
+const CHOICE_FNS = new Set([
+  ...JUMP_FNS,
+  'If',
+  'Which',
+  'Match',
+  'Boole',
+  'KroneckerDelta',
+]);
+
+/**
+ * Whether `e` calls a function of the program that can choose what to compute
+ * from the value of one of the variables `names`. Such a function can jump,
+ * and its value at a point is then not its limit: with
+ * `r(x) = if x < 1 { 0 } else { r(x - 1) + 1 }`, `r(2)` is 2 and the limit
+ * from below is 1. A call that the limit replaced by the body of the function
+ * is not in `e`: what is left is a function that calls itself, or one with
+ * several clauses.
+ *
+ * The variables are followed through the arguments of the calls and through
+ * the assignments. `r(x, 3)` with `r(x, n) = if n == 0 { 1 } else
+ * { x * r(x, n - 1) }` tests `n` only, so it does not jump.
+ */
+function callMayJump(
+  e: Expression,
+  names: string[],
+  seen: Map<Expression, Set<string>> = new Map()
+): boolean {
+  if (!isFunction(e) || e._numericStore !== undefined || !e.has(names))
+    return false;
+  if (e.ops.some((op) => callMayJump(op, names, seen))) return true;
+
+  const clauses = multiClauseState(
+    e.operatorDefinition && { operator: e.operatorDefinition }
+  )?.clauses;
+  // A function literal that cannot be replaced by its body is an `Apply`.
+  const isApply = e.operator === 'Apply' && isFunction(e.op1, 'Function');
+  const literal = isApply ? e.op1 : userFunctionLiteral(e);
+  const literals = clauses?.map((c) => c.literal) ?? (literal ? [literal] : []);
+  if (literals.length === 0) return false;
+  const args = isApply ? e.ops.slice(1) : e.ops;
+  const reached = args.flatMap((arg, i) => (arg.has(names) ? [i] : []));
+
+  // The clauses are chosen by the parameters whose types differ.
+  if (
+    clauses?.some((c) =>
+      reached.some(
+        (i) =>
+          JSON.stringify(c.signature.args?.[i]?.type) !==
+          JSON.stringify(clauses[0].signature.args?.[i]?.type)
+      )
+    )
+  )
+    return true;
+
+  return literals.some((literal) => {
+    if (!isFunction(literal, 'Function')) return true;
+    const parameters = literal.ops.slice(1);
+    // An argument of a rest parameter, or of a call with more arguments.
+    if (reached.some((i) => parameters[i] === undefined)) return true;
+    const inner = new Set(
+      reached.flatMap((i) => functionLiteralParameterNames(parameters[i]))
+    );
+    const read = seen.get(literal) ?? new Set();
+    const key = [...inner].join();
+    if (read.has(key)) return false;
+    seen.set(literal, read.add(key));
+    const body = literal.op1;
+    addAssignedNames(body, inner);
+    return choosesBy(body, [...inner]) || callMayJump(body, [...inner], seen);
+  });
+}
+
+/**
+ * Whether the samples of `e` on each side of the finite point `a` that `dir`
+ * reads tend to `value`. Where the function jumps, the samples stay as far
+ * from the value at the point, however near they are. Where it does not, they
+ * come nearer. A name with no value is sampled at a number. `false` when a
+ * sample is not a number.
+ */
+function agreesWithSamples(
+  value: Expression,
+  e: Expression,
+  x: string,
+  a: Expression,
+  dir: number | undefined,
+  ce: ComputeEngine
+): boolean {
+  const names = new Set([value, e, a].flatMap((u) => [...u.unknowns]));
+  names.delete(x);
+  const numbers = Object.fromEntries(
+    [...names].map((name, i) => [name, ce.number(1.37 + 0.71 * i)])
+  );
+  const numeric = (u: Expression): number =>
+    (names.size > 0 ? u.N().subs(numbers) : u).N().re;
+  const limit = numeric(value);
+  const at = numeric(a);
+  if (!Number.isFinite(limit) || !Number.isFinite(at)) return false;
+
+  const scale = Math.max(1, Math.abs(at));
+  const rounding = 1e-7 * Math.max(1, Math.abs(limit));
+  return (dir ? [Math.sign(dir)] : [-1, 1]).every((side) => {
+    const sample = (h: number) => {
+      const near = at + side * h * scale;
+      // A function that `e` calls can read the name too: its value holds it.
+      return names.size > 0
+        ? numeric(e.subs({ [x]: ce.number(near) }))
+        : numericAt(e, x, near, ce);
+    };
+    // Two samples remove the term in `h`: a steep function comes nearer
+    // although it jumps (`10^6 x + ⌊x⌋`).
+    const gap = (h: number) => Math.abs(2 * sample(h / 2) - sample(h) - limit);
+    const near = gap(1e-7);
+    return near <= rounding || near <= gap(1e-4) / 2;
+  });
+}
+
+/** Add to `names` the variables that `body` gives a value that depends on
+ * `names`. */
+function addAssignedNames(body: Expression, names: Set<string>): void {
+  const writes = [
+    ...body.getSubexpressions('Assign'),
+    ...body.getSubexpressions('Declare'),
+  ].filter((e) => isFunction(e));
+  for (let size = -1; size !== names.size;) {
+    size = names.size;
+    for (const { op1, ops } of writes)
+      if (ops.slice(1).some((value) => value.has([...names])))
+        for (const name of op1.symbols) names.add(name);
+  }
+}
+
+/** Whether a choice in `e` reads one of `names`: the condition of an `If`, or
+ * any operand of another operator of `CHOICE_FNS`. */
+function choosesBy(e: Expression, names: string[]): boolean {
+  if (!isFunction(e) || !e.has(names)) return false;
+  const tested =
+    e.operator === 'If' || e.operator === 'Match'
+      ? [e.op1]
+      : e.operator === 'Which'
+        ? e.ops.filter((_, i) => i % 2 === 0)
+        : CHOICE_FNS.has(e.operator)
+          ? e.ops
+          : [];
+  return (
+    tested.some((op) => op.has(names)) ||
+    e.ops.some((op) => choosesBy(op, names))
+  );
 }
 
 /** Whether `e` holds a `JUMP_FNS` application that depends on `x`. The index

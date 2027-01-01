@@ -1326,8 +1326,11 @@ class Formatter {
             breakAfterOperators: ctx.breakAfterOperators,
           })
         );
-      parts.push(' ', this.block(elems[blockAt] as GroupNode));
+      const body = elems[blockAt] as GroupNode;
       i = blockAt + 1;
+      if (isWord(elems[i], 'else'))
+        keepCommentsInBranches(body, elems.slice(i));
+      parts.push(' ', this.block(body));
     }
     return group(parts);
   }
@@ -1387,7 +1390,10 @@ class Formatter {
 
     const stmts: Doc[] = this.statements(g.items, g.matchCases);
     this.useDirectives(closeLead);
-    for (const c of closeLead) stmts.push(hardline, c.text);
+    for (const c of closeLead) {
+      if (stmts.length > 0) stmts.push(hardline);
+      stmts.push(c.text);
+    }
 
     if (g.items.length === 1 && !g.hasComments && closeLead.length === 0)
       return [open, indent([line, stmts]), line, closeDoc];
@@ -2269,21 +2275,76 @@ function endsOperandOrWord(e: Elem | undefined): boolean {
   return endsOperand(e);
 }
 
+/** Whether a comment is attached to a token of `elems`. */
+function haveComments(elems: Elem[]): boolean {
+  return elems.some((e) =>
+    e.kind === 'tok'
+      ? e.lead.length > 0 || e.trail.length > 0
+      : e.hasComments ||
+        e.open.trail.length > 0 ||
+        e.close.lead.length > 0 ||
+        e.open.lead.length > 0 ||
+        e.close.trail.length > 0
+  );
+}
+
+/**
+ * Move the comments between the branch `body` and the `else` that starts
+ * `rest` into the branch that each describes. The `}` and the `else` are
+ * written on one line, which has no place for a comment that ends its line.
+ *
+ * A comment on the line of the `}` goes to the end of `body`. A comment on a
+ * line before the `else` goes to the start of the next branch, or to the end
+ * of `body` when it would pass another comment on the way.
+ */
+function keepCommentsInBranches(body: GroupNode, rest: Elem[]): void {
+  const elseTok = rest[0] as TokNode;
+  const toEnd = body.close.trail.some(endsLine)
+    ? body.close.trail.splice(0)
+    : [];
+  const beforeElse = elseTok.lead.filter((c) => !c.inline);
+  elseTok.lead = elseTok.lead.filter((c) => c.inline);
+
+  if (toEnd.length > 0) {
+    const last = lastTok(body.items[0] ?? []);
+    // On the line of the statement, when the branch is one statement with
+    // no body of its own.
+    if (
+      last !== undefined &&
+      last.tok.type !== 'CLOSE_BRACE' &&
+      body.items.length === 1 &&
+      body.close.lead.length === 0 &&
+      !last.trail.some(endsLine)
+    )
+      last.trail.push(...toEnd);
+    else body.close.lead.push(...toEnd);
+    body.hasComments = true;
+  }
+
+  if (beforeElse.length > 0) {
+    const nextAt = rest.findIndex((e) => isBlock(e));
+    const next = rest[nextAt] as GroupNode | undefined;
+    if (
+      next !== undefined &&
+      !haveComments(rest.slice(0, nextAt)) &&
+      next.open.lead.length === 0 &&
+      next.open.trail.length === 0
+    ) {
+      const first = firstTok(next.items[0] ?? []) ?? next.close;
+      first.lead.unshift(...beforeElse);
+      next.hasComments = true;
+    } else {
+      body.close.lead.push(...beforeElse);
+      body.hasComments = true;
+    }
+  }
+}
+
 function groupHasComments(g: GroupNode): boolean {
-  const visit = (elems: Elem[]): boolean =>
-    elems.some((e) =>
-      e.kind === 'tok'
-        ? e.lead.length > 0 || e.trail.length > 0
-        : e.hasComments ||
-          e.open.trail.length > 0 ||
-          e.close.lead.length > 0 ||
-          e.open.lead.length > 0 ||
-          e.close.trail.length > 0
-    );
   return (
     g.open.trail.length > 0 ||
     g.close.lead.length > 0 ||
-    g.items.some((item) => visit(item))
+    g.items.some((item) => haveComments(item))
   );
 }
 

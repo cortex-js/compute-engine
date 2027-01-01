@@ -1,5 +1,38 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **The declared result of a function is enforced after a variable that it reads
+  is assigned again.** A function declared
+  with `ce.declare('f', '(number) -> tuple<integer, integer>')` whose body reads
+  a variable with no declared type could return a value outside that type after
+  the variable was assigned again. The call is now an `incompatible-type` error,
+  also when a part of the declared result is `unknown` (CE-5552).
+
+- **The limit of a recursive function at a jump stays unevaluated.** With
+  `r(x) = if x < 1 { 0 } else { r(x - 1) + 1 }`, `limit(x => r(x), 2, -1)` gave
+  `2`, the value at the point. `N()` of the limit gives `1`. The same applies to
+  a function with several clauses, such as `s(0) = 5; s(x) = x` at 0. A limit
+  that samples near the point confirm keeps its value (CE-5488).
+
+### Resolved Issues
+
+- **`FindFit` reaches the best fit when the parameters are almost dependent.** A
+  quartic fitted to data by year was far from the points and reported
+  `converged: True`. A fit now checks the point where it stops with an
+  orthogonal factorization, goes on when a better point is near, and reports
+  `converged: True` at a minimum that it reported as not converged (CE-5554).
+
+- `f'(x)` has its value when the result of `f` is declared with a type such as
+  `real`. It stayed unevaluated (CE-5552).
+
+- A recursive function that makes the same call to itself twice runs it once
+  also when its body declares and assigns locals (CE-5161).
+
+- `epsil format` and `epsil fix` keep a comment between `}` and `else` with the
+  branch that it describes. Two such comments no longer stop the formatting, and
+  a body that holds only a comment has no blank line (CE-5560).
+
 ## 0.240.1 _2026-12-31_
 
 ### Behavior Changes

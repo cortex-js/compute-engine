@@ -4636,6 +4636,14 @@ function differentiateNode(
     return ce._fn('D', [expr.op1, ce.symbol(v)]).neg();
   }
 
+  // A type marker, the declared result of a function, does not change the
+  // value. When a part has no closed derivative, the derivative of the
+  // function stays whole: the numeric routes sample it then.
+  if (expr.operator === 'Typed') {
+    const d = differentiate(expr.op1, v, depth + 1, trace);
+    return d?.has(['D', 'Derivative']) ? undefined : d;
+  }
+
   // Block - differentiate its value. A block of one statement has the value
   // of that statement. A block of several statements has the value of the
   // last one, but the statements before it can assign the local variables it

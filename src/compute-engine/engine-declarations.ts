@@ -3083,7 +3083,7 @@ export function declareFn(
               // (`placeholderSlotsAs`).
               placeholderSlotsAs(declaredType, declaredType0, 'unknown')
             ),
-            typedResult === undefined
+            statesResult(declaredType0)
               ? declaredType
               : withSignatureResult(declaredType, 'unknown'),
             id
@@ -3872,7 +3872,7 @@ function assignNamedValue(
           // application enforces at run time (`placeholderSlotsAs`).
           placeholderSlotsAs(declaredType.type, declaredType0.type, 'unknown')
         ),
-        typedResult === undefined
+        statesResult(declaredType0.type)
           ? declaredType.type
           : withSignatureResult(declaredType.type, 'unknown'),
         id
@@ -4162,7 +4162,7 @@ function assignNamedValue(
                   'unknown'
                 )
           ),
-          typedResult === undefined && !resultIsRecord
+          statesResult(declaredType0.type) && !resultIsRecord
             ? declaredType.type
             : withSignatureResult(declaredType.type, 'unknown'),
           id
@@ -6120,6 +6120,43 @@ function leavesFunctionEarly(
   return e.ops.some((op) => leavesFunctionEarly(op, seen));
 }
 
+/** Whether the declaration `t` states a result. `unknown` is a placeholder:
+ * the result that replaces it is inferred from the body, and is no contract. */
+function statesResult(t: Type): boolean {
+  // `functionResult()` reads the result of a generic signature as `unknown`.
+  if (isPolymorphicType(t)) return true;
+  const result = functionResult(t);
+  return result !== undefined && result !== 'unknown';
+}
+
+/**
+ * Whether the body of `literal` reads a variable of the scopes around it whose
+ * type was inferred and not declared. A name that the literal binds (a
+ * parameter, an index, the variable of an integral) has another definition
+ * there. A call of a function with an inferred signature does not count: a
+ * host can declare a function with the type that the engine printed for it,
+ * and the marker of a declared result would stop the compilation of its
+ * calls.
+ */
+function readsInferredType(ce: IComputeEngine, literal: Expression): boolean {
+  const scope =
+    functionLiteralDefiningScope(literal) ?? ce.context.lexicalScope;
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): boolean => {
+    if (isSymbol(e)) {
+      const def = e.valueDefinition;
+      if (def?.inferredType !== true) return false;
+      const outer = ce._inScope(scope, () => ce.lookupDefinition(e.symbol));
+      return isValueDef(outer) && outer.value === def;
+    }
+    if (seen.has(e)) return false;
+    seen.add(e);
+    if (isDictionary(e)) return e.values.some(visit);
+    return isFunction(e) && e._numericStore === undefined && e.ops.some(visit);
+  };
+  return visit(literal);
+}
+
 export function reconcileFunctionLiteralReturn(
   ce: IComputeEngine,
   literal: Expression,
@@ -6179,14 +6216,17 @@ export function reconcileFunctionLiteralReturn(
   if (functionLiteralReturnType(literal) !== undefined) return literal;
   if (functionLiteralDeclaredEffects(literal) !== undefined) return literal;
 
-  // Only ascribe when the inferred body result would otherwise fail the
-  // covariant check (e.g. inferred `number` vs declared `integer`). When it
-  // already satisfies the declaration (e.g. declared `any`), leave the literal
-  // untouched so the stored value is unchanged.
+  // A wide result refuses no value.
+  if (isWideResultType(declaredResult)) return literal;
+
+  // The result is ascribed unless the body always fits it. A body that fits
+  // it now can return a value outside it later when it reads a name with an
+  // inferred type, which follows the assignments of the name.
   const inferredResult = functionResult(literal.type.type);
   if (
     inferredResult !== undefined &&
-    ce.type(inferredResult).matches(ce.type(declaredResult))
+    ce.type(inferredResult).matches(ce.type(declaredResult)) &&
+    !readsInferredType(ce, literal)
   )
     return literal;
 

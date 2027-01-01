@@ -303,6 +303,7 @@ import { isTestedAtRead } from './boxed-expression/store-admission.js';
 import {
   effectsOf,
   isPureBesideUndefinedCalls,
+  latentEffectsOf,
 } from './boxed-expression/effects-of.js';
 import { readsOtherBindings } from './boxed-expression/names-read.js';
 import { isOperatorDef } from './boxed-expression/definition-guards.js';
@@ -12228,6 +12229,21 @@ interface SharedCall {
 
 const callFrameSharedCalls = new WeakMap<Scope, SharedCalls>();
 
+/**
+ * Whether the only effect of the body of `literal` is to declare and assign
+ * its own locals: its arrow is then pure. A function literal in the body that
+ * can write is refused: two calls that share its value would share the local
+ * that it writes (`let c = 0; () => { c = c + 1; c }`).
+ */
+function writesOwnLocalsOnly(literal: Expression & FunctionInterface): boolean {
+  return (
+    isPureComputedEffects(latentEffectsOf(literal)) &&
+    literal.op1
+      .getSubexpressions('Function')
+      .every((f) => isFunction(f) && isPureComputedEffects(effectsOf(f.op1)))
+  );
+}
+
 /** Record in `shared` the state that the values of the applications of
  * `literal` depend on, and drop the values computed in another state. */
 function resetSharedCalls(shared: SharedCalls, literal: Expression): void {
@@ -12235,7 +12251,8 @@ function resetSharedCalls(shared: SharedCalls, literal: Expression): void {
   shared.worldVersion = ce._worldVersion;
   shared.objectStoreEpoch = ce._objectStoreEpoch;
   shared.deps =
-    isFunction(literal) && isPureBesideUndefinedCalls(literal.op1)
+    isFunction(literal) &&
+    (isPureBesideUndefinedCalls(literal.op1) || writesOwnLocalsOnly(literal))
       ? snapshotMemoDeps(literal, {
           dictionaryValues: true,
           rawStatements: true,

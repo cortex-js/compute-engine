@@ -343,12 +343,37 @@ describe('FindRoot (§ 7.5)', () => {
 // --- § 7.6 Diagnostics: non-convergence ------------------------------------
 
 describe('FindFit diagnostics (§ 7.6)', () => {
-  test('non-converging fit returns converged:False with finite best-so-far', () => {
-    // Two-tone sinusoid fit to pseudo-random data from a poor start: the rough
-    // multimodal landscape does not settle within the 200-iteration cap.
+  test('a fit with no minimum returns converged:False with finite best-so-far', () => {
+    // a (1 - e^(-b x)) for points on y = x: the misfit falls for ever as b
+    // goes to 0 with a b near 1, so no point is a minimum.
+    const rec = findFit(
+      dataset([0, 1, 2, 3, 4, 5].map((x) => [x, x])),
+      [
+        'Multiply',
+        'a',
+        ['Subtract', 1, ['Exp', ['Negate', ['Multiply', 'b', 'x']]]],
+      ],
+      ['List', ['Tuple', 'a', 1], ['Tuple', 'b', 1]],
+      'x'
+    );
+    expect(converged(rec)).toBe(false);
+    expect(iterations(rec)).toBeGreaterThan(0);
+    expect(iterations(rec)).toBeLessThanOrEqual(200);
+    expect(Number.isFinite(residualNorm(rec))).toBe(true);
+    for (const name of ['a', 'b'])
+      expect(Number.isFinite(param(rec, name))).toBe(true);
+    // It is a record, not an error.
+    expect(rec.operator).toBe('Dictionary');
+  });
+
+  test('a local minimum of a rough misfit is converged', () => {
+    // Two sinusoids fit to pseudo-random data. No point near the returned
+    // one has a smaller misfit.
     const rnd = lcg(42);
     const pts: [number, number][] = [];
     for (let i = 0; i < 30; i++) pts.push([i * 0.3, rnd() * 2 - 1]);
+    const names = ['a', 'b', 'c', 'p', 'q', 'r'];
+    const starts = [1, 1, 0, 1, 2, 0];
     const rec = findFit(
       dataset(pts),
       [
@@ -356,28 +381,22 @@ describe('FindFit diagnostics (§ 7.6)', () => {
         ['Multiply', 'a', ['Sin', ['Add', ['Multiply', 'b', 'x'], 'c']]],
         ['Multiply', 'p', ['Sin', ['Add', ['Multiply', 'q', 'x'], 'r']]],
       ],
-      [
-        'List',
-        ['Tuple', 'a', 1],
-        ['Tuple', 'b', 1],
-        ['Tuple', 'c', 0],
-        ['Tuple', 'p', 1],
-        ['Tuple', 'q', 2],
-        ['Tuple', 'r', 0],
-      ],
+      ['List', ...names.map((name, i) => ['Tuple', name, starts[i]])],
       'x'
     );
-    expect(converged(rec)).toBe(false);
-    // It either exhausts the 200-iteration cap or bails earlier on a detected
-    // stall (accepted step underflows / trust region collapses) — both are
-    // non-convergence with a finite best-so-far returned.
-    expect(iterations(rec)).toBeGreaterThan(0);
-    expect(iterations(rec)).toBeLessThanOrEqual(200);
-    expect(Number.isFinite(residualNorm(rec))).toBe(true);
-    for (const name of ['a', 'b', 'c', 'p', 'q', 'r'])
-      expect(Number.isFinite(param(rec, name))).toBe(true);
-    // It is a record, not an error.
-    expect(rec.operator).toBe('Dictionary');
+    expect(converged(rec)).toBe(true);
+    const misfit = ([a, b, c, p, q, r]: number[]) =>
+      pts.reduce(
+        (sum, [x, y]) =>
+          sum + (a * Math.sin(b * x + c) + p * Math.sin(q * x + r) - y) ** 2,
+        0
+      );
+    const best = names.map((name) => param(rec, name));
+    for (let j = 0; j < best.length; j++)
+      for (const h of [-1e-4, 1e-4])
+        expect(
+          misfit(best.map((v, k) => (k === j ? v + h : v)))
+        ).toBeGreaterThan(misfit(best));
   });
 });
 

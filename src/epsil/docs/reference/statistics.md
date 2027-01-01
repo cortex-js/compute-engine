@@ -290,12 +290,12 @@ Nonlinear least-squares fit of a model to data. FindFit(data, model, params, var
 
 ```epsil
 findFit([(0, 1), (1, 3), (2, 5)], a * x + b, [a, b], [x])
-// ➔ {"parameters": {"a": 1.9999999983899441, "b": 1.0000000020700244}, "converged": true, "residualNorm": 2.4123168032968065e-9, "iterations": 3, "standardErrors": {"a": 1.7057655699814258e-9, "b": 2.202133881690689e-9}, "covariance": [[2.9096361797340587e-18,-2.9096361797340587e-18],[-2.9096361797340587e-18,4.849393632890102e-18]], "rSquared": 1}
+// ➔ {"parameters": {"a": 2, "b": 1}, "converged": true, "residualNorm": 0, "iterations": 4, "standardErrors": {"a": 0, "b": 0}, "covariance": [[0,0],[0,0]], "rSquared": 1}
 ```
 
 ```epsil
 findFit([1, 3, 5], a * x + b, [(a, 1), b], [x])
-// ➔ {"parameters": {"a": 1.9999999999572358, "b": -0.9999999999076185}, "converged": true, "residualNorm": 6.163184317732835e-11, "iterations": 4, "standardErrors": {"a": 4.358029424771468e-11, "b": 9.414419552658487e-11}, "covariance": [[1.8992420467173935e-21,-3.798484093434787e-21],[-3.798484093434787e-21,8.863129551347842e-21]], "rSquared": 1}
+// ➔ {"parameters": {"a": 2, "b": -1.0000000000000002}, "converged": true, "residualNorm": 2.220446049250313e-16, "iterations": 5, "standardErrors": {"a": 1.5700924586837734e-16, "b": 3.3917873657517315e-16}, "covariance": [[2.4651903288156567e-32,-4.9303806576313134e-32],[-4.9303806576313134e-32,1.150422153447307e-31]], "rSquared": 1}
 ```
 
 ### gammaDistribution

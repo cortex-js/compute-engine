@@ -148,9 +148,10 @@ reversed(f(x, f(y, z)))
 When the body makes the same recursive call twice, as in
 `r(rest(l), x) + g(r(rest(l), x))`, the call runs once and the two places share
 its value. The length of the written value can still double at each level. Equal
-calls are not shared when the body assigns a variable, declares a local or has
-another effect, nor when an argument is a function literal or a dictionary: make
-the call once there, with `let q = r(rest(l), x)`, and use `q` twice.
+calls are not shared when the body changes a variable outside it or has another
+effect, when it makes a function that changes a local, nor when an argument is a
+function literal or a dictionary: make the call once there, with
+`let q = r(rest(l), x)`, and use `q` twice.
 
 A recursion that passes such a symbol on, and only counts down a number, is not
 written out when its value grows at each level: the call stays as written. Give

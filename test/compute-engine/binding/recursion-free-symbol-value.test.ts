@@ -458,6 +458,62 @@ describe('equal recursive calls run once during an outermost call (CE-4166)', ()
     expect(calls()).toBe(13);
   });
 
+  test.each([
+    [
+      'a local that holds the argument',
+      'function r(n) { if tick(n) == 0 { 1 } else { let k = n - 1; r(k) + 2*r(k) } }\nr(6)',
+      '729',
+    ],
+    [
+      'a local that holds a list',
+      'function r(l) { if tick(length(l)) == 0 { 1 } else { let k = rest(l); r(k) + 2*r(k) } }\nr([1, 2, 3, 4, 5, 6])',
+      '729',
+    ],
+    [
+      'a local that is assigned in a loop',
+      'function r(n) { if tick(n) == 0 { 1 } else { let t = 0; for i in 1..2 { t = t + r(n - 1) }; t } }\nr(6)',
+      '64',
+    ],
+  ])('a body with locals: %s (CE-5161)', (_, src, expected) => {
+    const { value, calls } = counted(src);
+    expect(value.toString()).toBe(expected);
+    expect(calls()).toBe(7);
+  });
+
+  test.each([
+    [
+      'it writes a variable outside it',
+      'let c = 0\nfunction r(n) scope { c = c + 1; if tick(n) == 0 { 1 } else { let k = n - 1; r(k) + 2*r(k) } }\nr(4)\nc',
+      '31',
+      31,
+    ],
+    [
+      'it calls a function that does',
+      'let c = 0\nfunction h() scope { c = c + 1; c }\nfunction r(n) scope { let d = h(); if tick(n) == 0 { 1 } else { let k = n - 1; r(k) + 2*r(k) } }\nr(4)\nc',
+      '31',
+      31,
+    ],
+    [
+      'its value is a closure that writes a local',
+      'function r(n) { let c = 0; let f = () => { c = c + 1; c }; if tick(n) == 0 { f } else { let k = n - 1; let a = r(k); let b = r(k); a(); a(); let v = b(); () => v } }\nr(1)()',
+      '1',
+      3,
+    ],
+    [
+      'its value is an array, which can be written',
+      'function r(n) { let a: array<number> = arrayFrom([n, 0]); if tick(n) == 0 { a } else { let k = n - 1; let p: array<number> = r(k); p[1] = 99; let q = r(k); q[1] } }\nr(1)',
+      '0',
+      3,
+    ],
+  ])(
+    'a body with locals runs for each call when %s (CE-5161)',
+    (_, src, expected, runs) => {
+      const { value, calls } = counted(src);
+      expect(value.toString()).toBe(expected);
+      expect(calls()).toBe(runs);
+    }
+  );
+
   test('a mutual recursion', () => {
     const { calls } = counted(
       'function r(l, x) { if tick(length(l)) == 0 { x } else { s(l, x) + g(s(l, x)) } }\n' +

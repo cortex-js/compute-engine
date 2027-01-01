@@ -13,6 +13,11 @@
  * Least Squares Problems"). Box constraints are handled by projection: the
  * trial point `θ+δ` is clamped to `[lo, hi]` and convergence is tested on the
  * PROJECTED gradient, so a minimizer pressed against an active bound converges.
+ *
+ * Where a least-squares fit stops, the undamped step of the linear problem,
+ * from an orthogonal factorization of `J` (`gaussNewtonStep`), decides
+ * whether the point is a minimum: the damped steps and the gradient say
+ * little when the columns of `J` are almost dependent.
  */
 
 import { isTimeoutCancellation } from '../../common/interruptible.js';
@@ -32,7 +37,8 @@ export interface LMResult {
   /**
    * The solver's own stop test passed at the returned point: the projected
    * gradient is below `gradTol`, or an accepted improving step was negligible
-   * (`stepTol`), or every parameter is blocked at a bound, or the solve was
+   * (`stepTol`), or every parameter is blocked at a bound, or the undamped
+   * step of a fit gains nothing (`NEGLIGIBLE_FIT_GAIN`), or the solve was
    * within its tolerance and an accepted step moved every parameter by less
    * than the precision the tolerance determines it to, with the cost at its
    * rounding floor (`toleranceStalled` in the loop). This is a stationary
@@ -242,6 +248,78 @@ export function solveWithInflation(
     alpha *= 10;
   }
   return null;
+}
+
+/**
+ * The gain of the cost, relative to the cost, below which a fit is at its
+ * minimum: the residual norm is then within half of it, relative, of the
+ * least one of the linear problem. It is above the rounding of the residuals
+ * of a badly scaled model (terms of 10⁷ for a residual of 0.1).
+ */
+const NEGLIGIBLE_FIT_GAIN = 1e-10;
+
+/**
+ * The step `δ` over the parameters `free` that minimizes `‖J·δ + r‖`, and the
+ * reduction of the cost `½‖r‖²` it gives when the residual is linear. By
+ * Householder reflections of `J` with its columns scaled to unit norm: the
+ * normal equations square the condition number, and lose every digit for
+ * columns such as `x⁴ … 1` with `x` near 2000. A column that depends on those
+ * before it, to within rounding, takes no step. `undefined` when an entry is
+ * not finite.
+ */
+function gaussNewtonStep(
+  J: number[][],
+  r: number[],
+  free: number[]
+): { delta: number[]; reduction: number } | undefined {
+  const m = r.length;
+  const n = free.length;
+  const norms = free.map((j) => norm2(J.map((row) => row[j])));
+  if (!norms.every(Number.isFinite)) return undefined;
+  const columns = free.map((j, k) =>
+    J.map((row) => (norms[k] > 0 ? row[j] / norms[k] : 0))
+  );
+  const b = r.map((v) => -v);
+
+  // The row of the triangular factor that each column has its diagonal in,
+  // or -1 for a dependent column.
+  const pivotRow: number[] = [];
+  let rank = 0;
+  for (let k = 0; k < n; k++) {
+    const v = columns[k];
+    const length = rank < m ? norm2(v.slice(rank)) : 0;
+    if (!(length > m * Number.EPSILON)) {
+      pivotRow.push(-1);
+      continue;
+    }
+    // The reflection `I − w wᵀ / h`, with `w` stored in the column.
+    const diagonal = v[rank] > 0 ? -length : length;
+    v[rank] -= diagonal;
+    const h = -diagonal * v[rank];
+    for (const target of [...columns.slice(k + 1), b]) {
+      let s = 0;
+      for (let i = rank; i < m; i++) s += v[i] * target[i];
+      s /= h;
+      for (let i = rank; i < m; i++) target[i] -= s * v[i];
+    }
+    v[rank] = diagonal;
+    pivotRow.push(rank++);
+  }
+
+  const delta = new Array(n).fill(0);
+  let reduction = 0;
+  for (let k = n - 1; k >= 0; k--) {
+    const row = pivotRow[k];
+    if (row < 0) continue;
+    reduction += 0.5 * b[row] * b[row];
+    let s = b[row];
+    for (let l = k + 1; l < n; l++) s -= columns[l][row] * delta[l];
+    delta[k] = s / columns[k][row];
+  }
+  for (let k = 0; k < n; k++) if (norms[k] > 0) delta[k] /= norms[k];
+  return Number.isFinite(reduction) && delta.every(Number.isFinite)
+    ? { delta, reduction }
+    : undefined;
 }
 
 /** Run the Levenberg–Marquardt solve to its end (see
@@ -533,6 +611,18 @@ export function* levenbergMarquardtSteps(
     return mx;
   };
 
+  // The parameters that a step can move: a parameter on a bound whose descent
+  // direction (−g) points outside is held fixed.
+  const freeParameters = (t: number[], gg: number[]): number[] => {
+    const free: number[] = [];
+    for (let j = 0; j < p; j++) {
+      if (t[j] <= lo[j] && gg[j] > 0) continue;
+      if (t[j] >= hi[j] && gg[j] < 0) continue;
+      free.push(j);
+    }
+    return free;
+  };
+
   // `stationary` is the solver's own stop test at the current point; it is
   // cleared by every accepted step, which moves the point. `converged` adds
   // the tolerance test (`isConverged`). With a tolerance, a root or an exact
@@ -570,6 +660,58 @@ export function* levenbergMarquardtSteps(
     stationary = projGradNorm(theta, g) < gradTol;
     converged = isConverged(r, J, theta, stationary);
 
+    const moveTo = function* (
+      point: number[],
+      residuals: number[],
+      pointCost: number
+    ): Steps<void> {
+      theta = point;
+      r = residuals;
+      F = pointCost;
+      J = yield* jacobianAt(theta);
+      g = gradient(J, r);
+      A = normalMatrix(J);
+      if (F < bestF) {
+        bestF = F;
+        bestTheta = theta.slice();
+        bestR = r;
+      }
+      stationary = projGradNorm(theta, g) < gradTol;
+    };
+
+    // Where the loop below stopped a fit: take the undamped step when it
+    // gains, and return true for the loop to go on from there. When it has
+    // nothing to gain the point is a minimum. When it promises a gain that
+    // the residuals do not show (a model far from linear), or the cost is
+    // only rounding, the answer of the loop stands.
+    const takesUndampedStep = function* (): Steps<boolean> {
+      if (fitTolerance === undefined || iterations >= maxIterations)
+        return false;
+      if (costAtRoundingFloor(J, theta, F)) return false;
+      const free = freeParameters(theta, g);
+      const undamped = gaussNewtonStep(J, r, free);
+      if (undamped === undefined) return false;
+      if (undamped.reduction <= NEGLIGIBLE_FIT_GAIN * F) {
+        stationary = true;
+        converged = true;
+        return false;
+      }
+      yield;
+      if (onIteration) onIteration(iterations);
+      const trial = theta.slice();
+      free.forEach((j, k) => (trial[j] += undamped.delta[k]));
+      const point = clampVec(trial);
+      const residuals = yield* residualAt(point);
+      const pointCost = cost(residuals);
+      if (!(F - pointCost > NEGLIGIBLE_FIT_GAIN * F)) return false;
+      iterations++;
+      yield* moveTo(point, residuals, pointCost);
+      converged = isConverged(r, J, theta, stationary);
+      lambda = 1e-3;
+      nu = 2;
+      return true;
+    };
+
     // A solve that has reached a root or an exact fit goes on until the
     // point is also stationary (the gradient test, a negligible accepted
     // step, or a step within the tolerance of every parameter): the first
@@ -577,201 +719,188 @@ export function* levenbergMarquardtSteps(
     // (`10¹² x = 3 · 10¹²` is within its bound at a residual of 74, where
     // one more step reaches 0.002). Without a tolerance `converged` is
     // `stationary`, so the condition is the plain one.
-    while (!(converged && stationary) && iterations < maxIterations) {
-      yield;
-      if (onIteration) onIteration(iterations);
-      iterations++;
+    do {
+      while (!(converged && stationary) && iterations < maxIterations) {
+        yield;
+        if (onIteration) onIteration(iterations);
+        iterations++;
 
-      // Active-set projection: a parameter sitting on a bound whose descent
-      // (−g) direction points outside is held fixed (δ=0) this step, and the
-      // Marquardt system is solved over the remaining FREE parameters only.
-      // Without this, a pinned parameter's coupling freezes the free ones.
-      const free: number[] = [];
-      for (let j = 0; j < p; j++) {
-        if (theta[j] <= lo[j] && g[j] > 0) continue;
-        if (theta[j] >= hi[j] && g[j] < 0) continue;
-        free.push(j);
-      }
-      if (free.length === 0) {
-        // Every parameter is blocked at a bound: a projected minimizer. For
-        // a root solve it is a root only when its residual is within the
-        // tolerance; the bounds keep the solver from moving further anyway.
-        stationary = true;
-        converged = isConverged(r, J, theta, true);
-        break;
-      }
-
-      // Reduced Marquardt-scaled system over the free set:
-      //   (A + λ·diag(A))·δ = −g.
-      const nf = free.length;
-      const M: number[][] = Array.from({ length: nf }, () =>
-        new Array(nf).fill(0)
-      );
-      const negG = new Array(nf).fill(0);
-      for (let a = 0; a < nf; a++) {
-        const ja = free[a];
-        negG[a] = -g[ja];
-        for (let b = 0; b < nf; b++) M[a][b] = A[ja][free[b]];
-        M[a][a] += lambda * A[ja][ja];
-      }
-
-      const reduced = solveWithInflation(M, negG);
-      if (!reduced) {
-        // Give up on a linear-solve failure: return best-so-far, not converged.
-        break;
-      }
-      const delta = new Array(p).fill(0);
-      for (let a = 0; a < nf; a++) delta[free[a]] = reduced[a];
-
-      // Projected trial step.
-      const thetaNew = clampVec(theta.map((v, j) => v + delta[j]));
-      const step = thetaNew.map((v, j) => v - theta[j]);
-      // Whether the (projected) step is negligible relative to θ, component
-      // by component: a step of 1 in a parameter near 2 is not negligible
-      // because another parameter is 10¹¹ (the stall measured against the
-      // norm of the whole vector stopped `[a² = 4, b = 10¹¹]` after one
-      // step, at `a = 2.5`). This is NOT a convergence test on its own: it
-      // fires on the PROPOSED step, before the trial point is evaluated or
-      // accepted, so on the rejection path (λ growing, or the box projection
-      // zeroing the step) it would otherwise flag `converged` at a point
-      // that never improved. It is used only as a post-acceptance stall
-      // check (and a trust-region-collapse exit on rejection), both below.
-      const stepStalled = step.every(
-        (s, j) => Math.abs(s) < stepTol * (Math.abs(theta[j]) + stepTol)
-      );
-      // Whether the (projected) step moves every parameter by less than
-      // the tolerance of its own scale, `tolerance · max(1, |θⱼ|)`, with a
-      // parameter below 1 held to the absolute tolerance. Read only once the
-      // point is within the tolerance AND its cost is at the rounding floor
-      // (`costAtRoundingFloor`), as a post-acceptance stall check like
-      // `stepStalled`: such a solve has nothing left to polish. Both parts
-      // are needed. Without the floor, a point within the tolerance whose
-      // residual is still dropping fast stops too early: `1 + (10¹² a)² = 0`
-      // from `a = 10⁻¹¹` is within the root tolerance at a residual of 101
-      // (its Jacobian is 2 · 10¹³), its first step is 5 · 10⁻¹², below the
-      // absolute tolerance, and it would stop at a residual of 25 instead
-      // of reaching the minimum, a residual of 1, which is not a root; and
-      // `10¹² k = 1` from `k = 1` would stop at a relative error of 10⁻³ in
-      // `k`, which `stepStalled`, relative to `k`, never allows. Without the
-      // step part, a step that lands at the floor from far away would stop
-      // before a stationarity test ran at the new point. `stepStalled`
-      // alone cannot end such a solve when a parameter's true value is 0:
-      // its steps shrink with it, and no step is ever small relative to the
-      // parameter (the constant term of an exact polynomial fit through the
-      // origin crept from 7 · 10⁻¹² toward 0 by 5 · 10⁻¹⁴ a step until
-      // `maxIterations`, Tycho row 418).
-      const toleranceStalled =
-        tolerance !== undefined &&
-        step.every(
-          (s, j) => Math.abs(s) <= tolerance * Math.max(1, Math.abs(theta[j]))
-        );
-
-      const rNew = yield* residualAt(thetaNew);
-      const FNew = cost(rNew);
-
-      // Predicted reduction of the quadratic model at the (projected) step:
-      //   ½·δᵀ(λ·diag(A)·δ − g).
-      let predicted = 0;
-      for (let j = 0; j < p; j++)
-        predicted += step[j] * (lambda * A[j][j] * step[j] - g[j]);
-      predicted *= 0.5;
-
-      const actual = F - FNew;
-      const rho =
-        Number.isFinite(FNew) && predicted > 0 ? actual / predicted : -1;
-
-      if (rho > 0) {
-        // A root solve that went on past the gradient test (below) and
-        // gained nothing from this step, to within rounding, is at a
-        // least-squares minimum that is not a root: it stops there, with
-        // the point still stationary. A step that gains more (the gradient
-        // test passed far from the root, on a residual scaled small) moves
-        // the point, which is no longer stationary.
-        if (stationary && actual <= RELATIVE_IMPROVEMENT_FLOOR * F) break;
-
-        // Accept the step.
-        theta = thetaNew;
-        r = rNew;
-        F = FNew;
-        J = yield* jacobianAt(theta);
-        g = gradient(J, r);
-        A = normalMatrix(J);
-        stationary = false;
-
-        if (F < bestF) {
-          bestF = F;
-          bestTheta = theta.slice();
-          bestR = r;
-        }
-
-        // Primary convergence test: the projected gradient is stationary.
-        // It is read at every accepted point, so that a root reported below
-        // carries the stationarity of the point it was found at.
-        stationary = projGradNorm(theta, g) < gradTol;
-
-        // A root solve has converged at a root (see `rootTolerance`), a fit
-        // at a stationary point or an exact fit (`fitTolerance`); the solve
-        // stops once the point is also stationary (the loop condition), so
-        // the first point within the bound of a steep equation is polished
-        // by the steps that follow. A root solve that is not at a root goes
-        // on past a stationary point: the gradient test is absolute, so a
-        // residual scaled small passes it far from the root, and at a
-        // least-squares minimum that is not a root the next steps are
-        // rejected until the step collapses, which exits below.
-        converged = isConverged(r, J, theta, stationary);
-        if (converged && stationary) break;
-
-        // A solve within its tolerance, at the rounding floor of its cost,
-        // whose accepted step moved every parameter by less than the
-        // precision the tolerance determines it to (`toleranceStalled`) has
-        // settled: the point is stationary for the purpose of the record.
-        // Judged on the step just taken, after it, so a point that the step
-        // reached is not stopped at before a test ran there.
-        if (converged && toleranceStalled && costAtRoundingFloor(J, theta, F)) {
-          stationary = true;
-          break;
-        }
-
-        // Secondary (stall) convergence test — applied ONLY here, after an
-        // accepted improving step: the step we just took, and accepted, is
-        // negligible relative to θ, so we have settled at a (local) minimum.
-        // Because this only fires post-acceptance, it can no longer report
-        // convergence on the rejection path (where λ growth or the box projection
-        // shrink the PROPOSED step at a point that never improved) — the original
-        // bug. A root solve that settles here keeps the root test's answer:
-        // at a minimum above its tolerance `converged` stays false. A root
-        // solve whose step, small relative to θ, still more than halved the
-        // cost has not settled and goes on: on a steep equation the step to
-        // the root is below `stepTol` relative to θ, and the solve stopped at
-        // a residual the next steps remove (`a² = 10¹²` at a residual of
-        // 0.14, one step from 0; `sin(10⁸ a) = 0.5` at 3 · 10⁻⁵, two steps
-        // from 6 · 10⁻⁹).
-        if (
-          stepStalled &&
-          !(rootTolerance !== undefined && actual > 0.5 * (F + actual))
-        ) {
+        // Active-set projection: a parameter sitting on a bound whose descent
+        // (−g) direction points outside is held fixed (δ=0) this step, and the
+        // Marquardt system is solved over the remaining FREE parameters only.
+        // Without this, a pinned parameter's coupling freezes the free ones.
+        const free = freeParameters(theta, g);
+        if (free.length === 0) {
+          // Every parameter is blocked at a bound: a projected minimizer. For
+          // a root solve it is a root only when its residual is within the
+          // tolerance; the bounds keep the solver from moving further anyway.
           stationary = true;
           converged = isConverged(r, J, theta, true);
           break;
         }
 
-        lambda *= Math.max(1 / 3, 1 - (2 * rho - 1) ** 3);
-        nu = 2;
-      } else {
-        // Reject: the trial point did not improve. If the step has already
-        // collapsed (trust region underflow) we cannot find an acceptable step —
-        // exit as NON-converged. Otherwise increase damping; λ overflow is the
-        // same collapse and also exits non-converged. A root solve that was
-        // polishing a root it had reached (`converged` holds) has settled:
-        // the point is reported stationary.
-        if (stepStalled || !Number.isFinite(lambda * nu)) {
-          if (converged) stationary = true;
+        // Reduced Marquardt-scaled system over the free set:
+        //   (A + λ·diag(A))·δ = −g.
+        const nf = free.length;
+        const M: number[][] = Array.from({ length: nf }, () =>
+          new Array(nf).fill(0)
+        );
+        const negG = new Array(nf).fill(0);
+        for (let a = 0; a < nf; a++) {
+          const ja = free[a];
+          negG[a] = -g[ja];
+          for (let b = 0; b < nf; b++) M[a][b] = A[ja][free[b]];
+          M[a][a] += lambda * A[ja][ja];
+        }
+
+        const reduced = solveWithInflation(M, negG);
+        if (!reduced) {
+          // Give up on a linear-solve failure: return best-so-far, not converged.
           break;
         }
-        lambda *= nu;
-        nu *= 2;
+        const delta = new Array(p).fill(0);
+        for (let a = 0; a < nf; a++) delta[free[a]] = reduced[a];
+
+        // Projected trial step.
+        const thetaNew = clampVec(theta.map((v, j) => v + delta[j]));
+        const step = thetaNew.map((v, j) => v - theta[j]);
+        // Whether the (projected) step is negligible relative to θ, component
+        // by component: a step of 1 in a parameter near 2 is not negligible
+        // because another parameter is 10¹¹ (the stall measured against the
+        // norm of the whole vector stopped `[a² = 4, b = 10¹¹]` after one
+        // step, at `a = 2.5`). This is NOT a convergence test on its own: it
+        // fires on the PROPOSED step, before the trial point is evaluated or
+        // accepted, so on the rejection path (λ growing, or the box projection
+        // zeroing the step) it would otherwise flag `converged` at a point
+        // that never improved. It is used only as a post-acceptance stall
+        // check (and a trust-region-collapse exit on rejection), both below.
+        const stepStalled = step.every(
+          (s, j) => Math.abs(s) < stepTol * (Math.abs(theta[j]) + stepTol)
+        );
+        // Whether the (projected) step moves every parameter by less than
+        // the tolerance of its own scale, `tolerance · max(1, |θⱼ|)`, with a
+        // parameter below 1 held to the absolute tolerance. Read only once the
+        // point is within the tolerance AND its cost is at the rounding floor
+        // (`costAtRoundingFloor`), as a post-acceptance stall check like
+        // `stepStalled`: such a solve has nothing left to polish. Both parts
+        // are needed. Without the floor, a point within the tolerance whose
+        // residual is still dropping fast stops too early: `1 + (10¹² a)² = 0`
+        // from `a = 10⁻¹¹` is within the root tolerance at a residual of 101
+        // (its Jacobian is 2 · 10¹³), its first step is 5 · 10⁻¹², below the
+        // absolute tolerance, and it would stop at a residual of 25 instead
+        // of reaching the minimum, a residual of 1, which is not a root; and
+        // `10¹² k = 1` from `k = 1` would stop at a relative error of 10⁻³ in
+        // `k`, which `stepStalled`, relative to `k`, never allows. Without the
+        // step part, a step that lands at the floor from far away would stop
+        // before a stationarity test ran at the new point. `stepStalled`
+        // alone cannot end such a solve when a parameter's true value is 0:
+        // its steps shrink with it, and no step is ever small relative to the
+        // parameter (the constant term of an exact polynomial fit through the
+        // origin crept from 7 · 10⁻¹² toward 0 by 5 · 10⁻¹⁴ a step until
+        // `maxIterations`, Tycho row 418).
+        const toleranceStalled =
+          tolerance !== undefined &&
+          step.every(
+            (s, j) => Math.abs(s) <= tolerance * Math.max(1, Math.abs(theta[j]))
+          );
+
+        const rNew = yield* residualAt(thetaNew);
+        const FNew = cost(rNew);
+
+        // Predicted reduction of the quadratic model at the (projected) step:
+        //   ½·δᵀ(λ·diag(A)·δ − g).
+        let predicted = 0;
+        for (let j = 0; j < p; j++)
+          predicted += step[j] * (lambda * A[j][j] * step[j] - g[j]);
+        predicted *= 0.5;
+
+        const actual = F - FNew;
+        const rho =
+          Number.isFinite(FNew) && predicted > 0 ? actual / predicted : -1;
+
+        if (rho > 0) {
+          // A root solve that went on past the gradient test (below) and
+          // gained nothing from this step, to within rounding, is at a
+          // least-squares minimum that is not a root: it stops there, with
+          // the point still stationary. A step that gains more (the gradient
+          // test passed far from the root, on a residual scaled small) moves
+          // the point, which is no longer stationary.
+          if (stationary && actual <= RELATIVE_IMPROVEMENT_FLOOR * F) break;
+
+          // Accept the step.
+          // Primary convergence test: the projected gradient is stationary.
+          // It is read at every accepted point, so that a root reported below
+          // carries the stationarity of the point it was found at.
+          yield* moveTo(thetaNew, rNew, FNew);
+
+          // A root solve has converged at a root (see `rootTolerance`), a fit
+          // at a stationary point or an exact fit (`fitTolerance`); the solve
+          // stops once the point is also stationary (the loop condition), so
+          // the first point within the bound of a steep equation is polished
+          // by the steps that follow. A root solve that is not at a root goes
+          // on past a stationary point: the gradient test is absolute, so a
+          // residual scaled small passes it far from the root, and at a
+          // least-squares minimum that is not a root the next steps are
+          // rejected until the step collapses, which exits below.
+          converged = isConverged(r, J, theta, stationary);
+          if (converged && stationary) break;
+
+          // A solve within its tolerance, at the rounding floor of its cost,
+          // whose accepted step moved every parameter by less than the
+          // precision the tolerance determines it to (`toleranceStalled`) has
+          // settled: the point is stationary for the purpose of the record.
+          // Judged on the step just taken, after it, so a point that the step
+          // reached is not stopped at before a test ran there.
+          if (
+            converged &&
+            toleranceStalled &&
+            costAtRoundingFloor(J, theta, F)
+          ) {
+            stationary = true;
+            break;
+          }
+
+          // Secondary (stall) convergence test — applied ONLY here, after an
+          // accepted improving step: the step we just took, and accepted, is
+          // negligible relative to θ, so we have settled at a (local) minimum.
+          // Because this only fires post-acceptance, it can no longer report
+          // convergence on the rejection path (where λ growth or the box projection
+          // shrink the PROPOSED step at a point that never improved) — the original
+          // bug. A root solve that settles here keeps the root test's answer:
+          // at a minimum above its tolerance `converged` stays false. A root
+          // solve whose step, small relative to θ, still more than halved the
+          // cost has not settled and goes on: on a steep equation the step to
+          // the root is below `stepTol` relative to θ, and the solve stopped at
+          // a residual the next steps remove (`a² = 10¹²` at a residual of
+          // 0.14, one step from 0; `sin(10⁸ a) = 0.5` at 3 · 10⁻⁵, two steps
+          // from 6 · 10⁻⁹).
+          if (
+            stepStalled &&
+            !(rootTolerance !== undefined && actual > 0.5 * (F + actual))
+          ) {
+            stationary = true;
+            converged = isConverged(r, J, theta, true);
+            break;
+          }
+
+          lambda *= Math.max(1 / 3, 1 - (2 * rho - 1) ** 3);
+          nu = 2;
+        } else {
+          // Reject: the trial point did not improve. If the step has already
+          // collapsed (trust region underflow) we cannot find an acceptable step —
+          // exit as NON-converged. Otherwise increase damping; λ overflow is the
+          // same collapse and also exits non-converged. A root solve that was
+          // polishing a root it had reached (`converged` holds) has settled:
+          // the point is reported stationary.
+          if (stepStalled || !Number.isFinite(lambda * nu)) {
+            if (converged) stationary = true;
+            break;
+          }
+          lambda *= nu;
+          nu *= 2;
+        }
       }
-    }
+    } while (yield* takesUndampedStep());
 
     // A root solve that stopped at a point within the first-order test
     // without the residual check (a tolerance stall, a step that collapsed
