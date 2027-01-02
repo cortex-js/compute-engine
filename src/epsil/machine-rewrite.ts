@@ -1,6 +1,6 @@
 import { recurrencePlans } from './machine-recurrences.js';
 import type { Expression } from '../compute-engine.js';
-import { mathHeads } from './machine-math.js';
+import { mathHeads, symbolicArithmetic } from './machine-math.js';
 import { symbolicOperation } from './machine-symbolic-plan.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
@@ -12,6 +12,7 @@ import {
 } from '../math-json/utils.js';
 import type { KernelFacts, Point } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
+import type { MachineEffects } from './machine-effects.js';
 import { closedIntegral } from './machine-core-calls.js';
 import { initializer } from './machine-facts.js';
 
@@ -25,6 +26,22 @@ function valueTarget(n: Node, facts: KernelFacts) {
   if (symbol(n)) return n;
   const input = facts.explicit(n);
   if (input !== undefined && !view(input)) return input;
+}
+
+// A stored formula is read in the caller. A bare integration variable
+// belongs to the binding clause and has no caller value to read.
+function storedIntegrand(args: readonly Node[], facts: KernelFacts) {
+  const [body, bounds] = args;
+  if (args.length !== 2 || facts.op(bounds) !== 'Tuple') return;
+  const input = valueTarget(body, facts);
+  if (input === undefined || !symbol(input)) return;
+  const i = facts.id(input);
+  const binding = facts.bindings[i];
+  if (
+    (binding?.kind === 'program' || binding?.kind === 'local') &&
+    binding.form !== 'function' &&
+    i !== facts.id(operands(bounds)[0])
+  ) return input;
 }
 
 function attribute(n: Node, key: string) {
@@ -80,7 +97,8 @@ export function rewritePlan(
   statements: Node[],
   facts: KernelFacts,
   scalar: ReadonlySet<Node>,
-  engine: Expression['engine']
+  engine: Expression['engine'],
+  functionsIn: MachineEffects['functionsIn']
 ) {
   const quoted = new Set<string>();
   const held = new Map<number, Node[]>();
@@ -120,12 +138,15 @@ export function rewritePlan(
   }
   output(last);
 
+  const machineOperand = (x: Node) =>
+    machineValue(x) !== null || op(x) === 'Length';
   // Existing numerical models can still expose a value to a direct
   // inspection. Follow local values until a numerical consumer. This is
   // only a veto on erasure, never permission to erase a new expression.
+  type Source = 'model' | 'point' | 'integral';
   function inspected(
     x: Node,
-    stored = false,
+    source: Source,
     visited = new Map<Node, boolean>()
   ): boolean {
     if (outputs.has(x)) return false;
@@ -133,19 +154,19 @@ export function rewritePlan(
     // A cycle proves nothing. A second read through the same path,
     // however, must see the completed result of the first read.
     visited.set(x, false);
-    const result = observe(x, stored, visited);
+    const result = observe(x, source, visited);
     visited.set(x, result);
     return result;
   }
   function observe(
     x: Node,
-    stored: boolean,
+    source: Source,
     visited: Map<Node, boolean>
   ): boolean {
     const p = facts.parents.get(x);
     if (!p) return false;
     const head = op(p);
-    const next = (n: Node) => inspected(n, stored, visited);
+    const next = (n: Node) => inspected(n, source, visited);
     if (typeof head === 'number') {
       const def = facts.definition(head);
       if (!def || op(def) !== 'DefineFunction') return true;
@@ -153,13 +174,22 @@ export function rewritePlan(
       if (!param) return false;
       const name = op(param) === 'Typed' ? operands(param)[0] : param;
       const uses = facts.completeUses(name);
-      // Mixed-use model parameters need the model's own proof. A
-      // parameter used solely for inspection always needs a value.
-      if (!stored) return !!uses?.length && uses.every(next);
+      // Other reads of this binding and native arguments require no
+      // coordination with another model. Otherwise retain its use test.
+      if (
+        source === 'model' ||
+        (source === 'integral' &&
+          !facts.parameterSources(id(name))?.args.every(
+            (a) => a === x || machineOperand(a) || (symbol(a) && id(a) === id(x))
+          ))
+      )
+        return (
+          !!uses?.length && uses.every((n) => inspected(n, 'model', visited))
+        );
       if (!uses) return true;
       // Passing a callback does not pass the result of calling it.
       if (symbol(x) && facts.bindings[id(x)]?.form === 'function')
-        return uses.some((n) => inspected(n, false, visited));
+        return uses.some((n) => inspected(n, 'model', visited));
       return uses.some(next);
     }
     switch (head) {
@@ -192,20 +222,34 @@ export function rewritePlan(
       default:
         // A comparison, rounding operation or other consumer may observe
         // a lost fraction. Only follow transport to a numerical exit.
-        if (stored) return true;
-        return (mathHeads.has(head) || head === 'Simplify') && next(p);
+        if (source === 'point') return true;
+        if (head === 'Simplify' || symbolicArithmetic.has(head)) return next(p);
+        return source === 'integral' || (mathHeads.has(head) && next(p));
     }
   }
-  const exact = new Map<Node, Node>();
+  // One preparation per eligible call. An entry without a constant reads
+  // the formula at run time, so mutations and parameter values stay local.
+  const integrals = new Map<Node, ReturnType<typeof closedIntegral>>();
   const open = new Set<Node>();
   for (const [n, owner] of sites) {
     const args = operands(n);
     const h = op(n);
-    if (h === 'Integrate' && inspected(n)) {
+    if (h === 'Integrate' && facts.library(n)) {
       const result = closedIntegral(n, facts);
-      if (result) {
-        exact.set(n, result.exact);
-        required ??= n;
+      const input = storedIntegrand(args, facts);
+      if (result || input) {
+        if (inspected(n, 'integral')) required ??= n;
+        // A held parameter needs its caller's syntax. A closure cannot
+        // cross the Core value boundary. A bound using the dummy's name
+        // would read the dummy instead of the outer value.
+        if (
+          result ||
+          (input &&
+            !syntax.has(id(input)) &&
+            functionsIn(input)?.length === 0 &&
+            facts.matched(id(operands(args[1])[0])).length === 1)
+        )
+          integrals.set(n, result);
       }
     }
     if (h === 'FixedPoint') fixedPoint ??= n;
@@ -320,16 +364,14 @@ export function rewritePlan(
     // Indexed samples and closed sums have dedicated model checks.
     const sum =
       init && op(init) === 'Simplify' && op(operands(init)[0]) === 'Sum';
-    if (!computed && !inspected(call, stored && !!order.length && !sum))
-      continue;
+    const model = !stored || !order.length || sum;
+    if (!computed && !inspected(call, model ? 'model' : 'point')) continue;
     points.delete(call);
     required ??= call;
   }
   // A real annotation alone also admits an exact Core value. Use the
   // same boundary for a comparison and a numerical slice. Only direct
   // callers can establish the representation of a parameter.
-  const machineOperand = (x: Node) =>
-    machineValue(x) !== null || op(x) === 'Length';
   const inputs = new Map<number, boolean>();
   function native(x: Node) {
     if (machineOperand(x)) return true;
@@ -346,7 +388,7 @@ export function rewritePlan(
   }
   if (points.size) required ??= fixedPoint;
   if (!required)
-    return { points, native, outputs, recurrences, modelHelpers };
+    return { points, native, outputs, recurrences, modelHelpers, integrals };
   for (const n of modelHelpers.keys()) points.delete(n);
   const comparison = (x: Node) => scalar.has(x) && operands(x).every(native);
   // Decline a directly returned quotation or an open release. Other
@@ -384,6 +426,7 @@ export function rewritePlan(
     if (kind === 'library' && symbolicOperation(engine, name)) math.add(name);
   return {
     points,
+    integrals,
     modelHelpers,
     native,
     outputs,
@@ -396,7 +439,7 @@ export function rewritePlan(
       quoted,
       comparison,
       math,
-      exact,
+      integrals,
       required,
     },
   };
@@ -635,15 +678,15 @@ export function rewriteEmitter(
     if (h === 'Assume') return run(h, data(a));
     if (h === 'Simplify' && args.length === 2)
       return run(h, data(a, 'rule'), data(b));
-    if (h === 'Integrate') {
-      // Import the prepared result into this execution's private store.
-      const value = plan.exact.get(n) ?? closedIntegral(n, facts)?.exact;
-      if (value !== undefined) return call('constant', quote(value));
-    }
     if (h === 'Solve') return run(h, data(a, 'rule'), read(b));
-    // The tuple in NIntegrate(e, (t, a, b)) is a binding clause.
+    // The tuple in a definite integral is a binding clause.
     // Keep the variable as syntax and read the bounds in the caller.
-    if (h === 'NIntegrate' && args.length === 2 && op(b) === 'Tuple') {
+    if (
+      (h === 'NIntegrate' && args.length === 2 && op(b) === 'Tuple') ||
+      plan.integrals.has(n)
+    ) {
+      const integral = plan.integrals.get(n);
+      if (integral) return call('constant', quote(integral.exact));
       const [variable, ...bounds] = operands(b);
       if (bounds.length !== 2) return fail(b);
       return run(

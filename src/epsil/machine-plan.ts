@@ -1477,6 +1477,17 @@ export function verifyMachinePlan(
     layouts,
   });
   const errors = machineErrors(statements, facts, bindings, layouts);
+  const effects = machineEffects({
+    facts,
+    bindings,
+    layouts,
+    methods,
+    getters,
+    received: inputs.received,
+    isScalar: inputs.isScalar,
+    writtenType,
+    seeded,
+  });
   checkViewEffects({
     statements,
     facts,
@@ -1485,17 +1496,7 @@ export function verifyMachinePlan(
     pipes,
     received: inputs.received,
     errors,
-    effects: machineEffects({
-      facts,
-      bindings,
-      layouts,
-      methods,
-      getters,
-      received: inputs.received,
-      isScalar: inputs.isScalar,
-      writtenType,
-      seeded,
-    }),
+    effects,
   });
   return {
     variants,
@@ -1514,7 +1515,14 @@ export function verifyMachinePlan(
       kernels,
       layouts,
       program.engine,
-      rewritePlan(syntax, statements, kernels, sites.scalar, program.engine)
+      rewritePlan(
+        syntax,
+        statements,
+        kernels,
+        sites.scalar,
+        program.engine,
+        effects.functionsIn
+      )
     ),
     layouts,
     erased,

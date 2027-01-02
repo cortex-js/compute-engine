@@ -148,6 +148,7 @@ export function lowerMachineProgram(
     : prepareCoreCalls(
         plan.kernels,
         engine,
+        formulas.closedIntegrals,
         materialized?.equations,
         rewrite ? formulas.outputs : undefined
       );

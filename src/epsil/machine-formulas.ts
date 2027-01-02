@@ -69,6 +69,7 @@ export function planFormulas(
   engine: Expression['engine'],
   {
     points: replacements,
+    integrals: closedIntegrals,
     modelHelpers,
     rewrite,
     native,
@@ -89,6 +90,7 @@ export function planFormulas(
     slices.set(node, { kernel: kernels.push(code) - 1 });
   const result = {
     outputs,
+    closedIntegrals,
     native,
     rewrite: rewrite && { ...rewrite, points: replacements },
     materialized: undefined as ReturnType<typeof symbolicPlan>,
@@ -399,6 +401,8 @@ export function planFormulas(
       );
     }
     if (head === 'Integrate' && args.length === 2 && op(b) === 'Tuple') {
+      const closed = closedIntegrals.get(n);
+      if (closed) return ce.box(closed.exact);
       const [formal, ...limits] = operands(b);
       const [start, end] = limits.map(machineValue);
       if (
@@ -1065,8 +1069,10 @@ export function planFormulas(
       root = p;
       p = parents.get(root);
     }
+    // Siblings of a returned cell can have independent implementations.
     while (
       p &&
+      !outputs.has(root) &&
       !slices.has(p) &&
       (modelFunctions.has(id(p)) ||
         (functions.has(id(p)) && inside(p, (q) => op(q) === 'Simplify')) ||
