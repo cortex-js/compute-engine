@@ -7,6 +7,7 @@ import { symbolicProvider } from './machine-symbolic.js';
 import { boundedReduction, prefixPlans, prefixes } from './machine-prefix.js';
 import type { ScalarCatalog } from './machine-catalog.js';
 import {
+  closedIntegral,
   prepareCoreCalls,
   type EquationServices,
 } from './machine-core-calls.js';
@@ -674,6 +675,65 @@ export function lowerMachineProgram(
   // The operands that a test already computed, with their variables.
   const computed = new Map<Node, string>();
 
+  // A closed scalar with only direct prints and numerical exits needs
+  // two observations. Keep each slot read in place, even in a helper
+  // that might run before its declaration.
+  const projections = new Map<Node, string>();
+  function project(decl: Node, env: Scope) {
+    const facts = plan.kernels;
+    const exact = formulas.rewrite;
+    if (!exact || exact.scoped.size || operands(decl).length !== 2) return;
+    const init = initializer(decl);
+    if (!init || !exact.integrals.has(init)) return;
+    const name = operands(decl)[0];
+    const spelling = symbol(name);
+    if (!spelling || exact.quoted.has(spelling) || !facts.immutable(name))
+      return;
+    const uses = facts.completeUses(name);
+    if (!uses?.length) return;
+    const prints: Node[] = [];
+    const numbers: Node[] = [];
+    for (const use of uses) {
+      if (!symbol(use)) return;
+      if (formulas.outputs.has(use)) continue;
+      const parent = facts.parents.get(use);
+      if (!parent) return;
+      if (facts.op(parent) === 'Print') prints.push(use);
+      else if (
+        facts.op(parent) === 'N' &&
+        operands(parent).length === 1 &&
+        formulas.outputs.has(parent)
+      )
+        numbers.push(parent);
+      else return;
+    }
+    if (!prints.length) return;
+    let result = exact.integrals.get(init);
+    let input: string | undefined;
+    if (!result) {
+      const operand = operands(init)[0];
+      const source = facts.explicit(operand) ?? operand;
+      const def = facts.definition(facts.id(source));
+      if (!def || exact.quoted.has(symbol(source)!)) return;
+      const reads = facts.completeUses(operands(def)[0]);
+      if (reads?.length !== 1 || reads[0] !== source) return;
+      input = env.get(facts.id(source));
+      if (!input) return;
+      result = closedIntegral(init, facts, source);
+      if (!result) return;
+      // This pure declaration has no reader left except the slot check.
+      projections.set(initializer(def)!, 'null');
+    }
+    const text = quote(runtime.line(symbolicProvider().constant(result.exact)));
+    const slot = resolve(name, spelling, env);
+    selection?.record(init, 'prepared-core');
+    const value = Object.is(result.value, -0) ? '-0' : String(result.value);
+    projections.set(init, input ? '(' + input + ',' + value + ')' : value);
+    for (const x of prints)
+      projections.set(x, '(' + slot + ',' + text + ')');
+    for (const n of numbers) projections.set(n, slot);
+  }
+
   /** Whether the operand `x` of `n` is an unbounded sequence, which has no
    * value: `n` computes only the elements that it reads. */
   const isUnbounded = (n: Node, x: Node, env: Scope): boolean =>
@@ -775,6 +835,8 @@ export function lowerMachineProgram(
   }
 
   function value(node: Node, env: Scope, selector: boolean): string {
+    const observation = projections.get(node);
+    if (observation !== undefined) return observation;
     const operation = materialized?.operation(node);
     if (operation) {
       if (operation.kind === 'substitute') {
@@ -2320,7 +2382,10 @@ export function lowerMachineProgram(
         functions.set(key, [name, definition]);
         pattern(name, env, true);
       } else {
-        if (head === 'Declare') pattern(operands(node)[0], env, true);
+        if (head === 'Declare') {
+          pattern(operands(node)[0], env, true);
+          if (nodes === statements && rewrite) project(node, env);
+        }
         values.push(node);
       }
     }

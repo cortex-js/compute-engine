@@ -414,6 +414,47 @@ test.each(['', 'let q=Hold(y)\n'])('a stored integral preserves exact structure 
 });
 
 test.each([
+  ['let a=integrate(x^2,(x,0,1))', '1/3', 1 / 3],
+  ['let p=x^2\nlet a=integrate(p,(x,0,1))', '1/3', 1 / 3],
+  ['const p=sin(x)\nlet a=integrate(evaluate(p),(x,0,1))', '1 - cos(1)', 1 - Math.cos(1)],
+] as const)('prepares both observations of %s', (decl, text, value) => {
+  const program = compile(decl + '\nprint("area",a)\n[a,N(a)]');
+  expect(program.code).not.toContain('R.sym.');
+  expect(program.selection?.entries).toContainEqual(
+    expect.objectContaining({ name: 'Integrate', route: 'prepared-core' })
+  );
+  const log = jest.fn();
+  const entry = program.link({ log });
+  log.mockImplementationOnce(() => {
+    expect(entry.run()).toEqual([value, value]);
+  });
+  expect(entry.run()).toEqual([value, value]);
+  log.mockImplementationOnce(() => { throw Error('stop'); });
+  expect(() => entry.run()).toThrow('stop');
+  expect(entry.run()).toEqual([value, value]);
+  expect(log.mock.calls.flat()).toEqual(Array(4).fill('area ' + text));
+});
+
+test('a prepared print still reads its binding before logging', () => {
+  const source =
+    'function show() console {print(a)}\nshow()\n' +
+    'let a=integrate(x^2,(x,0,1))\nN(a)';
+  const log = jest.fn();
+  expect(() => compile(source).link({ log }).run()).toThrow(ReferenceError);
+  expect(log).not.toHaveBeenCalled();
+});
+
+test('a later write or a second formula read keeps the live values', () => {
+  const source = 'let p=x^2\nlet a=integrate(p,(x,0,1))\n';
+  const log = jest.fn();
+  for (const extra of ['a=2\nprint(a)', 'print(p)']) {
+    const program = compile(source + 'print(a)\n' + extra + '\nN(a)');
+    expect(program.link({ log }).run()).toBe(extra === 'print(p)' ? 1 / 3 : 2);
+  }
+  expect(log.mock.calls.flat()).toEqual(['1/3', '2', '1/3', 'x^2']);
+});
+
+test.each([
   ['let p=x^2', 'p', '1/3'],
   ['const p=x^2/2', 'evaluate(p)', '1/6'],
   ['let p=sin(x)', 'p', '1 - cos(1)'],
