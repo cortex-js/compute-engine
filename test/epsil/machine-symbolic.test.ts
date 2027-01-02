@@ -413,6 +413,62 @@ test.each(['', 'let q=Hold(y)\n'])('a stored integral preserves exact structure 
   expect(log.mock.calls).toEqual([['1/2'],['1/2']]);
 });
 
+test.each([
+  ['let p=x^2', 'p', '1/3'],
+  ['const p=x^2/2', 'evaluate(p)', '1/6'],
+  ['let p=sin(x)', 'p', '1 - cos(1)'],
+])('prepares a closed initializer once for %s', (decl, body, expected) => {
+  const source =
+    decl + '\nlet a=integrate(' + body + ',(x,0,1))\nprint(a)\n[a,p |> x -> 3]';
+  const program = compile(source);
+  expect(program.code).toContain('R.sym.constant(');
+  expect(program.code).not.toContain('R.sym.run("Integrate"');
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const lines: string[] = [];
+  ce.effects = {
+    console: { log: (s) => void lines.push(s), readLine: () => undefined },
+  };
+  const ref = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(lines).toEqual([expected]);
+  const log = jest.fn();
+  const entry = program.link({ log });
+  for (let i = 0; i < 2; i++) {
+    const [area, sample] = entry.run() as number[];
+    expect(area).toBeCloseTo(ref.value.at(1)!.N().re, 14);
+    expect(sample).toBeCloseTo(ref.value.at(2)!.N().re, 14);
+  }
+  expect(log.mock.calls.flat()).toEqual([...lines, ...lines]);
+});
+
+test('a prepared integral still reads the binding when the helper runs', () => {
+  const head = 'area(t)=integrate(p,(x,0,1))\n';
+  const tail = '\nprint(a)\nN(a)';
+  const log = jest.fn();
+  const early = compile(head + 'let a=area(2)\nlet p=x^2' + tail);
+  expect(() => early.link({ log }).run()).toThrow(ReferenceError);
+  expect(log).not.toHaveBeenCalled();
+  const ready = compile(head + 'let p=x^2\nlet a=area(2)' + tail);
+  expect(ready.code).toContain('R.sym.constant(');
+  expect(ready.link({ log }).run()).toBe(1 / 3);
+  expect(log.mock.calls).toEqual([['1/3']]);
+});
+
+test.each([
+  ['let x=5\nlet p=x^2', ['25']],
+  ['let p=x^2\nfunction bump() scope {p=x^3}\nbump()', ['1/4']],
+  ['function make() console {print(7)\nx^2}\nlet p=make()', ['7', '1/3']],
+  ['let p=x^2\nassume(x>0)', ['1/3']],
+])('keeps a context-dependent integral live for %s', (prefix, expected) => {
+  const program = compile(prefix + '\nlet a=integrate(p,(x,0,1))\nprint(a)\nN(a)');
+  expect(program.code).toContain('R.sym.run("Integrate"');
+  const log = jest.fn();
+  const entry = program.link({ log });
+  entry.run();
+  entry.run();
+  expect(log.mock.calls.flat()).toEqual([...expected, ...expected]);
+});
+
 test.each(['x^2', 'p'])(
   'a second helper call does not erase an exact integral of %s',
   (body) => {

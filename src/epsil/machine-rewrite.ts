@@ -235,8 +235,8 @@ export function rewritePlan(
     const args = operands(n);
     const h = op(n);
     if (h === 'Integrate' && facts.library(n)) {
-      const result = closedIntegral(n, facts);
       const input = storedIntegrand(args, facts);
+      const result = input ? undefined : closedIntegral(n, facts);
       if (result || input) {
         if (inspected(n, 'integral')) required ??= n;
         // A held parameter needs its caller's syntax. A closure cannot
@@ -689,6 +689,16 @@ export function rewriteEmitter(
       if (integral) return call('constant', quote(integral.exact));
       const [variable, ...bounds] = operands(b);
       if (bounds.length !== 2) return fail(b);
+      if (h === 'Integrate' && !plan.scoped.size) {
+        // The live entry proves a stored operand. Keep the read even
+        // for a constant: a helper can run before its declaration.
+        const input = valueTarget(a, facts)!;
+        const prepared = closedIntegral(n, facts, input);
+        if (prepared) {
+          const value = call('constant', quote(prepared.exact));
+          return '(' + read(input) + ',' + value + ')';
+        }
+      }
       return run(
         h,
         read(a),

@@ -436,9 +436,19 @@ function realInput(n: Node, facts: KernelFacts): Bounds | undefined {
 
 // The integrand is held. Prove closure on the original occurrences before
 // canonicalization can cancel a read or hide a call with effects.
-export function closedIntegral(n: Node, facts: KernelFacts) {
+export function closedIntegral(n: Node, facts: KernelFacts, stored?: Node) {
   const { bindings, id, op, library } = facts;
-  const [body, ...limits] = operands(n);
+  const [operand, ...limits] = operands(n);
+  let body = operand;
+  if (stored !== undefined) {
+    const i = id(stored);
+    if (bindings[i].kind !== 'program' || facts.writeCount(i)) return;
+    const def = facts.definition(i);
+    if (!def || op(def) !== 'Declare' || operands(def).length !== 2) return;
+    const init = initializer(def);
+    if (init === undefined) return;
+    body = init;
+  }
   if (!limits.length || limits.length > 2) return;
   const locals = new Set<Node>();
   const variables = new Set<number>();
@@ -447,10 +457,15 @@ export function closedIntegral(n: Node, facts: KernelFacts) {
   function closed(x: Node, bound = false): boolean {
     if (--remaining < 0) return false;
     if (integerLiteral(x)) return true;
-    if (symbol(x)) {
-      if (symbol(x) === 'Pi' && bindings[id(x)]?.kind === 'library')
-        return true;
-      if (bound || !variables.has(id(x))) return false;
+    const name = symbol(x);
+    if (name) {
+      if (name === 'Pi' && bindings[id(x)]?.kind === 'library') return true;
+      if (bound) return false;
+      // Only free names of the caller's formula can become integration
+      // variables. A lexical read of the same spelling keeps its value.
+      if (stored !== undefined)
+        return bindings[id(x)]?.kind === 'unresolved' && names.has(name);
+      if (!variables.has(id(x))) return false;
       locals.add(x);
       return true;
     }
@@ -515,7 +530,14 @@ export function closedIntegral(n: Node, facts: KernelFacts) {
   try {
     // Never ask N to estimate a residual integral. That route can read
     // the ambient random frame and belongs at the original call site.
-    const result = ce.box(n).evaluate();
+    const integral =
+      stored === undefined
+        ? ce.box(n)
+        : ce.function('Integrate', [
+            ce.box(body).evaluate(),
+            ...limits.map((limit) => ce.box(limit)),
+          ]);
+    const result = integral.evaluate();
     if (result.has('Integrate')) return;
     const value = result.N();
     if (isNumber(value) && value.im === 0 && Number.isFinite(value.re))
