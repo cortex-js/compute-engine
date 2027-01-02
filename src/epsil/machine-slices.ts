@@ -26,13 +26,15 @@ export function numericalSlice(
   root: Node,
   env: ReadonlyMap<string | number, string>,
   host?: HostPlan,
-  selection?: ReturnType<typeof machineSelection>
+  selection?: ReturnType<typeof machineSelection>,
+  helper?: Node
 ): string | undefined {
   const rewrite = plan.formulas.rewrite;
   const head = operator(root);
   const point =
     rewrite?.points.get(root) ??
     plan.formulas.materialized?.substitutions.get(root);
+  if (helper && point) return;
   if (!point && head !== 'Block' && !unary.has(head) && !binary.has(head))
     return;
   // An observed write must stay at the assignment. A pure slice with
@@ -44,6 +46,7 @@ export function numericalSlice(
   let charges = '';
   let passes = 0;
   const inputs = new Map<string, string>();
+  const guards: string[] = [];
   const locals = new Set<number>();
   let operations = 0;
   const skip = Symbol();
@@ -69,13 +72,25 @@ export function numericalSlice(
       if (point) return inputs.has(name(i)) ? name(i) : refuse();
       if (locals.has(i)) return local(n);
       const b = plan.bindings[i];
-      if (!plan.kernels.scalarInput(i) || (rewrite && !plan.formulas.native(n)))
-        refuse();
-      inputs.set(name(i), env.get(plan.key(n, b.name)) ?? refuse());
+      if (inputs.has(name(i))) return name(i);
+      const input = env.get(plan.key(n, b.name)) ?? refuse();
+      if (!plan.kernels.scalarInput(i) || (rewrite && !plan.formulas.native(n))) {
+        // Only direct calls with a numerical argument and a numerical
+        // exit may use the guarded body. Never round an observed result.
+        if (!helper || b.owner !== helper || rewrite?.syntax.has(i)) refuse();
+        const source = plan.kernels.parameterSources(i) ?? refuse();
+        if (
+          !source.args.every((x) => plan.kernels.op(x) === 'N') ||
+          !source.calls.every((x) => plan.formulas.outputs.has(x))
+        )
+          refuse();
+        guards.push('typeof ' + input + '==="number"');
+      }
+      inputs.set(name(i), input);
       return name(i);
     }
     const args = operands(n);
-    if (point && !plan.kernels.library(n)) refuse();
+    if ((point || helper) && !plan.kernels.library(n)) refuse();
     const power = point && op === 'Power';
     if (
       env.has(plan.key(n, op)) ||
@@ -92,7 +107,7 @@ export function numericalSlice(
         refuse();
     }
     pending?.push(n);
-    if (rewrite || point) {
+    if (rewrite || point || helper) {
       if (op === 'N' || (!approximate && symbolicUnary.has(op))) refuse();
       // A variable denominator may cancel before substitution.
       if (op === 'Divide' && !(approximate && finiteLiteral(args[1]))) refuse();
@@ -233,6 +248,8 @@ export function numericalSlice(
         : point
           ? sample(point)
           : value(root);
+    // The ordinary emission already selects a fully native slice.
+    if (helper && !guards.length) return;
     if (passes * operations > 65536) return;
     if (operations < (point ? 1 : 2) || (!inputs.size && !locals.size)) return;
     const ce = engine();
@@ -252,6 +269,10 @@ export function numericalSlice(
       if (printed && !printed.preambleOnce) {
         if (pending)
           for (const node of pending) selection?.record(node, 'slice');
+        // N also accepts lists, complex values and open expressions.
+        // Test each argument once, then fall through to the original body.
+        if (guards.length)
+          return 'if(' + guards.join('&&') + ')return ' + printed.code + ';';
         return '(' + charges + printed.code + ')';
       }
     } finally {

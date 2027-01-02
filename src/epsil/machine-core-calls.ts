@@ -95,6 +95,7 @@ function copyRoots(roots: readonly Root[]) {
 export function prepareCoreCalls(
   facts: KernelFacts,
   engine: () => ComputeEngine,
+  integrals: ReadonlyMap<Node, ReturnType<typeof closedIntegral>>,
   materialized?: ReadonlySet<Node>,
   outputs?: ReadonlySet<Node>
 ) {
@@ -216,7 +217,7 @@ export function prepareCoreCalls(
       continue;
     }
     if (head === 'Integrate') {
-      const result = closedIntegral(n, facts);
+      const result = integrals.get(n);
       if (result) {
         values.set(n, result.value);
         for (const x of result.locals) bound.add(x);

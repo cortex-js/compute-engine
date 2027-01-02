@@ -148,6 +148,7 @@ export function lowerMachineProgram(
     : prepareCoreCalls(
         plan.kernels,
         engine,
+        formulas.closedIntegrals,
         materialized?.equations,
         rewrite ? formulas.outputs : undefined
       );
@@ -421,11 +422,18 @@ export function lowerMachineProgram(
       : '';
     const value = operator(body) === 'Typed' ? operands(body)[0] : body;
     const slice = operator(value) === 'Block' && numerical(value, local);
+    const guarded =
+      !host &&
+      params.length &&
+      operator(value) !== 'Block' &&
+      !words?.parents.has(value)
+        ? numericalSlice(engine, plan, value, local, host, selection, node)
+        : undefined;
     const code = slice
       ? 'return ' + slice + ';'
       : operator(value) === 'Block'
         ? block(operands(value), local, true)
-        : 'return ' + expr(value, local) + ';';
+        : (guarded ?? '') + 'return ' + expr(value, local) + ';';
     const bodyCode = host?.calls
       ? 'H.enter(' +
         host.id(node, 'call') +

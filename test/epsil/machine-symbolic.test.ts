@@ -11,6 +11,54 @@ function compile(source: string) {
   return result.program;
 }
 
+test.each(['', 'let r=Rule(y,3)\n'])(
+  'an exact read leaves the numerical helper intact with prefix %j',
+  (prefix) => {
+    for (const print of ['', 'print(a)\n']) {
+      const program = compile(
+        prefix + 'let f=x/3\nlet a=f |> x -> 1\ng(t)=t*t+1\n' + print + 'g(N(a))'
+      );
+      const log = jest.fn();
+      const entry = program.link({ log });
+      for (let i = 0; i < 2; i++) expect(entry.run()).toBe(10 / 9);
+      expect(log.mock.calls.flat()).toEqual(print ? ['1/3', '1/3'] : []);
+      for (const name of ['Multiply', 'Add'])
+        expect(program.selection?.entries).toContainEqual(
+          expect.objectContaining({ name, route: 'slice' })
+        );
+    }
+  }
+);
+
+test('a proven real helper emits its arithmetic only once', () => {
+  const program = compile('g(t:real)=t*t+1\ng(N(2))');
+  expect(program.link().run()).toBe(5);
+  expect(
+    program.selection?.entries.filter((e) => e.name === 'Multiply')
+  ).toHaveLength(1);
+});
+
+test('the helper reads each argument once across scalar, list and complex calls', () => {
+  const program = compile(
+    'let f=x/3\nlet a=f |> x -> 1\nlet n=0\nfunction sample() scope {n+=1\na}\n' +
+      'g(t)=t*t+1\nprint(a)\n[g(N(sample())),n,g(N([1,2])),g(N(1+i))]'
+  );
+  const log = jest.fn();
+  const entry = program.link({ log });
+  for (let i = 0; i < 2; i++)
+    expect(entry.run()).toEqual([10 / 9, 1, [2, 5], { re: 1, im: 2 }]);
+  expect(log.mock.calls.flat()).toEqual(['1/3', '1/3']);
+});
+
+test('an exact caller keeps its argument and result through the helper', () => {
+  const log = jest.fn();
+  const entry = compile(
+    'let f=x/3\nlet a=f |> x -> 1\ng(t)=t*t+1\nprint(g(a))\ng(N(a))'
+  ).link({ log });
+  expect(entry.run()).toBe(10 / 9);
+  expect(log.mock.calls).toEqual([['10/9']]);
+});
+
 test('one lexical value feeds symbolic and numerical consumers', () => {
   const program = compile(
     'let p=polynomial([1,2,1],x)\nlet q=simplify(expand(p))\n' +
@@ -363,6 +411,73 @@ test.each(['', 'let q=Hold(y)\n'])('a stored integral preserves exact structure 
   expect(entry.run()).toBe(true);
   expect(entry.run()).toBe(true);
   expect(log.mock.calls).toEqual([['1/2'],['1/2']]);
+});
+
+test.each(['x^2', 'p'])(
+  'a second helper call does not erase an exact integral of %s',
+  (body) => {
+    const source =
+      'let p=x^2\nlet a=integrate(' + body + ',(x,0,1))\n' +
+      'function use(t) console {print(t)\nN(t)}\nuse(2)\nuse(a)';
+    const log = jest.fn();
+    const entry = compile(source).link({ log });
+    expect(entry.run()).toBe(1 / 3);
+    expect(log.mock.calls.flat()).toEqual(['2', '1/3']);
+  }
+);
+
+test.each([
+  'hold area(p)=integrate(p,(x,0,1))\nlet x=5\nlet a=area(x^2)',
+  'let p=x=>x^2\nlet a=integrate(p,(x,0,1))',
+  'area(p)=integrate(p,(x,0,1))\nlet a=area(x=>x^2)',
+  'let p=x^2\narea(x)=integrate(p,(x,0,x))\nlet a=area(2)',
+  'let p=x^2\narea(x)=integrate(p,(x,x+1,4))\nlet a=area(2)',
+])('declines an unproved formula or integration bound before effects in %s', (body) => {
+  const source = body + '\nprint(a)\nN(a)';
+  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test.each(['p', 'evaluate(p)'])(
+  'a returned integral and substitutions into %s have independent uses',
+  (body) => {
+    const prefix = 'let p=x^2\nlet a=integrate(' + body + ',(x,0,1))\n';
+    const result = '[a,p |> x -> 3,[p |> x -> k for k in 1..3]]';
+    const expected = [1 / 3, 9, [1, 4, 9]];
+    for (const use of ['', 'print(a)\n', 'let r=Rule(y,3)\n']) {
+      const log = jest.fn();
+      const entry = compile(prefix + use + result).link({ log });
+      expect(entry.run()).toEqual(expected);
+      expect(entry.run()).toEqual(expected);
+      expect(log.mock.calls.flat()).toEqual(
+        use === 'print(a)\n' ? ['1/3', '1/3'] : []
+      );
+    }
+  }
+);
+
+test.each([
+  ['let p=x^2\nlet a=integrate(p,(x,0,1))\nprint(first([a]))\nN(a)', '1/3'],
+  ['let p=x^2\nlet a=integrate(evaluate(p),(x,0,1))\nlet s=sin(a)\nprint(s)\n1', 'sin(1/3)'],
+  ['let p=x^2\np=x^3\nlet a=integrate(p,(x,0,1))\nprint(a)\nN(a)', '1/4'],
+  ['area(p)=integrate(p,(x,0,1))\nlet a=area(x^2)\nprint(a)\nN(a)', '1/3'],
+  ['let p=x^2\narea(t)=integrate(p,(x,0,t))\nlet a=area(2)\nprint(a)\nN(a)', '8/3'],
+  ...['x^2', 'p'].map((body) => [
+    'let p=x^2\nlet a=integrate(' + body + ',(x,0,1))\n' +
+      'function use(t) console {print(t)\nN(t)}\nuse(a)',
+    '1/3',
+  ]),
+])('preserves exact output before approximation in %s', (source, expected) => {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const lines: string[] = [];
+  ce.effects = { console: { log: (s) => void lines.push(s), readLine: () => undefined } };
+  const ref = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(ref.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  expect(lines).toEqual([expected]);
+  const log = jest.fn();
+  const entry = compile(source).link({ log });
+  for (let i = 0; i < 2; i++) expect(entry.run()).toBe(ref.value.re);
+  expect(log.mock.calls.flat()).toEqual([...lines, ...lines]);
 });
 
 test.each(['[sin(a),sin(a)]', '[sin(a) for k in 1..2]'])(

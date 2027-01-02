@@ -163,7 +163,6 @@ test.each([
 });
 
 test.each([
-  'let p=x^2\nlet a=integrate(evaluate(p),(x,0,1))\nlet s=sin(a)\nprint(s)',
   'let g=sin(x+y)\nreplaceAll(evaluate(g),Rule(x,1))',
   'let g=cos(x)\n[replaceAll(evaluate(g),Rule(x,1)),g]',
   'replaceAll(evaluate(ln(x)),Rule(x,0))',
